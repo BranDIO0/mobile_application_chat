@@ -743,7 +743,9 @@ function useAppState() {
       setModuleModalOpen(false);
       markOb(1);
       toast(`Modul „${newMod.short}“ angelegt (#${newChatId})`);
-      await reloadRooms();
+      if (screen !== 'chat') navigate('chat');
+      // The new room is already available locally; do not delay navigation for a server refresh.
+      void reloadRooms();
       return newId;
     } catch (e) {
       toast(formatError(e));
@@ -779,7 +781,9 @@ function useAppState() {
       setSubgroupModal(null);
       markOb(2);
       toast(`${type} „${name.trim()}“ erstellt (#${newChatId})`);
-      await reloadRooms();
+      if (screen !== 'chat') navigate('chat');
+      // The new room is already available locally; do not delay navigation for a server refresh.
+      void reloadRooms();
       return newId;
     } catch (e) {
       toast(formatError(e));

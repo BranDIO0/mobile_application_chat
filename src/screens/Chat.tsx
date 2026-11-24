@@ -576,11 +576,8 @@ export function SubgroupModal() {
           e.preventDefault();
           if (!name.trim() || busy) return;
           setBusy(true);
-          const createdId = await p.createSubgroup(currentMod.id, name.trim(), type);
+          await p.createSubgroup(currentMod.id, name.trim(), type);
           setBusy(false);
-          if (createdId && p.screen !== 'chat') {
-            p.navigate('chat');
-          }
         }}
       >
         <div className="modal-handle" aria-hidden />
@@ -701,7 +698,7 @@ export function ModuleModal() {
           e.preventDefault();
           if (!shortName.trim() || busy) return;
           setBusy(true);
-          const createdId = await p.createModule(
+          await p.createModule(
             shortName.trim(),
             fullName.trim() || shortName.trim(),
             code.trim(),
@@ -709,9 +706,6 @@ export function ModuleModal() {
             category,
           );
           setBusy(false);
-          if (createdId && p.screen !== 'chat') {
-            p.navigate('chat');
-          }
         }}
       >
         <div className="modal-handle" aria-hidden />
