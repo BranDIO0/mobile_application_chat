@@ -445,7 +445,7 @@ button:not(:disabled), [role='button'] { cursor: pointer; }
 .msg.other { align-self: flex-start; align-items: flex-start; }
 @keyframes msgIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .msg-meta { font-size: 11px; color: var(--chat-muted); display: flex; align-items: center; gap: 5px; }
-.badge-dozent { background: var(--red); color: #fff; font-size: 9px; font-weight: 700; padding: 1px 6px; border-radius: 9999px; text-transform: uppercase; letter-spacing: 0.3px; }
+.badge-dozent { background: #b8d6ed; color: var(--navy); font-size: 9px; font-weight: 700; padding: 1px 6px; border-radius: 9999px; text-transform: uppercase; letter-spacing: 0.3px; }
 .msg-bubble { padding: 9px 13px; border-radius: 16px; font-size: 14px; line-height: 1.4; word-break: break-word; }
 .msg.other .msg-bubble { background: var(--surface); border: 1px solid var(--chat-line); color: var(--g900); border-top-left-radius: 4px; }
 .msg.self .msg-bubble { background: var(--navy); color: #fff; border-top-right-radius: 4px; }
