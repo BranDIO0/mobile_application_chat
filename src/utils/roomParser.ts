@@ -40,13 +40,14 @@ export function sanitizeServerToken(s: string): string {
   * Matches "_", ":", and "::" delimiter formats so names stay under the 30-char server limit
   * and avoid Error 402 (Illegal characters in parameter) on the HSE Live & Backup servers:
   * - WS26_MOD_Mathe_1_MAIN
-  * - WS26_MOD_Mathe_1_SUB_LG_A
+  * - WS26_MOD_Mathe_1_SUB_LG_A (legacy: infer type from name)
+  * - WS26_MOD_Mathe_1_SUBS_Team_A (study; SUBE = exercise, SUBP = project)
   * - WS26:MOD:Mathe_1:MAIN (legacy)
   * - WS26::MOD::Mathe_1::MAIN (legacy)
   * - SS25_MOD_Mathe_1_MAIN
   */
 const MOD_REGEX =
-  /^(?:(?<sem>[A-Z]{2}\d{2})(?:::?|_))?MOD(?:::?|_)(?<mod>.+?)(?:(?:::?|_)(?<kind>MAIN|SUB)(?:(?:::?|_)(?<sub>.+))?)?$/i;
+  /^(?:(?<sem>[A-Z]{2}\d{2})(?:::?|_))?MOD(?:::?|_)(?<mod>.+?)(?:(?:::?|_)(?<kind>MAIN|SUB[SEP]?)(?:(?:::?|_)(?<sub>.+))?)?$/i;
 
 /**
   * Matches:
@@ -155,8 +156,8 @@ export function syncModulesWithServerRooms(
 
   // Process MAIN rooms before SUB rooms so custom modules are registered by their full slug before any subgroup abbreviations
   const sortedRooms = [...rooms].sort((a, b) => {
-    const aIsSub = /[:_]SUB[:_]/i.test(a.chatname ?? '') ? 1 : 0;
-    const bIsSub = /[:_]SUB[:_]/i.test(b.chatname ?? '') ? 1 : 0;
+    const aIsSub = /[:_]SUB[SEP]?[:_]/i.test(a.chatname ?? '') ? 1 : 0;
+    const bIsSub = /[:_]SUB[SEP]?[:_]/i.test(b.chatname ?? '') ? 1 : 0;
     return aIsSub - bIsSub;
   });
 
@@ -231,7 +232,14 @@ export function parseChatRoom(
     let subtype: ChannelSubtype = 'study';
     if (isMain) {
       subtype = 'main';
+    } else if (kind === 'SUBS') {
+      subtype = 'study';
+    } else if (kind === 'SUBE') {
+      subtype = 'exercise';
+    } else if (kind === 'SUBP') {
+      subtype = 'project';
     } else {
+      // Legacy SUB rooms did not store a type; keep their existing name-based fallback.
       const lower = `${subRaw} ${name}`.toLowerCase();
       if (/übung|uebung|blatt|aufgabe/.test(lower)) {
         subtype = 'exercise';
@@ -443,9 +451,12 @@ export function buildModuleMainRoomName(mod: Module): string {
   return clampRoomName(`${CURRENT_SEMESTER}_MOD_${modKey}_MAIN`);
 }
 
-export function buildSubgroupRoomName(mod: Module, subgroupName: string): string {
+// Store type in the server room name: getchats has no separate subgroup-type field.
+// Keep the marker out of the display name and reserve its length before truncating.
+export function buildSubgroupRoomName(mod: Module, subgroupName: string, type = 'Lerngruppe'): string {
   const modKey = sanitizeServerToken(mod.slug || mod.short).slice(0, 10) || 'Mod';
-  const prefix = `${CURRENT_SEMESTER}_MOD_${modKey}_SUB_`;
+  const kind = type === 'Übungsblatt' ? 'SUBE' : type === 'Projekt' ? 'SUBP' : 'SUBS';
+  const prefix = `${CURRENT_SEMESTER}_MOD_${modKey}_${kind}_`;
   const maxSubLen = Math.max(2, MAX_CHATNAME_LENGTH - prefix.length);
   const subKey = sanitizeServerToken(subgroupName).slice(0, maxSubLen) || 'Gruppe';
   return clampRoomName(`${prefix}${subKey}`);

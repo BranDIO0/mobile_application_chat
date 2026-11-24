@@ -559,7 +559,7 @@ export function SubgroupModal() {
   const close = () => p.setSubgroupModal(null);
   const currentMod = p.modules.find((m) => m.id === selectedModId) ?? joinedMods[0];
   if (!currentMod) return null;
-  const previewName = buildSubgroupRoomName(currentMod, name.trim() || 'Name');
+  const previewName = buildSubgroupRoomName(currentMod, name.trim() || 'Name', type);
 
   return (
     <div
