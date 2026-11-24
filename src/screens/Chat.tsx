@@ -406,7 +406,7 @@ export function ChatView() {
         sub={`${mod ? `${mod.short} · WS26` : 'Eigene Gruppe'} · #${ch.chatid} · ${ch.members} Teiln.`}
       >
         <button className="icon-btn" aria-label="Mitglieder" onClick={() => p.navigate('invite')}>
-          <Users size={22} />
+          <UserPlus size={22} />
         </button>
         <button className="icon-btn" aria-label="Mehr" onClick={() => setMenu(true)}>
           <EllipsisVertical size={22} />
