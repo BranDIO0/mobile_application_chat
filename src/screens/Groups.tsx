@@ -451,6 +451,7 @@ export function Invitations() {
                 onChange={(e) => setJoinId(e.target.value)}
                 style={{
                   flex: 1,
+                  minWidth: 0,
                   background: 'var(--input)',
                   border: '1.5px solid var(--input-border)',
                   borderRadius: 10,
