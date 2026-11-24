@@ -609,6 +609,23 @@ button:not(:disabled), [role='button'] { cursor: pointer; }
 .menu { position: absolute; top: 100px; right: 14px; z-index: 41; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: var(--shadow-lg); padding: 5px; min-width: 200px; animation: enterFade 0.15s ease-out; }
 .menu button { display: flex; width: 100%; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 8px; border: none; background: none; font-size: 14px; font-weight: 500; color: var(--g900); text-align: left; }
 .menu button:hover { background: var(--bg); }
+.menu-divider { height: 1px; background: var(--line); margin: 4px 7px; }
+.menu button.danger { color: var(--red); }
+.menu button.danger:hover { background: var(--red-10); }
+
+/* Figma-style destructive-action confirmation; native dialog traps keyboard focus. */
+.chat-action-alert { width: min(280px, calc(100vw - 56px)); max-height: calc(100dvh - 56px); margin: auto; padding: 0; border: none; border-radius: var(--r-lg); background: var(--surface); color: var(--g900); box-shadow: var(--shadow-lg); font-family: var(--font); }
+.chat-action-alert::backdrop { background: rgba(16, 24, 40, 0.45); }
+.chat-action-alert-body { padding: 20px 20px 16px; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
+.chat-action-alert-body > svg { color: var(--red); flex-shrink: 0; }
+.chat-action-alert-body h2 { margin: 0; font-size: 16px; font-weight: 700; }
+.chat-action-alert-body p { margin: 0; font-size: 13px; color: var(--g600); line-height: 1.4; overflow-wrap: anywhere; }
+.chat-action-alert-btn { display: block; width: 100%; border: none; border-top: 1px solid var(--line); background: none; padding: 12px; font-size: 15px; font-weight: 500; color: var(--g900); }
+.chat-action-alert-btn:hover:not(:disabled) { background: var(--bg); }
+.chat-action-alert-btn.danger { color: var(--red); }
+.chat-action-alert-btn:disabled { opacity: 0.5; }
+.chat-action-alert :focus-visible { outline: 2px solid var(--red); outline-offset: -4px; }
+
 
 /* Toast */
 .toast { position: absolute; left: 50%; bottom: 92px; transform: translateX(-50%); z-index: 60; background: var(--g900); color: #fff; font-size: 13px; font-weight: 500; padding: 9px 16px; border-radius: 9999px; box-shadow: var(--shadow-lg); white-space: nowrap; max-width: 90%; overflow: hidden; text-overflow: ellipsis; animation: toastIn 0.25s cubic-bezier(0.2, 0.8, 0.2, 1); }

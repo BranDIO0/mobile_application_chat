@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Archive as ArchiveIcon,
   BellOff,
@@ -380,15 +380,84 @@ export function Chats() {
   );
 }
 
+function ChatActionConfirm({ action, channelName, onConfirm, onClose }: {
+  action: 'leave' | 'delete';
+  channelName: string;
+  onConfirm: () => Promise<void>;
+  onClose: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const submitting = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const label = action === 'leave' ? 'Gruppe verlassen' : 'Raum löschen';
+
+  useEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    return () => element?.close();
+  }, []);
+
+  return (
+    <dialog
+      ref={dialog}
+      className="chat-action-alert"
+      aria-labelledby="chat-action-title"
+      aria-describedby="chat-action-description"
+      aria-busy={busy}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!submitting.current) onClose();
+      }}
+    >
+      <div className="chat-action-alert-body">
+        {action === 'leave' ? <LogOut size={30} /> : <Trash2 size={30} />}
+        <h2 id="chat-action-title">{label}?</h2>
+        <p id="chat-action-description">
+          {action === 'leave'
+            ? `Möchtest du die Gruppe „${channelName}“ wirklich verlassen?`
+            : `Möchtest du den Raum „${channelName}“ wirklich löschen?`}
+        </p>
+      </div>
+      <button
+        type="button"
+        className="chat-action-alert-btn danger"
+        disabled={busy}
+        onClick={async () => {
+          if (submitting.current) return;
+          submitting.current = true;
+          setBusy(true);
+          try {
+            await onConfirm();
+          } finally {
+            onClose();
+          }
+        }}
+      >
+        {label}
+      </button>
+      <button type="button" className="chat-action-alert-btn" disabled={busy} onClick={onClose} autoFocus>
+        Abbrechen
+      </button>
+    </dialog>
+  );
+}
+
 export function ChatView() {
   const p = useApp();
   const ch = p.activeChannel;
   const mod = p.moduleOf(ch);
   const [menu, setMenu] = useState(false);
+  const [confirmation, setConfirmation] = useState<{ action: 'leave' | 'delete'; id: string; name: string } | null>(null);
+  const moreButton = useRef<HTMLButtonElement>(null);
+  const closeConfirmation = () => {
+    setConfirmation(null);
+    moreButton.current?.focus();
+  };
 
-  const item = (icon: ReactNode, label: string, fn: () => void) => (
+  const item = (icon: ReactNode, label: string, fn: () => void, danger = false) => (
     <button
       role="menuitem"
+      className={danger ? 'danger' : undefined}
       onClick={() => {
         setMenu(false);
         fn();
@@ -408,7 +477,7 @@ export function ChatView() {
         <button className="icon-btn" aria-label="Mitglieder" onClick={() => p.navigate('invite')}>
           <UserPlus size={22} />
         </button>
-        <button className="icon-btn" aria-label="Mehr" onClick={() => setMenu(true)}>
+        <button ref={moreButton} className="icon-btn" aria-label="Mehr" onClick={() => setMenu(true)}>
           <EllipsisVertical size={22} />
         </button>
       </SubHeader>
@@ -425,12 +494,25 @@ export function ChatView() {
               item(<BellOff size={18} />, 'Stummschalten', () =>
                 p.toast(`${ch.name} stummgeschaltet`),
               )}
+            {ch.chatid !== 0 && <div className="menu-divider" role="separator" />}
             {ch.chatid !== 0 &&
-              item(<LogOut size={18} />, 'Gruppe verlassen', () => p.leaveChannel(ch.id))}
+              item(<LogOut size={18} />, 'Gruppe verlassen', () =>
+                setConfirmation({ action: 'leave', id: ch.id, name: ch.name }), true)}
             {ch.chatid !== 0 &&
-              item(<Trash2 size={18} />, 'Raum löschen', () => p.deleteChannel(ch.id))}
+              item(<Trash2 size={18} />, 'Raum löschen', () =>
+                setConfirmation({ action: 'delete', id: ch.id, name: ch.name }), true)}
           </div>
         </>
+      )}
+      {confirmation && (
+        <ChatActionConfirm
+          action={confirmation.action}
+          channelName={confirmation.name}
+          onConfirm={() => confirmation.action === 'leave'
+            ? p.leaveChannel(confirmation.id)
+            : p.deleteChannel(confirmation.id)}
+          onClose={closeConfirmation}
+        />
       )}
     </>
   );
