@@ -471,6 +471,7 @@ export function ChatView() {
   return (
     <>
       <SubHeader
+        tone="chat"
         title={ch.name}
         sub={`${mod ? `${mod.short} · WS26` : 'Eigene Gruppe'} · #${ch.chatid} · ${ch.members} Teiln.`}
       >
@@ -527,7 +528,7 @@ export function Archive() {
 
   return (
     <>
-      <SubHeader title={ch.name} sub="SS25 · Archiviert" />
+      <SubHeader tone="chat" title={ch.name} sub="SS25 · Archiviert" />
       <div className="archive-banner">
         <ArchiveIcon size={18} style={{ flexShrink: 0, marginTop: 1 }} />
         <div>
