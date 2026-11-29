@@ -367,6 +367,21 @@ function formatMessageTime(rawTime?: string): string {
   return rawTime;
 }
 
+/**
+ * Liest Datum + Uhrzeit aus dem Server-Zeitstempel (für die Nachrichtensuche, Issue #33).
+ * Unterstützt "2026-11-09 10:12:00", ISO-Strings und das HSE-Format "2026-09-13_18-22-05".
+ */
+export function parseMessageTimestamp(rawTime?: string): number | undefined {
+  if (!rawTime) return undefined;
+  const m = rawTime.match(/(\d{4})-(\d{2})-(\d{2})[ T_](\d{1,2})[:-](\d{2})(?:[:-](\d{2}))?/);
+  if (m) {
+    const [, y, mo, d, h, mi, s] = m;
+    return new Date(+y!, +mo! - 1, +d!, +h!, +mi!, s ? +s : 0).getTime();
+  }
+  const parsed = Date.parse(rawTime);
+  return Number.isNaN(parsed) ? undefined : parsed;
+}
+
 export function parseChatMessage(m: ChatMessage, currentUserId: string, token?: string): Msg {
   const isSelf = (m.userid ?? '').toLowerCase() === currentUserId.toLowerCase();
   const senderLabel = isSelf ? 'self' : m.usernick || m.userid || 'Nutzer';
@@ -418,6 +433,7 @@ export function parseChatMessage(m: ChatMessage, currentUserId: string, token?: 
     senderId: m.userid,
     dozent,
     time,
+    timestamp: parseMessageTimestamp(m.time),
     text,
     file,
     important: Boolean(m.important),

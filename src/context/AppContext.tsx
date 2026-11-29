@@ -17,6 +17,7 @@ import {
   type FileAtt,
   type Invitation,
   type Module,
+  type Msg,
   type Notif,
   type NotifTarget,
   type ScreenId,
@@ -133,6 +134,15 @@ function useAppState() {
   const [typing, setTyping] = useState<string | null>(null);
   const [openFileState, setOpenFile] = useState<OpenFile>({ file: TAFEL, sharedBy: 'abcdit09', channelId: '2' });
   const [subgroupModal, setSubgroupModal] = useState<string | null>(null);
+  // ── Nachrichtensuche (Issue #33) ──
+  // Begriff der globalen Suche – bleibt erhalten, wenn man aus einem Treffer zurück navigiert.
+  const [globalSearchQuery, setGlobalSearchQuery] = useState('');
+  // Sprungziel: Chat + Nachricht, die nach Klick auf einen globalen Treffer angezeigt werden soll.
+  const [searchTarget, setSearchTarget] = useState<{
+    channelId: string;
+    msgId: string;
+    query: string;
+  } | null>(null);
   const [moduleModalOpen, setModuleModalOpen] = useState(false);
   const [inviteMap, setInviteMap] = useState<Record<string, InviteState>>({});
   const [invitations, setInvitations] = useState<Invitation[]>(() =>
@@ -474,6 +484,53 @@ function useAppState() {
     };
   }, [auth.token, auth.isSessionReady, auth.userId, activeChatId]);
 
+  // ── Nachrichtensuche (Issue #33): Nachrichten aller Chats für die globale Suche nachladen ──
+  // Normalerweise werden Nachrichten nur für den geöffneten Chat abgefragt. Damit die globale
+  // Suche wirklich alle Chats durchsucht, holen wir beim Start einer Suche einmalig alle Verläufe
+  // (höchstens einmal pro Minute, um den Server nicht unnötig zu belasten).
+  const [searchLoading, setSearchLoading] = useState(false);
+  const channelsRef = useRef(channels);
+  useEffect(() => {
+    channelsRef.current = channels;
+  }, [channels]);
+  const lastPreloadRef = useRef(0);
+
+  const preloadAllMessages = useCallback(async () => {
+    const token = auth.token;
+    if (!token || !auth.isSessionReady) return;
+    if (Date.now() - lastPreloadRef.current < 60_000) return;
+    lastPreloadRef.current = Date.now();
+
+    const targets = channelsRef.current;
+    setSearchLoading(true);
+    try {
+      const results = await Promise.allSettled(
+        targets.map((c) =>
+          chatApi.getMessages(token, c.chatid, 0).then((res) => [c.id, res.messages ?? []] as const),
+        ),
+      );
+      const byId = new Map<string, Msg[]>();
+      for (const r of results) {
+        if (r.status === 'fulfilled') {
+          const [id, raw] = r.value;
+          byId.set(id, raw.map((m) => parseChatMessage(m, auth.userId, token)));
+        }
+      }
+      setChannels((prev) =>
+        prev.map((c) => {
+          const fresh = byId.get(c.id);
+          if (!fresh?.length) return c;
+          if (c.messages.length === 0) return { ...c, messages: fresh };
+          const known = new Set(c.messages.map((x) => x.id));
+          const added = fresh.filter((x) => !known.has(x.id));
+          return added.length ? { ...c, messages: [...c.messages, ...added] } : c;
+        }),
+      );
+    } finally {
+      setSearchLoading(false);
+    }
+  }, [auth.token, auth.isSessionReady, auth.userId]);
+
   const archivedChatId = channels.find((c) => c.archived)?.chatid;
 
   useEffect(() => {
@@ -568,6 +625,9 @@ function useAppState() {
 
   const logout = async () => {
     await auth.logout();
+    setGlobalSearchQuery('');
+    setSearchTarget(null);
+    lastPreloadRef.current = 0;
     reset('login', 'pop');
     toast('Abgemeldet');
   };
@@ -630,6 +690,12 @@ function useAppState() {
       setCollapsed((prev) => prev.filter((id) => id !== c.moduleId));
     }
     if (push) navigate(c?.archived ? 'archive' : 'chat');
+  };
+
+  /** Öffnet einen Chat direkt an einer bestimmten Nachricht (Treffer der globalen Suche, AC 4). */
+  const openSearchHit = (chId: string, msgId: string, query: string) => {
+    setSearchTarget({ channelId: chId, msgId, query });
+    openChannel(chId);
   };
 
   const openFile = (file: FileAtt, sharedBy: string, channelId: string) => {
@@ -1170,6 +1236,13 @@ function useAppState() {
     activeChannelId,
     setActiveChannelId,
     openChannel,
+    openSearchHit,
+    preloadAllMessages,
+    searchLoading,
+    globalSearchQuery,
+    setGlobalSearchQuery,
+    searchTarget,
+    setSearchTarget,
     leaveChannel,
     deleteChannel,
     createModule,

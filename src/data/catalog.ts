@@ -30,6 +30,8 @@ export type Msg = {
   senderId?: string;
   dozent?: boolean;
   time: string;
+  /** Unix-Zeit in ms (aus dem Server-Zeitstempel), z. B. für Datum & Sortierung in der Suche */
+  timestamp?: number;
   text?: string;
   file?: FileAtt;
   important?: boolean;
