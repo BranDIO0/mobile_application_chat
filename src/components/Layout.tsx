@@ -15,6 +15,8 @@ import {
 } from 'lucide-react';
 import type { Channel, ScreenId } from '../data/catalog';
 import { useApp } from '../context/AppContext';
+import { hitKey, type InChatHit } from '../utils/search';
+import { Highlight } from './Search';
 
 export const LOGO_SRC = '/assets/hey-logo.png';
 
@@ -146,14 +148,39 @@ export function TabBar({ active }: { active: ScreenId }) {
   );
 }
 
-export function ChatArea({ channel, dateLabel = 'Heute' }: { channel: Channel; dateLabel?: string }) {
-  const { openFile, typing } = useApp();
+export function ChatArea({
+  channel,
+  dateLabel = 'Heute',
+  search,
+}: {
+  channel: Channel;
+  dateLabel?: string;
+  /** Aktive Suche im Chat (Issue #33): Begriff hervorheben + zum aktiven Treffer scrollen */
+  search?: { query: string; active: InChatHit | null; nonce: number };
+}) {
+  const { openFile, typing, settings } = useApp();
   const ref = useRef<HTMLDivElement>(null);
   const isTyping = typing === channel.id;
+  const searchQuery = search?.query ?? '';
+  const activeSig = search?.active ? hitKey(search.active) : '';
+
+  // Während einer Suche nicht automatisch nach unten springen. Als Ref, damit das
+  // Schließen der Suche selbst keinen Sprung nach unten auslöst.
+  const searchingRef = useRef(false);
+  useEffect(() => {
+    searchingRef.current = searchQuery.length > 0;
+  }, [searchQuery]);
 
   useEffect(() => {
+    if (searchingRef.current) return;
     ref.current?.scrollTo({ top: ref.current.scrollHeight, behavior: 'smooth' });
   }, [channel.messages.length, channel.id, isTyping]);
+
+  useEffect(() => {
+    if (!activeSig) return;
+    const el = ref.current?.querySelector<HTMLElement>('mark.search-hit.current');
+    el?.scrollIntoView({ block: 'center', behavior: settings.reducedMotion ? 'auto' : 'smooth' });
+  }, [activeSig, searchQuery, search?.nonce, settings.reducedMotion]);
 
   return (
     <div
@@ -178,12 +205,20 @@ export function ChatArea({ channel, dateLabel = 'Heute' }: { channel: Channel; d
       {channel.messages.map((m) => {
         const self = m.from === 'self';
         return (
-          <div key={m.id} className={`msg ${self ? 'self' : 'other'}`}>
+          <div key={m.id} className={`msg ${self ? 'self' : 'other'}`} data-msg-id={m.id}>
             <div className="msg-meta">
               {m.dozent && <span className="badge-dozent">Dozent</span>}
               {self ? 'Du' : m.from} · {m.time}
             </div>
-            {m.text && <div className="msg-bubble">{m.text}</div>}
+            {m.text && (
+              <div className="msg-bubble">
+                <Highlight
+                  text={m.text}
+                  query={searchQuery}
+                  activeOcc={search?.active?.msgId === m.id ? search.active.occ : -1}
+                />
+              </div>
+            )}
             {m.file && (
               <button
                 className="msg-file"

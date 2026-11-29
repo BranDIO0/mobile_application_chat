@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   Archive as ArchiveIcon,
   BellOff,
@@ -10,15 +10,20 @@ import {
   Hash,
   LogOut,
   Plus,
+  Search,
   Trash2,
   UserPlus,
   Users,
 } from 'lucide-react';
 import { ChatArea, InputBar, MainHeader, SubHeader, TabBar } from '../components/Layout';
+import { ChatSearchBar, ChatSearchToggle, Highlight, SearchField } from '../components/Search';
 import type { Channel } from '../data/catalog';
 import { CATEGORIES, slugifyName } from '../data/catalog';
 import { useApp } from '../context/AppContext';
+import { useChatSearch } from '../hooks/useChatSearch';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { buildModuleMainRoomName, buildSubgroupRoomName } from '../utils/roomParser';
+import { formatMsgDate, searchAll } from '../utils/search';
 
 function renderChannelIcon(c: Channel) {
   if (c.archived) {
@@ -192,10 +197,100 @@ function TreeGroup({
   );
 }
 
+const MAX_MESSAGE_HITS = 50;
+
+/** Ergebnisse der globalen Suche in der Chatübersicht (Issue #33, AC 1 & 4). */
+function GlobalSearchResults({ query }: { query: string }) {
+  const p = useApp();
+  const { channels, modules } = p;
+  const results = useMemo(
+    () => searchAll(channels, (c) => modules.find((m) => m.id === c.moduleId), query),
+    [channels, modules, query],
+  );
+  const total = results.channels.length + results.messages.length;
+  const shownMessages = results.messages.slice(0, MAX_MESSAGE_HITS);
+
+  return (
+    <div className="tree search-results" aria-label="Suchergebnisse">
+      <div className="visually-hidden" role="status" aria-live="polite">
+        {total === 0 ? 'Keine Treffer gefunden' : `${total} Treffer`}
+      </div>
+
+      {p.searchLoading && <p className="search-more">Nachrichten aller Chats werden geladen …</p>}
+
+      {total === 0 && !p.searchLoading && (
+        <div className="tree-empty-state search-empty">
+          <Search size={28} strokeWidth={1.6} aria-hidden />
+          <p>Keine Treffer gefunden</p>
+          <span>für „{query.trim()}“</span>
+        </div>
+      )}
+
+      {results.channels.length > 0 && (
+        <section>
+          <h2 className="search-section-title">
+            Chats &amp; Gruppen <span className="count">{results.channels.length}</span>
+          </h2>
+          {results.channels.map(({ channel: c, label }) => (
+            <button key={c.id} className="tree-item search-channel-hit" onClick={() => p.openChannel(c.id)}>
+              {renderChannelIcon(c)}
+              <span className="channel-name">
+                <Highlight text={label} query={query} />
+              </span>
+            </button>
+          ))}
+        </section>
+      )}
+
+      {shownMessages.length > 0 && (
+        <section>
+          <h2 className="search-section-title">
+            Nachrichten <span className="count">{results.messages.length}</span>
+          </h2>
+          {shownMessages.map(({ channel: c, label, msg, snippet }) => (
+            <button
+              key={`${c.id}-${msg.id}`}
+              className="search-msg-hit"
+              onClick={() => p.openSearchHit(c.id, msg.id, query)}
+            >
+              <span className="search-msg-head">
+                <span className="search-msg-chat">{label}</span>
+                <span className="search-msg-date">
+                  {formatMsgDate(msg.timestamp)}
+                  {msg.timestamp !== undefined && ', '}
+                  {msg.time}
+                </span>
+              </span>
+              <span className="search-msg-snippet">
+                <span className="search-msg-from">{msg.from === 'self' ? 'Du' : msg.from}: </span>
+                <Highlight text={snippet} query={query} />
+              </span>
+            </button>
+          ))}
+          {results.messages.length > MAX_MESSAGE_HITS && (
+            <p className="search-more">
+              … und {results.messages.length - MAX_MESSAGE_HITS} weitere. Suchbegriff genauer
+              eingrenzen.
+            </p>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}
+
 export function Chats() {
   const p = useApp();
   const { modules, channels, collapseAll, expandAll, collapsed } = p;
   const [tab, setTab] = useState<'ws26' | 'custom' | 'archive'>('ws26');
+  const debouncedQuery = useDebouncedValue(p.globalSearchQuery, 250);
+  const searching = debouncedQuery.trim().length > 0;
+  const { preloadAllMessages } = p;
+
+  // Sobald gesucht wird: Verläufe aller Chats nachladen, damit wirklich alles durchsucht wird.
+  useEffect(() => {
+    if (searching) void preloadAllMessages();
+  }, [searching, preloadAllMessages]);
 
   const joined = modules.filter((m) => m.joined);
   const custom = channels.filter((c) => !c.moduleId && !c.archived);
@@ -211,170 +306,187 @@ export function Chats() {
     <>
       <MainHeader title="Chats" />
       <div className="chat-filter-bar">
-        <div className="segmented-control" role="tablist" aria-label="Chat-Kategorien">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'ws26'}
-            className={`segmented-btn${tab === 'ws26' ? ' active' : ''}`}
-            onClick={() => setTab('ws26')}
-          >
-            <span>WS 26/27</span>
-            <span className="seg-badge">{ws26Count}</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'custom'}
-            className={`segmented-btn${tab === 'custom' ? ' active' : ''}`}
-            onClick={() => setTab('custom')}
-          >
-            <span>Eigene Gruppen</span>
-            {customCount > 0 && <span className="seg-badge">{customCount}</span>}
-          </button>
-          {(p.mockMode || archiveCount > 0) && (
+        <div role="search" className="chat-global-search">
+          <SearchField
+            variant="dark"
+            value={p.globalSearchQuery}
+            onChange={p.setGlobalSearchQuery}
+            label="Chats und Nachrichten durchsuchen"
+            placeholder="Chats & Nachrichten durchsuchen"
+          />
+        </div>
+        {!searching && (
+          <div className="segmented-control" role="tablist" aria-label="Chat-Kategorien">
             <button
               type="button"
               role="tab"
-              aria-selected={tab === 'archive'}
-              className={`segmented-btn${tab === 'archive' ? ' active' : ''}`}
-              onClick={() => setTab('archive')}
+              aria-selected={tab === 'ws26'}
+              className={`segmented-btn${tab === 'ws26' ? ' active' : ''}`}
+              onClick={() => setTab('ws26')}
             >
-              <span>Archiv (SS25)</span>
-              {archiveCount > 0 && <span className="seg-badge">{archiveCount}</span>}
-            </button>
-          )}
-        </div>
-      </div>
-
-      <div className="chat-sub-toolbar">
-        {tab === 'ws26' && (
-          <>
-            <button
-              type="button"
-              className="toolbar-text-btn"
-              onClick={() => {
-                if (allJoinedCollapsed) {
-                  expandAll();
-                } else {
-                  collapseAll();
-                }
-              }}
-              title="Alle Module auf- oder einklappen"
-            >
-              {allJoinedCollapsed ? (
-                <>
-                  <ChevronDown size={15} /> Alle aufklappen
-                </>
-              ) : (
-                <>
-                  <ChevronRight size={15} /> Alle einklappen
-                </>
-              )}
+              <span>WS 26/27</span>
+              <span className="seg-badge">{ws26Count}</span>
             </button>
             <button
               type="button"
-              className="toolbar-action-btn"
-              onClick={() => {
-                if (joined.length === 0) {
-                  p.setModuleModalOpen(true);
-                  return;
-                }
-                const targetModId = p.activeChannel?.moduleId ?? joined[0]?.id ?? '';
-                p.setSubgroupModal(targetModId);
-              }}
-              title="Neue Gruppe oder Untergruppe anlegen"
+              role="tab"
+              aria-selected={tab === 'custom'}
+              className={`segmented-btn${tab === 'custom' ? ' active' : ''}`}
+              onClick={() => setTab('custom')}
             >
-              <Plus size={16} strokeWidth={2.4} />
-              <span>{joined.length === 0 ? 'Modul anlegen' : 'Gruppe / Untergruppe'}</span>
+              <span>Eigene Gruppen</span>
+              {customCount > 0 && <span className="seg-badge">{customCount}</span>}
             </button>
-          </>
-        )}
-        {tab === 'custom' && (
-          <div style={{ display: 'flex', width: '100%', justifyContent: 'flex-end' }}>
-            <button
-              type="button"
-              className="toolbar-action-btn"
-              onClick={() => p.navigate('freegroup')}
-            >
-              <Plus size={16} strokeWidth={2.4} />
-              <span>Freie Gruppe</span>
-            </button>
-          </div>
-        )}
-        {tab === 'archive' && (
-          <div className="archive-info-pill">
-            <ArchiveIcon size={14} />
-            <span>Sommersemester 2025 · Nur-Lese-Modus</span>
-          </div>
-        )}
-      </div>
-
-      <div className="tree">
-        {tab === 'ws26' && (
-          <>
-            {joined.map((m) => (
-              <TreeGroup
-                key={m.id}
-                id={m.id}
-                title={m.short}
-                items={channels.filter((c) => !c.archived && c.moduleId === m.id)}
-                addLabel="Untergruppe"
-                onAdd={() => p.setSubgroupModal(m.id)}
-              />
-            ))}
-            {joined.length === 0 && (
-              <div className="tree-empty-state">
-                <p>Du bist noch keinem Kurs im WS 26/27 beigetreten.</p>
-                <button
-                  type="button"
-                  className="btn-primary sm"
-                  onClick={() => p.navigate('catalog')}
-                >
-                  Zum Modulkatalog
-                </button>
-              </div>
+            {(p.mockMode || archiveCount > 0) && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'archive'}
+                className={`segmented-btn${tab === 'archive' ? ' active' : ''}`}
+                onClick={() => setTab('archive')}
+              >
+                <span>Archiv (SS25)</span>
+                {archiveCount > 0 && <span className="seg-badge">{archiveCount}</span>}
+              </button>
             )}
-          </>
+          </div>
         )}
+      </div>
 
-        {tab === 'custom' && (
-          <>
-            {custom.length > 0 ? (
-              <TreeGroup
-                id="custom"
-                title="Eigene Gruppen & Projekte"
-                items={custom}
-                addLabel="Neue Gruppe"
-                onAdd={() => p.navigate('freegroup')}
-              />
-            ) : (
-              <div className="tree-empty-state">
-                <p>Noch keine eigenen Gruppen vorhanden.</p>
+      {searching ? (
+        <GlobalSearchResults query={debouncedQuery} />
+      ) : (
+        <>
+          <div className="chat-sub-toolbar">
+            {tab === 'ws26' && (
+              <>
                 <button
                   type="button"
-                  className="btn-primary sm"
+                  className="toolbar-text-btn"
+                  onClick={() => {
+                    if (allJoinedCollapsed) {
+                      expandAll();
+                    } else {
+                      collapseAll();
+                    }
+                  }}
+                  title="Alle Module auf- oder einklappen"
+                >
+                  {allJoinedCollapsed ? (
+                    <>
+                      <ChevronDown size={15} /> Alle aufklappen
+                    </>
+                  ) : (
+                    <>
+                      <ChevronRight size={15} /> Alle einklappen
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className="toolbar-action-btn"
+                  onClick={() => {
+                    if (joined.length === 0) {
+                      p.setModuleModalOpen(true);
+                      return;
+                    }
+                    const targetModId = p.activeChannel?.moduleId ?? joined[0]?.id ?? '';
+                    p.setSubgroupModal(targetModId);
+                  }}
+                  title="Neue Gruppe oder Untergruppe anlegen"
+                >
+                  <Plus size={16} strokeWidth={2.4} />
+                  <span>{joined.length === 0 ? 'Modul anlegen' : 'Gruppe / Untergruppe'}</span>
+                </button>
+              </>
+            )}
+            {tab === 'custom' && (
+              <div style={{ display: 'flex', width: '100%', justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  className="toolbar-action-btn"
                   onClick={() => p.navigate('freegroup')}
                 >
-                  <Plus size={16} /> Gruppe erstellen
+                  <Plus size={16} strokeWidth={2.4} />
+                  <span>Freie Gruppe</span>
                 </button>
               </div>
             )}
-          </>
-        )}
-
-        {tab === 'archive' && (
-          <>
-            {archived.length > 0 ? (
-              <TreeGroup id="archive" title="Archiv SS25" items={archived} muted />
-            ) : (
-              <div className="tree-empty-state">
-                <p>Keine archivierten Kurse vorhanden.</p>
+            {tab === 'archive' && (
+              <div className="archive-info-pill">
+                <ArchiveIcon size={14} />
+                <span>Sommersemester 2025 · Nur-Lese-Modus</span>
               </div>
             )}
-          </>
-        )}
-      </div>
+          </div>
+
+          <div className="tree">
+            {tab === 'ws26' && (
+              <>
+                {joined.map((m) => (
+                  <TreeGroup
+                    key={m.id}
+                    id={m.id}
+                    title={m.short}
+                    items={channels.filter((c) => !c.archived && c.moduleId === m.id)}
+                    addLabel="Untergruppe"
+                    onAdd={() => p.setSubgroupModal(m.id)}
+                  />
+                ))}
+                {joined.length === 0 && (
+                  <div className="tree-empty-state">
+                    <p>Du bist noch keinem Kurs im WS 26/27 beigetreten.</p>
+                    <button
+                      type="button"
+                      className="btn-primary sm"
+                      onClick={() => p.navigate('catalog')}
+                    >
+                      Zum Modulkatalog
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+
+            {tab === 'custom' && (
+              <>
+                {custom.length > 0 ? (
+                  <TreeGroup
+                    id="custom"
+                    title="Eigene Gruppen & Projekte"
+                    items={custom}
+                    addLabel="Neue Gruppe"
+                    onAdd={() => p.navigate('freegroup')}
+                  />
+                ) : (
+                  <div className="tree-empty-state">
+                    <p>Noch keine eigenen Gruppen vorhanden.</p>
+                    <button
+                      type="button"
+                      className="btn-primary sm"
+                      onClick={() => p.navigate('freegroup')}
+                    >
+                      <Plus size={16} /> Gruppe erstellen
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+
+            {tab === 'archive' && (
+              <>
+                {archived.length > 0 ? (
+                  <TreeGroup id="archive" title="Archiv SS25" items={archived} muted />
+                ) : (
+                  <div className="tree-empty-state">
+                    <p>Keine archivierten Kurse vorhanden.</p>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </>
+      )}
       <TabBar active="chats" />
     </>
   );
@@ -385,6 +497,7 @@ export function ChatView() {
   const ch = p.activeChannel;
   const mod = p.moduleOf(ch);
   const [menu, setMenu] = useState(false);
+  const search = useChatSearch(ch);
 
   const item = (icon: ReactNode, label: string, fn: () => void) => (
     <button
@@ -405,6 +518,7 @@ export function ChatView() {
         title={ch.name}
         sub={`${mod ? `${mod.short} · WS26` : 'Eigene Gruppe'} · #${ch.chatid} · ${ch.members} Teiln.`}
       >
+        <ChatSearchToggle search={search} />
         <button className="icon-btn" aria-label="Mitglieder" onClick={() => p.navigate('invite')}>
           <Users size={22} />
         </button>
@@ -412,7 +526,11 @@ export function ChatView() {
           <EllipsisVertical size={22} />
         </button>
       </SubHeader>
-      <ChatArea channel={ch} />
+      {search.open && <ChatSearchBar search={search} />}
+      <ChatArea
+        channel={ch}
+        search={{ query: search.activeQuery, active: search.active, nonce: search.nonce }}
+      />
       <InputBar channel={ch} />
       {menu && (
         <>
@@ -442,10 +560,14 @@ export function Archive() {
     p.activeChannel.archived
       ? p.activeChannel
       : (p.channels.find((c) => c.archived) ?? p.activeChannel);
+  const search = useChatSearch(ch);
 
   return (
     <>
-      <SubHeader title={ch.name} sub="SS25 · Archiviert" />
+      <SubHeader title={ch.name} sub="SS25 · Archiviert">
+        <ChatSearchToggle search={search} />
+      </SubHeader>
+      {search.open && <ChatSearchBar search={search} />}
       <div className="archive-banner">
         <ArchiveIcon size={18} style={{ flexShrink: 0, marginTop: 1 }} />
         <div>
@@ -453,7 +575,11 @@ export function Archive() {
           Nur-Lese-Modus. Nachrichten und Dateien sind weiterhin abrufbar.
         </div>
       </div>
-      <ChatArea channel={ch} dateLabel="14. Juli 2025" />
+      <ChatArea
+        channel={ch}
+        dateLabel="14. Juli 2025"
+        search={{ query: search.activeQuery, active: search.active, nonce: search.nonce }}
+      />
       <InputBar channel={ch} />
     </>
   );
