@@ -3,14 +3,18 @@ import {
   ChevronRight,
   Eye,
   EyeOff,
+  GraduationCap,
   HardDrive,
   LogOut,
   Settings as SettingsIcon,
+  ShieldCheck,
   Trash2,
+  User,
 } from 'lucide-react';
 import { formatError } from '../api/client';
 import { MainHeader, SubHeader, TabBar, clickable } from '../components/Layout';
 import { useAuthContext, useServerState, useUI } from '../context/AppContext';
+import type { UserRole } from '../hooks/useAuth';
 import { formatFileSize } from '../utils/roomParser';
 
 function LogoutButton({ className, showIcon = false }: { className: string; showIcon?: boolean }) {
@@ -77,11 +81,21 @@ function LogoutButton({ className, showIcon = false }: { className: string; show
 }
 
 export function Profile() {
-  const { displayName, setDisplayName, userId, mockMode } = useAuthContext();
+  const { displayName, setDisplayName, userId, mockMode, userRole } = useAuthContext();
   const { modules, channels, openChannel } = useServerState();
   const { navigate, toast } = useUI();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(displayName);
+
+  const roleLabel =
+    userRole === 'admin'
+      ? 'Administrator · Vollzugriff'
+      : userRole === 'dozent'
+        ? 'Dozent:in · Lehrende'
+        : 'Studierender';
+
+  const roleChipLabel =
+    userRole === 'admin' ? 'Admin-Ansicht' : userRole === 'dozent' ? '[Dozent]' : 'Studierender';
 
   const joined = modules.filter((m) => m.joined);
   const subs = channels.filter((c) => !c.archived && (c.moduleId ? c.name !== 'Hauptkanal' : true));
@@ -124,8 +138,13 @@ export function Profile() {
           ) : (
             <div className="profile-name">{displayName}</div>
           )}
-          <div className="profile-uid">{userId} · Studierender</div>
+          <div className="profile-uid">
+            {userId} · {roleLabel}
+          </div>
           <div className="profile-chips">
+            <span className="profile-chip" style={{ background: userRole === 'dozent' ? 'var(--red)' : undefined }}>
+              {roleChipLabel}
+            </span>
             <span className="profile-chip">Informatik B.Sc.</span>
             <span className="profile-chip">WS 26/27</span>
           </div>
@@ -223,6 +242,8 @@ export function Settings() {
     setServerMode,
     accessToken,
     setAccessToken,
+    userRole,
+    setUserRole,
     displayName,
     userId,
     deleteAccount,
@@ -344,6 +365,109 @@ export function Settings() {
             onChange={setSimulatedOffline}
             label="Offline-Modus simulieren"
           />
+        </div>
+
+        <div className="sec">Ansicht & Rolle simulieren (Rechte-Test)</div>
+        <div
+          style={{
+            padding: '12px 18px',
+            background: '#fff',
+            borderBottom: '1px solid var(--line)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+          }}
+        >
+          <div
+            role="radiogroup"
+            aria-label="Rolle und Berechtigungen simulieren"
+            style={{
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr 1fr',
+              gap: 4,
+              background: 'var(--input)',
+              padding: 4,
+              borderRadius: 'var(--r-md)',
+              border: '1.5px solid var(--line)',
+            }}
+          >
+            {(
+              [
+                {
+                  id: 'admin' as UserRole,
+                  label: 'Admin',
+                  Icon: ShieldCheck,
+                  toastMsg: 'Rolle: Admin (Vollzugriff · Kann alle Räume & Module löschen)',
+                },
+                {
+                  id: 'dozent' as UserRole,
+                  label: 'Dozent',
+                  Icon: GraduationCap,
+                  toastMsg: 'Rolle: Dozent (Module erstellen, [Dozent]-Badge, eigene löschen)',
+                },
+                {
+                  id: 'student' as UserRole,
+                  label: 'Schüler / Stud.',
+                  Icon: User,
+                  toastMsg: 'Rolle: Studierender (Räume erstellen & nur eigene Räume löschen)',
+                },
+              ] as const
+            ).map(({ id, label, Icon, toastMsg }) => {
+              const active = userRole === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() => {
+                    setUserRole(id);
+                    toast(toastMsg);
+                  }}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 5,
+                    padding: '7px 6px',
+                    borderRadius: 9,
+                    border: 'none',
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    background: active ? 'var(--navy)' : 'transparent',
+                    color: active ? '#fff' : 'var(--g600)',
+                    transition: 'all 0.15s',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  <Icon size={14} strokeWidth={2.3} />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div style={{ fontSize: 11.5, color: 'var(--g600)', lineHeight: 1.4 }}>
+            {userRole === 'admin' && (
+              <>
+                <strong>Admin (Standard):</strong> Darf Module & Räume erstellen sowie{' '}
+                <strong>alle Räume und Module</strong> (inkl. Unterräumen) löschen.
+              </>
+            )}
+            {userRole === 'dozent' && (
+              <>
+                <strong>Dozent:in:</strong> Darf <strong>Module & Räume erstellen</strong>, wird im
+                Chat mit <strong>[Dozent]</strong> markiert und darf{' '}
+                <strong>eigene Module & Räume</strong> löschen.
+              </>
+            )}
+            {userRole === 'student' && (
+              <>
+                <strong>Schüler / Studierende:r:</strong> Darf{' '}
+                <strong>Räume (Untergruppen & freie Gruppen) erstellen</strong> und{' '}
+                <strong>nur eigene Räume löschen</strong> (keine Modul-Erstellung).
+              </>
+            )}
+          </div>
         </div>
         {serverMode === 'live' && (
           <div

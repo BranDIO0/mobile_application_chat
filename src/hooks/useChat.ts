@@ -5,6 +5,7 @@ import { isMockModeEnabled, type ServerMode } from '../api/mockServer';
 import {
   CATEGORIES,
   INITIAL_MODULES,
+  isDozentUser,
   slugifyName,
   type Channel,
   type ChannelSubtype,
@@ -863,9 +864,13 @@ export function useChat({
         if (rawMsgs.length > 0) {
           const newestServerId = Math.max(fromId, ...rawMsgs.map((m) => Number(m.id)));
           highestIdByRoomRef.current.set(targetChatId, newestServerId);
-          const parsedMsgs = rawMsgs.map((m) =>
-            parseChatMessage(m, userId, token ?? undefined),
-          );
+          const parsedMsgs = rawMsgs.map((m) => {
+            const parsed = parseChatMessage(m, userId, token ?? undefined);
+            if (parsed.from === 'self' && userRole === 'dozent') {
+              return { ...parsed, dozent: true };
+            }
+            return parsed;
+          });
           for (const parsed of parsedMsgs) {
             const cmd = parsePinToggleCommand(parsed.text);
             if (cmd) {
@@ -925,7 +930,7 @@ export function useChat({
       cancelled = true;
       clearScheduledTimer();
     };
-  }, [token, isSessionReady, userId, activeChatId, isForeground, isOffline, isChatScreenOpen, reloadRooms]);
+  }, [token, isSessionReady, userId, userRole, activeChatId, isForeground, isOffline, isChatScreenOpen, reloadRooms]);
 
   const retryConnectionNow = useCallback(async () => {
     if (simulatedOffline) {
@@ -1072,12 +1077,14 @@ export function useChat({
     const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const timeLabel = formatNowTime();
     const initialStatus: MsgDeliveryStatus = isOffline ? 'queued' : 'sending';
+    const isDozentMsg = userRole === 'dozent' || isDozentUser(userId);
 
     const optimisticMsg: Msg = {
       id: tempId,
       clientTempId: tempId,
       from: 'self',
       senderId: userId,
+      dozent: isDozentMsg,
       time: timeLabel,
       text: cleanText,
       important,
@@ -1211,11 +1218,13 @@ export function useChat({
 
       const initialStatus: MsgDeliveryStatus = isOffline ? 'queued' : 'sending';
       const payload = { text: metaText, photo: photoBase64, file: fileBase64 };
+      const isDozentMsg = userRole === 'dozent' || isDozentUser(userId);
       const optimisticMsg: Msg = {
         id: tempId,
         clientTempId: tempId,
         from: 'self',
         senderId: userId,
+        dozent: isDozentMsg,
         time: timeLabel,
         text: cleanCaption,
         file: optimisticFile,
