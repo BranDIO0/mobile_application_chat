@@ -445,7 +445,9 @@ button:not(:disabled), [role='button'] { cursor: pointer; }
 .msg.other { align-self: flex-start; align-items: flex-start; }
 @keyframes msgIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .msg-meta { font-size: 11px; color: var(--chat-muted); display: flex; align-items: center; gap: 5px; }
-.badge-dozent { background: #b8d6ed; color: var(--navy); font-size: 9px; font-weight: 700; padding: 1px 6px; border-radius: 9999px; text-transform: uppercase; letter-spacing: 0.3px; }
+/* Issue #21: dezenteres Dozent-Badge – helle Rot-Tönung statt Vollfläche, dünner Rand.
+   Textfarbe #b8002e erreicht auf --red-10 ca. 5.8:1 Kontrast (WCAG AA). */
+.badge-dozent { background: var(--red-10); color: #b8002e; border: 1px solid rgba(227, 0, 57, 0.25); font-size: 9px; font-weight: 600; padding: 0 6px; border-radius: 9999px; text-transform: uppercase; letter-spacing: 0.3px; line-height: 14px; }
 .msg-bubble { padding: 9px 13px; border-radius: 16px; font-size: 14px; line-height: 1.4; word-break: break-word; }
 .msg.other .msg-bubble { background: var(--surface); border: 1px solid var(--chat-line); color: var(--g900); border-top-left-radius: 4px; }
 .msg.self .msg-bubble { background: var(--navy); color: #fff; border-top-right-radius: 4px; }
@@ -852,6 +854,13 @@ button:not(:disabled), [role='button'] { cursor: pointer; }
   background: #065f46;
   color: #ffffff;
   border: 2px solid #34d399;
+}
+/* Im Hochkontrast-Modus bleibt das Dozent-Badge bewusst kräftig (Issue #21) */
+.phone[data-high-contrast="true"] .badge-dozent {
+  background: var(--red);
+  color: #fff;
+  border-color: var(--red);
+  font-weight: 700;
 }
 .phone[data-high-contrast="true"] button:focus-visible,
 .phone[data-high-contrast="true"] input:focus-visible,
