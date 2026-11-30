@@ -16,6 +16,7 @@ import {
   Trash2,
   UserPlus,
   Users,
+  WifiOff,
 } from 'lucide-react';
 import { ChatArea, InputBar, MainHeader, SubHeader, TabBar } from '../components/Layout';
 import type { Channel } from '../data/catalog';
@@ -466,6 +467,7 @@ export function ChatView() {
     pollingMode,
     isSyncing,
     lastSyncedAt,
+    nextRetryDelayMs,
   } = useServerState();
   const mod = moduleOf(ch);
   const [menu, setMenu] = useState(false);
@@ -491,9 +493,20 @@ export function ChatView() {
   );
 
   const syncTitle =
-    pollingMode === 'paused'
-      ? 'Polling pausiert (Tab im Hintergrund)'
-      : `Live-Polling aktiv (2,5s)${lastSyncedAt ? ` · Zuletzt ${lastSyncedAt}` : ''}`;
+    pollingMode === 'offline'
+      ? 'Offline-Modus aktiv'
+      : pollingMode === 'backoff'
+        ? `Verbindung gestört · Backoff (${Math.round(nextRetryDelayMs / 1000)}s)`
+        : pollingMode === 'paused'
+          ? 'Polling pausiert (Tab im Hintergrund)'
+          : `Live-Polling aktiv (2,5s)${lastSyncedAt ? ` · Zuletzt ${lastSyncedAt}` : ''}`;
+
+  const pillClass =
+    pollingMode === 'offline' || pollingMode === 'backoff'
+      ? 'warn'
+      : pollingMode === 'paused'
+        ? 'paused'
+        : 'live';
 
   return (
     <>
@@ -503,12 +516,18 @@ export function ChatView() {
         sub={
           <span className="chat-sub-row">
             <span>{`${mod ? `${mod.short} · WS26` : 'Eigene Gruppe'} · #${ch.chatid} · ${ch.members} Teiln.`}</span>
-            <span
-              className={`sync-pill ${pollingMode === 'paused' ? 'paused' : 'live'}`}
-              title={syncTitle}
-              aria-label={syncTitle}
-            >
-              {pollingMode === 'paused' ? (
+            <span className={`sync-pill ${pillClass}`} title={syncTitle} aria-label={syncTitle}>
+              {pollingMode === 'offline' ? (
+                <>
+                  <WifiOff size={11} strokeWidth={2.5} />
+                  <span>Offline</span>
+                </>
+              ) : pollingMode === 'backoff' ? (
+                <>
+                  <WifiOff size={11} strokeWidth={2.5} />
+                  <span>Backoff {Math.round(nextRetryDelayMs / 1000)}s</span>
+                </>
+              ) : pollingMode === 'paused' ? (
                 <>
                   <PauseCircle size={11} strokeWidth={2.5} />
                   <span>Pausiert</span>

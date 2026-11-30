@@ -18,6 +18,7 @@ import {
   SendHorizontal,
   Signal,
   Wifi,
+  WifiOff,
 } from 'lucide-react';
 import type { Channel, Msg, ScreenId } from '../data/catalog';
 import { useAuthContext, useServerState, useUI } from '../context/AppContext';
@@ -25,14 +26,77 @@ import { useAuthContext, useServerState, useUI } from '../context/AppContext';
 export const LOGO_SRC = '/assets/hey-logo.png';
 
 export function StatusBar({ chat = false }: { chat?: boolean } = {}) {
+  const { isOffline, toggleSimulatedOffline } = useServerState();
+
   return (
     <div className={`sbar${chat ? ' chat-status-bar' : ''}`}>
       <span>9:41</span>
-      <span className="sbar-icons" aria-hidden>
-        <Signal size={16} strokeWidth={2.6} />
-        <Wifi size={16} strokeWidth={2.6} />
-        <BatteryFull size={22} strokeWidth={2} />
+      <span className="sbar-icons">
+        <Signal size={16} strokeWidth={2.6} aria-hidden />
+        <button
+          type="button"
+          className={`sbar-wifi-btn${isOffline ? ' offline' : ''}`}
+          onClick={toggleSimulatedOffline}
+          title={
+            isOffline
+              ? 'Offline-Simulation aktiv (Klicken zum Wiederverbinden)'
+              : 'Online (Klicken, um Offline-Modus zu simulieren)'
+          }
+          aria-label={isOffline ? 'Offline-Modus ausschalten' : 'Offline-Modus simulieren'}
+        >
+          {isOffline ? (
+            <>
+              <WifiOff size={15} strokeWidth={2.6} />
+              <span>OFFLINE</span>
+            </>
+          ) : (
+            <Wifi size={16} strokeWidth={2.6} />
+          )}
+        </button>
+        <BatteryFull size={22} strokeWidth={2} aria-hidden />
       </span>
+    </div>
+  );
+}
+
+/** AC 4: Visible outage & backoff banner when polling fails repeatedly or connection is offline. */
+export function ConnectionBanner() {
+  const { token } = useAuthContext();
+  const {
+    hasConnectionOutage,
+    isOffline,
+    simulatedOffline,
+    consecutivePollErrors,
+    nextRetryDelayMs,
+    retryConnectionNow,
+    isSyncing,
+  } = useServerState();
+
+  if (!token || !hasConnectionOutage) return null;
+  const retrySec = Math.round(nextRetryDelayMs / 1000);
+
+  return (
+    <div className="connection-banner" role="alert" aria-live="assertive">
+      <WifiOff size={16} strokeWidth={2.4} style={{ flexShrink: 0 }} />
+      <div className="connection-banner-text">
+        <strong>
+          {isOffline ? 'Keine Internetverbindung (Offline-Modus)' : 'Server-Verbindung gestört'}
+        </strong>
+        <span>
+          {isOffline
+            ? 'Nachrichten werden beim Wiederverbinden synchronisiert.'
+            : `${consecutivePollErrors}× fehlgeschlagen · Nächster Versuch in ${retrySec}s (Backoff)`}
+        </span>
+      </div>
+      <button
+        type="button"
+        className="connection-banner-btn"
+        onClick={() => void retryConnectionNow()}
+        disabled={isSyncing}
+      >
+        <RotateCcw size={13} strokeWidth={2.4} className={isSyncing ? 'spin-icon' : undefined} />
+        <span>{simulatedOffline ? 'Online gehen' : 'Jetzt prüfen'}</span>
+      </button>
     </div>
   );
 }
@@ -68,6 +132,7 @@ export function MainHeader({ title }: { title: string }) {
           {displayName.trim()[0]?.toUpperCase() ?? 'A'}
         </button>
       </div>
+      <ConnectionBanner />
     </>
   );
 }
@@ -98,6 +163,7 @@ export function SubHeader({
         </div>
         {children}
       </div>
+      <ConnectionBanner />
     </>
   );
 }

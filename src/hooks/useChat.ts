@@ -1,5 +1,5 @@
 import { createElement, Fragment, useCallback, useEffect, useRef, useState } from 'react';
-import { formatError } from '../api/client';
+import { formatError, isSimulatedOffline, setSimulatedOfflineStore } from '../api/client';
 import { chatApi } from '../api/chatApi';
 import { isMockModeEnabled, type ServerMode } from '../api/mockServer';
 import {
@@ -33,11 +33,18 @@ import {
 
 export type Member = { id: string; role: string; hash?: string };
 export type InviteState = { pending: string[]; members: Member[] };
-export type PollingMode = 'chat-fast' | 'list-slow' | 'paused';
+export type PollingMode = 'chat-fast' | 'list-slow' | 'paused' | 'offline' | 'backoff';
 
-/** AC 2: Adaptive polling intervals (fast in open chat, slower in general chat list). */
+/** AC 2 & AC 4: Adaptive polling intervals and exponential backoff limits. */
 export const CHAT_POLL_INTERVAL_MS = 2500;
 export const LIST_POLL_INTERVAL_MS = 10000;
+export const MAX_BACKOFF_INTERVAL_MS = 30000;
+
+export function computeBackoffDelayMs(baseMs: number, consecutiveErrors: number): number {
+  if (consecutiveErrors <= 0) return baseMs;
+  const factor = Math.pow(2, Math.min(consecutiveErrors, 4));
+  return Math.min(MAX_BACKOFF_INTERVAL_MS, baseMs * factor);
+}
 
 function formatNowTime(): string {
   const d = new Date();
@@ -275,30 +282,89 @@ export function useChat({
     isMockModeEnabled() ? MOCK_INITIAL_NOTIFS : [],
   );
 
-  // AC 2: Track foreground visibility & adaptive polling status
+  // AC 2 & AC 4: Track foreground visibility, network/simulated offline state, and error backoff
   const [isForeground, setIsForeground] = useState<boolean>(() =>
     typeof document !== 'undefined' ? !document.hidden : true,
   );
+  const [browserOnline, setBrowserOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true,
+  );
+  const [simulatedOffline, setSimulatedOfflineState] = useState<boolean>(() =>
+    isSimulatedOffline(),
+  );
+  const [consecutivePollErrors, setConsecutivePollErrors] = useState<number>(0);
+  const consecutiveErrorsRef = useRef<number>(0);
+  const [pollErrorMsg, setPollErrorMsg] = useState<string | null>(null);
+  const [nextRetryDelayMs, setNextRetryDelayMs] = useState<number>(CHAT_POLL_INTERVAL_MS);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+
+  const isOffline = !browserOnline || simulatedOffline;
+
+  const setSimulatedOffline = useCallback(
+    (offline: boolean) => {
+      setSimulatedOfflineStore(offline);
+      setSimulatedOfflineState(offline);
+      if (!offline) {
+        consecutiveErrorsRef.current = 0;
+        setConsecutivePollErrors(0);
+        setPollErrorMsg(null);
+      }
+      toast(
+        offline
+          ? 'Offline-Simulation aktiviert (Netzwerk getrennt)'
+          : 'Online-Modus wiederhergestellt',
+      );
+    },
+    [toast],
+  );
+
+  const toggleSimulatedOffline = useCallback(() => {
+    setSimulatedOffline(!simulatedOffline);
+  }, [simulatedOffline, setSimulatedOffline]);
 
   useEffect(() => {
     const handleVisibilityChange = () => {
       setIsForeground(!document.hidden);
     };
+    const handleOnline = () => {
+      setBrowserOnline(true);
+      consecutiveErrorsRef.current = 0;
+      setConsecutivePollErrors(0);
+      setPollErrorMsg(null);
+    };
+    const handleOffline = () => {
+      setBrowserOnline(false);
+    };
+    const handleSimOfflineChange = () => {
+      setSimulatedOfflineState(isSimulatedOffline());
+    };
+
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('hse-offline-mode-change', handleSimOfflineChange);
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('hse-offline-mode-change', handleSimOfflineChange);
     };
   }, []);
 
-  const currentPollIntervalMs =
+  const basePollIntervalMs =
     screen === 'chat' ? CHAT_POLL_INTERVAL_MS : LIST_POLL_INTERVAL_MS;
-  const pollingMode: PollingMode = !isForeground
-    ? 'paused'
-    : screen === 'chat'
-      ? 'chat-fast'
-      : 'list-slow';
+  const currentPollIntervalMs = computeBackoffDelayMs(basePollIntervalMs, consecutivePollErrors);
+  const hasConnectionOutage = isOffline || consecutivePollErrors >= 2;
+  const pollingMode: PollingMode = isOffline
+    ? 'offline'
+    : !isForeground
+      ? 'paused'
+      : consecutivePollErrors > 0
+        ? 'backoff'
+        : screen === 'chat'
+          ? 'chat-fast'
+          : 'list-slow';
 
   /** Resets cached server state when switching between Live, Backup, and Mock server modes. */
   const resetServerStateForMode = useCallback((mode: ServerMode) => {
@@ -497,19 +563,19 @@ export function useChat({
     }
   }, [channels]);
 
-  // ── Load & Poll Messages (getmessages) sequentially without overlapping (AC 1, AC 2, AC 3) ──
+  // ── Load & Poll Messages (getmessages) sequentially without overlapping (AC 1, AC 2, AC 3, AC 4) ──
   const pollMessagesNow = useRef<() => Promise<void>>(async () => {});
   const activeChatId = activeChannel.chatid;
   const isChatScreenOpen = screen === 'chat';
 
   useEffect(() => {
     if (!token || !isSessionReady) return;
-    // AC 2: Pause polling automatically when the app/tab is in the background
-    if (!isForeground) return;
+    // AC 2: Pause polling automatically when the app/tab is in the background or simulated offline
+    if (!isForeground || isOffline) return;
 
     const targetChatId = activeChatId;
     const targetIdStr = String(targetChatId);
-    const intervalMs = isChatScreenOpen ? CHAT_POLL_INTERVAL_MS : LIST_POLL_INTERVAL_MS;
+    const baseIntervalMs = isChatScreenOpen ? CHAT_POLL_INTERVAL_MS : LIST_POLL_INTERVAL_MS;
     let cancelled = false;
     let inFlight = false;
     let timerId: number | null = null;
@@ -523,15 +589,18 @@ export function useChat({
     };
 
     const scheduleNext = () => {
-      if (cancelled || document.hidden) return;
+      if (cancelled || document.hidden || isSimulatedOffline()) return;
       clearScheduledTimer();
+      // AC 4: Exponential backoff based on consecutive error count
+      const delayMs = computeBackoffDelayMs(baseIntervalMs, consecutiveErrorsRef.current);
+      setNextRetryDelayMs(delayMs);
       timerId = window.setTimeout(() => {
         void poll();
-      }, intervalMs);
+      }, delayMs);
     };
 
     const poll = async () => {
-      if (cancelled || !token || !isSessionReady || document.hidden) return;
+      if (cancelled || !token || !isSessionReady || document.hidden || isSimulatedOffline()) return;
       // AC 3: Prevent overlapping requests if a poll or manual refresh is already in flight
       if (inFlight) return;
       inFlight = true;
@@ -568,9 +637,20 @@ export function useChat({
           }
         }
 
+        // AC 4: Reset backoff state immediately on successful poll
+        if (consecutiveErrorsRef.current > 0) {
+          consecutiveErrorsRef.current = 0;
+          setConsecutivePollErrors(0);
+          setPollErrorMsg(null);
+        }
         setLastSyncedAt(formatNowTime());
-      } catch {
-        // Error backoff will be expanded in AP 4
+      } catch (err) {
+        if (!cancelled) {
+          const nextErrCount = consecutiveErrorsRef.current + 1;
+          consecutiveErrorsRef.current = nextErrCount;
+          setConsecutivePollErrors(nextErrCount);
+          setPollErrorMsg(formatError(err));
+        }
       } finally {
         inFlight = false;
         if (!cancelled) {
@@ -588,7 +668,15 @@ export function useChat({
       cancelled = true;
       clearScheduledTimer();
     };
-  }, [token, isSessionReady, userId, activeChatId, isForeground, isChatScreenOpen, reloadRooms]);
+  }, [token, isSessionReady, userId, activeChatId, isForeground, isOffline, isChatScreenOpen, reloadRooms]);
+
+  const retryConnectionNow = useCallback(async () => {
+    if (simulatedOffline) {
+      setSimulatedOffline(false);
+      return;
+    }
+    await pollMessagesNow.current();
+  }, [simulatedOffline, setSimulatedOffline]);
 
   const archivedChatId = channels.find((c) => c.archived)?.chatid;
 
@@ -1293,8 +1381,17 @@ export function useChat({
     setNotifs,
     markAllRead,
     openNotif,
-    // Adaptive polling state (AC 2)
+    // Adaptive polling & connection resilience state (AC 2, AC 4)
     isForeground,
+    isOffline,
+    simulatedOffline,
+    setSimulatedOffline,
+    toggleSimulatedOffline,
+    consecutivePollErrors,
+    pollErrorMsg,
+    nextRetryDelayMs,
+    hasConnectionOutage,
+    retryConnectionNow,
     isSyncing,
     lastSyncedAt,
     pollingMode,

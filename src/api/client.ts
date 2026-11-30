@@ -9,6 +9,20 @@ export const DIRECT_BACKUP_URL = 'https://api.chat.throin.de';
 export const BASE_URL = LIVE_BASE_URL;
 
 const ACCESS_TOKEN_KEY = 'hse_chat_access_token';
+const SIMULATE_OFFLINE_KEY = 'hse_chat_simulate_offline';
+
+export function isSimulatedOffline(): boolean {
+  return localStorage.getItem(SIMULATE_OFFLINE_KEY) === 'true';
+}
+
+export function setSimulatedOfflineStore(offline: boolean): void {
+  if (offline) {
+    localStorage.setItem(SIMULATE_OFFLINE_KEY, 'true');
+  } else {
+    localStorage.removeItem(SIMULATE_OFFLINE_KEY);
+  }
+  window.dispatchEvent(new Event('hse-offline-mode-change'));
+}
 
 /** Reads the X-Access-Token from localStorage (or optional .env.local VITE_ACCESS_TOKEN). */
 export function getAccessToken(): string {
@@ -124,6 +138,10 @@ export async function request<T = ApiResponse>(
   name: string,
   params: Params = {},
 ): Promise<T> {
+  if (isSimulatedOffline() || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+    throw new Error('Failed to fetch: Offline mode active');
+  }
+
   if (isMockModeEnabled()) {
     return handleMockRequest<T>(name, params);
   }
