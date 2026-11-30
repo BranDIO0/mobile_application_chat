@@ -10,6 +10,7 @@ import {
   Hash,
   LogOut,
   PauseCircle,
+  PenLine,
   Plus,
   Radio,
   RefreshCw,
@@ -106,8 +107,19 @@ function TreeGroup({
   muted?: boolean;
 }) {
   const { collapsed, toggleCollapsed } = useUI();
-  const { activeChannelId, openChannel } = useServerState();
+  const { activeChannelId, openChannel, drafts } = useServerState();
   const closed = collapsed.includes(id);
+
+  const renderDraftPill = (c: Channel) => {
+    const draftText = drafts[c.id]?.trim();
+    if (!draftText || c.archived) return null;
+    return (
+      <span className="tree-draft-pill" title={`Entwurf: ${draftText}`}>
+        <PenLine size={10} strokeWidth={2.5} />
+        <span>Entwurf</span>
+      </span>
+    );
+  };
 
   // Separate main channel and sorted subchannels for modules
   const mainChannel = items.find(
@@ -163,6 +175,7 @@ function TreeGroup({
             >
               {renderChannelIcon(mainChannel)}
               <span className="channel-name">{mainChannel.name}</span>
+              {renderDraftPill(mainChannel)}
             </button>
             {subChannels.length > 0 && (
               <div className="tree-sub-list">
@@ -174,6 +187,7 @@ function TreeGroup({
                   >
                     {renderChannelIcon(c)}
                     <span className="channel-name">{c.name}</span>
+                    {renderDraftPill(c)}
                   </button>
                 ))}
               </div>
@@ -188,6 +202,7 @@ function TreeGroup({
             >
               {renderChannelIcon(c)}
               <span className="channel-name">{c.name}</span>
+              {renderDraftPill(c)}
             </button>
           ))
         )}

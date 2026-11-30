@@ -19,6 +19,16 @@ import {
 import type { ChatRoom, UserProfile } from '../types';
 import { fileToBase64 } from '../utils/fileToBase64';
 import {
+  buildStorageScopeKey,
+  loadCachedChatSnapshot,
+  loadLastActiveChannelId,
+  loadStoredDrafts,
+  saveCachedChatSnapshot,
+  saveLastActiveChannelId,
+  saveStoredDrafts,
+  wipeAllLocalChatStorage,
+} from '../utils/chatStorage';
+import {
   buildCustomGroupRoomName,
   buildModuleMainRoomName,
   buildSubgroupRoomName,
@@ -263,12 +273,63 @@ export function useChat({
   const [profiles, setProfiles] = useState<UserProfile[]>([]);
   const [loadingRooms, setLoadingRooms] = useState(false);
 
-  const [activeChannelId, setActiveChannelIdState] = useState<string>('0');
-  const activeChannelIdRef = useRef<string>('0');
-  const setActiveChannelId = useCallback((id: string) => {
-    activeChannelIdRef.current = id;
-    setActiveChannelIdState(id);
+  const [activeChannelId, setActiveChannelIdState] = useState<string>(() => {
+    const scope = buildStorageScopeKey(serverMode, userId);
+    return loadLastActiveChannelId(scope) ?? '0';
+  });
+  const activeChannelIdRef = useRef<string>(activeChannelId);
+  const scopeKey = buildStorageScopeKey(serverMode, userId);
+
+  const setActiveChannelId = useCallback(
+    (id: string) => {
+      activeChannelIdRef.current = id;
+      setActiveChannelIdState(id);
+      saveLastActiveChannelId(scopeKey, id);
+    },
+    [scopeKey],
+  );
+
+  // Key-Value room drafts (unsent message text per channelId)
+  const [drafts, setDrafts] = useState<Record<string, string>>(() => loadStoredDrafts());
+
+  const setDraft = useCallback((channelId: string, text: string) => {
+    setDrafts((prev) => {
+      const next = { ...prev };
+      if (text) {
+        next[channelId] = text;
+      } else {
+        delete next[channelId];
+      }
+      saveStoredDrafts(next);
+      return next;
+    });
   }, []);
+
+  const getDraft = useCallback((channelId: string) => drafts[channelId] ?? '', [drafts]);
+
+  // Hydrate cached channels (message history) & modules from IndexedDB on startup / user switch
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    loadCachedChatSnapshot(scopeKey)
+      .then((snapshot) => {
+        if (cancelled || !snapshot) return;
+        setChannels((prev) => (prev.length === 0 ? snapshot.channels : prev));
+        setModules((prev) =>
+          snapshot.modules.length > 0 && prev.every((m) => !m.joined) ? snapshot.modules : prev,
+        );
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [token, scopeKey]);
+
+  // Persist channels (message history) & modules into IndexedDB whenever they update
+  useEffect(() => {
+    if (!token || channels.length === 0) return;
+    void saveCachedChatSnapshot(scopeKey, channels, modules);
+  }, [token, scopeKey, channels, modules]);
 
   const localChannelsRef = useRef<Map<string, Channel>>(new Map());
   const localModulesRef = useRef<Map<string, Module>>(new Map());
@@ -385,6 +446,13 @@ export function useChat({
       })),
     );
   }, []);
+
+  /** Privacy requirement: wipes all cached chats, messages, drafts, and outbox items on logout. */
+  const wipeLocalCacheOnLogout = useCallback(async () => {
+    setDrafts({});
+    resetServerStateForMode(serverMode);
+    await wipeAllLocalChatStorage();
+  }, [resetServerStateForMode, serverMode]);
 
   // ── Load rooms (getchats), invites (getinvites), and profiles (getprofiles) from Backend ──
   const reloadRooms = useCallback(async () => {
@@ -1354,6 +1422,10 @@ export function useChat({
     loadingRooms,
     reloadRooms,
     resetServerStateForMode,
+    wipeLocalCacheOnLogout,
+    drafts,
+    getDraft,
+    setDraft,
     channel,
     moduleOf,
     activeChannel,

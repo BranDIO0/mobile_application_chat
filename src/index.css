@@ -405,8 +405,26 @@ button:not(:disabled), [role='button'] { cursor: pointer; }
   display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 18px 8px 24px; border: none; background: none;
   color: var(--g300); font-size: 15px; font-weight: 500; text-align: left; cursor: pointer; transition: background 0.15s, color 0.15s;
 }
-.tree-item .channel-name,
-.tree-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree-item .channel-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tree-draft-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #fecdd3;
+  background: rgba(227, 0, 57, 0.28);
+  border: 1px solid rgba(251, 113, 133, 0.45);
+  padding: 1px 6px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+}
 .tree-item:hover { background: rgba(255, 255, 255, 0.06); color: #fff; }
 .tree-item.active { background: var(--navy-row); color: #fff; font-weight: 600; }
 .tree-item.muted { color: var(--g400); }

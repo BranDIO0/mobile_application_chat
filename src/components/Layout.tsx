@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import {
   AlertCircle,
   BatteryFull,
@@ -366,9 +366,9 @@ export function ChatArea({ channel, dateLabel = 'Heute' }: { channel: Channel; d
 }
 
 export function InputBar({ channel }: { channel: Channel }) {
-  const { sendMessage, attachFile } = useServerState();
-  const [text, setText] = useState('');
+  const { sendMessage, attachFile, getDraft, setDraft } = useServerState();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const text = getDraft(channel.id);
 
   if (channel.archived) {
     return (
@@ -386,8 +386,9 @@ export function InputBar({ channel }: { channel: Channel }) {
 
   const send = () => {
     if (!text.trim()) return;
-    sendMessage(channel.id, text.trim());
-    setText('');
+    const toSend = text.trim();
+    setDraft(channel.id, '');
+    void sendMessage(channel.id, toSend);
   };
 
   return (
@@ -406,7 +407,7 @@ export function InputBar({ channel }: { channel: Channel }) {
         onChange={(e) => {
           const f = e.target.files?.[0];
           if (f) {
-            attachFile(channel.id, f);
+            void attachFile(channel.id, f);
           }
           e.target.value = '';
         }}
@@ -423,7 +424,7 @@ export function InputBar({ channel }: { channel: Channel }) {
         type="text"
         placeholder="Nachricht schreiben…"
         value={text}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => setDraft(channel.id, e.target.value)}
         aria-label="Nachricht"
       />
       <button type="submit" className="round-btn solid" aria-label="Senden">
