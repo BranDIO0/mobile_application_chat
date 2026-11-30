@@ -315,73 +315,123 @@ export function Settings() {
     <>
       <SubHeader title="Einstellungen" />
       <div className="scrollable">
-        <div className="sec">Datenquelle & Server</div>
-        <div style={{ padding: '10px 18px', background: '#fff', borderBottom: '1px solid var(--line)' }}>
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: '1fr 1fr 1fr',
-              gap: 4,
-              background: 'var(--input)',
-              padding: 4,
-              borderRadius: 'var(--r-md)',
-              border: '1.5px solid var(--line)',
-            }}
-          >
+        {/* 1. Konto & Profil (Oben) */}
+        <div className="sec">Konto & Profil</div>
+        <div className="setting-row">
+          <span className="s-label">Hochschulkürzel</span>
+          <span className="s-val">{userId}</span>
+        </div>
+        <div className="setting-row" {...clickable(() => navigate('profile'))}>
+          <span className="s-label">Anzeigename</span>
+          <span className="s-val">
+            {shortName} <Chev />
+          </span>
+        </div>
+
+        {/* 2. Usability & Barrierefreiheit */}
+        <div className="sec">Usability & Barrierefreiheit</div>
+        <div
+          className="setting-row"
+          style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 8, padding: '12px 18px' }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', alignItems: 'center' }}>
+            <span className="s-label">Schriftgröße</span>
+            <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--g600)' }}>
+              {s.fontSizeScale === '130' ? 'Sehr groß (130 %)' : s.fontSizeScale === '115' ? 'Groß (115 %)' : 'Standard (100 %)'}
+            </span>
+          </div>
+          <div className="font-scale-selector" role="radiogroup" aria-label="Schriftgröße auswählen">
             {(
               [
-                { id: 'live', label: 'HSE-Live', msg: 'HSE-Server (www2.hs-esslingen.de) aktiv' },
-                { id: 'backup', label: 'Backup-Server', msg: 'Backup-Server (api.chat.throin.de) aktiv' },
-                { id: 'mock', label: 'Mockup', msg: 'Mockup-Daten (Lokaler Server) aktiv' },
-              ] as const
-            ).map((opt) => {
-              const active = serverMode === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => {
-                    setServerMode(opt.id);
-                    toast(opt.msg);
-                  }}
-                  style={{
-                    padding: '6px 6px',
-                    borderRadius: 9,
-                    border: 'none',
-                    fontSize: 11.5,
-                    fontWeight: 700,
-                    background: active ? 'var(--navy)' : 'transparent',
-                    color: active ? '#fff' : 'var(--g600)',
-                    transition: 'all 0.15s',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
+                { id: '100' as const, label: 'Standard (100 %)' },
+                { id: '115' as const, label: 'Groß (115 %)' },
+                { id: '130' as const, label: 'Sehr groß (130 %)' },
+              ]
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                role="radio"
+                aria-checked={s.fontSizeScale === opt.id}
+                className={`scale-btn${s.fontSizeScale === opt.id ? ' active' : ''}`}
+                onClick={() => setSettings({ ...s, fontSizeScale: opt.id })}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
-        </div>
-        <div className="setting-row" {...clickable(cycleServerMode)}>
-          <span className="s-label">Aktiver Endpunkt</span>
-          <span className="s-val">
-            {serverModeLabel} <Chev />
-          </span>
         </div>
         <div className="setting-row">
           <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <span className="s-label">Offline-Modus simulieren</span>
-            <span style={{ fontSize: 11, color: 'var(--g500)' }}>
-              Trennt Server-Verbindung zum Testen von Backoff & Warteschleife
-            </span>
+            <span className="s-label">Hoher Kontrast</span>
+            <span style={{ fontSize: 11, color: 'var(--g500)' }}>WCAG AAA (7:1) & stärkere Konturen</span>
+          </div>
+          <Toggle on={s.highContrast} onChange={set('highContrast')} label="Hoher Kontrast" />
+        </div>
+        <div className="setting-row">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+            <span className="s-label">Text-Labels in Navigation</span>
+            <span style={{ fontSize: 11, color: 'var(--g500)' }}>Beschriftungen in unterer TabBar</span>
           </div>
           <Toggle
-            on={simulatedOffline}
-            onChange={setSimulatedOffline}
-            label="Offline-Modus simulieren"
+            on={s.showTabLabels}
+            onChange={set('showTabLabels')}
+            label="Text-Labels in Navigation anzeigen"
+          />
+        </div>
+        <div className="setting-row">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+            <span className="s-label">Animationen reduzieren</span>
+            <span style={{ fontSize: 11, color: 'var(--g500)' }}>Reduziert Übergänge & Bildschirmeffekte</span>
+          </div>
+          <Toggle
+            on={s.reducedMotion}
+            onChange={set('reducedMotion')}
+            label="Animationen reduzieren"
           />
         </div>
 
+        {/* 3. Medien-Speicher & Cache */}
+        <div className="sec">Medien-Speicher & Cache (LRU / TTL)</div>
+        <div
+          className="setting-row"
+          style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8, padding: '12px 18px' }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <HardDrive size={19} color="var(--navy)" />
+            <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
+              <span className="s-label" style={{ fontWeight: 600 }}>
+                Lokaler Medien-Cache ({mediaCacheStats.count} / {mediaCacheStats.maxItems} Dateien)
+              </span>
+              <span style={{ fontSize: 11.5, color: 'var(--g500)' }}>
+                Belegt: {formatFileSize(mediaCacheStats.totalBytes)} von max. 15 MB · Auto-Löschung
+                nach 14 Tagen
+              </span>
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button
+              type="button"
+              className="media-storage-clear-btn"
+              style={{ flex: 1 }}
+              disabled={mediaCacheStats.count === 0}
+              onClick={() => void clearOldMediaCache(5)}
+            >
+              <Trash2 size={14} />
+              <span>Ältere bereinigen (Top 5 behalten)</span>
+            </button>
+            <button
+              type="button"
+              className="media-storage-clear-btn"
+              disabled={mediaCacheStats.count === 0}
+              onClick={() => void clearOldMediaCache(0)}
+            >
+              <span>Alle leeren</span>
+            </button>
+          </div>
+        </div>
+
+        {/* 4. Verschiedene Ansichten & Semester-Einstellungen (Unten) */}
         <div className="sec">Ansicht & Rolle simulieren (Rechte-Test)</div>
         <div
           style={{
@@ -756,6 +806,61 @@ export function Settings() {
             </button>
           </div>
         </div>
+
+        {/* 5. Datenquelle, Server & Netzwerk-Simulation (Ganz unten) */}
+        <div className="sec">Datenquelle & Server-Verbindung</div>
+        <div style={{ padding: '10px 18px', background: '#fff', borderBottom: '1px solid var(--line)' }}>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr 1fr',
+              gap: 4,
+              background: 'var(--input)',
+              padding: 4,
+              borderRadius: 'var(--r-md)',
+              border: '1.5px solid var(--line)',
+            }}
+          >
+            {(
+              [
+                { id: 'live', label: 'HSE-Live', msg: 'HSE-Server (www2.hs-esslingen.de) aktiv' },
+                { id: 'backup', label: 'Backup-Server', msg: 'Backup-Server (api.chat.throin.de) aktiv' },
+                { id: 'mock', label: 'Mockup', msg: 'Mockup-Daten (Lokaler Server) aktiv' },
+              ] as const
+            ).map((opt) => {
+              const active = serverMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setServerMode(opt.id);
+                    toast(opt.msg);
+                  }}
+                  style={{
+                    padding: '6px 6px',
+                    borderRadius: 9,
+                    border: 'none',
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    background: active ? 'var(--navy)' : 'transparent',
+                    color: active ? '#fff' : 'var(--g600)',
+                    transition: 'all 0.15s',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        <div className="setting-row" {...clickable(cycleServerMode)}>
+          <span className="s-label">Aktiver Endpunkt</span>
+          <span className="s-val">
+            {serverModeLabel} <Chev />
+          </span>
+        </div>
         {serverMode === 'live' && (
           <div
             className="setting-row"
@@ -810,114 +915,17 @@ export function Settings() {
             </div>
           </div>
         )}
-
-        <div className="sec">Konto</div>
-        <div className="setting-row">
-          <span className="s-label">Hochschulkürzel</span>
-          <span className="s-val">{userId}</span>
-        </div>
-        <div className="setting-row" {...clickable(() => navigate('profile'))}>
-          <span className="s-label">Anzeigename</span>
-          <span className="s-val">
-            {shortName} <Chev />
-          </span>
-        </div>
-
-        <div className="sec">Medien-Speicher & Cache (LRU / TTL)</div>
-        <div
-          className="setting-row"
-          style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8, padding: '12px 18px' }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <HardDrive size={19} color="var(--navy)" />
-            <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
-              <span className="s-label" style={{ fontWeight: 600 }}>
-                Lokaler Medien-Cache ({mediaCacheStats.count} / {mediaCacheStats.maxItems} Dateien)
-              </span>
-              <span style={{ fontSize: 11.5, color: 'var(--g500)' }}>
-                Belegt: {formatFileSize(mediaCacheStats.totalBytes)} von max. 15 MB · Auto-Löschung
-                nach 14 Tagen
-              </span>
-            </div>
-          </div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button
-              type="button"
-              className="media-storage-clear-btn"
-              style={{ flex: 1 }}
-              disabled={mediaCacheStats.count === 0}
-              onClick={() => void clearOldMediaCache(5)}
-            >
-              <Trash2 size={14} />
-              <span>Ältere bereinigen (Top 5 behalten)</span>
-            </button>
-            <button
-              type="button"
-              className="media-storage-clear-btn"
-              disabled={mediaCacheStats.count === 0}
-              onClick={() => void clearOldMediaCache(0)}
-            >
-              <span>Alle leeren</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="sec">Barrierefreiheit</div>
         <div className="setting-row">
           <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <span className="s-label">Hoher Kontrast</span>
-            <span style={{ fontSize: 11, color: 'var(--g500)' }}>WCAG AAA (7:1) & stärkere Konturen</span>
-          </div>
-          <Toggle on={s.highContrast} onChange={set('highContrast')} label="Hoher Kontrast" />
-        </div>
-        <div className="setting-row" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 8, padding: '12px 18px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', alignItems: 'center' }}>
-            <span className="s-label">Schriftgröße</span>
-            <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--g600)' }}>
-              {s.fontSizeScale === '130' ? 'Sehr groß (130 %)' : s.fontSizeScale === '115' ? 'Groß (115 %)' : 'Standard (100 %)'}
+            <span className="s-label">Offline-Modus simulieren</span>
+            <span style={{ fontSize: 11, color: 'var(--g500)' }}>
+              Trennt Server-Verbindung zum Testen von Backoff & Warteschleife
             </span>
           </div>
-          <div className="font-scale-selector" role="radiogroup" aria-label="Schriftgröße auswählen">
-            {(
-              [
-                { id: '100' as const, label: 'Standard (100 %)' },
-                { id: '115' as const, label: 'Groß (115 %)' },
-                { id: '130' as const, label: 'Sehr groß (130 %)' },
-              ]
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                role="radio"
-                aria-checked={s.fontSizeScale === opt.id}
-                className={`scale-btn${s.fontSizeScale === opt.id ? ' active' : ''}`}
-                onClick={() => setSettings({ ...s, fontSizeScale: opt.id })}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="setting-row">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <span className="s-label">Text-Labels in Navigation</span>
-            <span style={{ fontSize: 11, color: 'var(--g500)' }}>Beschriftungen in unterer TabBar</span>
-          </div>
           <Toggle
-            on={s.showTabLabels}
-            onChange={set('showTabLabels')}
-            label="Text-Labels in Navigation anzeigen"
-          />
-        </div>
-        <div className="setting-row">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <span className="s-label">Animationen reduzieren</span>
-            <span style={{ fontSize: 11, color: 'var(--g500)' }}>Reduziert Übergänge & Bildschirmeffekte</span>
-          </div>
-          <Toggle
-            on={s.reducedMotion}
-            onChange={set('reducedMotion')}
-            label="Animationen reduzieren"
+            on={simulatedOffline}
+            onChange={setSimulatedOffline}
+            label="Offline-Modus simulieren"
           />
         </div>
 

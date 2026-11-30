@@ -11,11 +11,8 @@ import {
   FolderOpen,
   Hash,
   LogOut,
-  PauseCircle,
   PenLine,
   Plus,
-  Radio,
-  RefreshCw,
   Trash2,
   UserPlus,
   Users,
@@ -33,7 +30,11 @@ import type { Channel } from '../data/catalog';
 import { CATEGORIES, slugifyName } from '../data/catalog';
 import { useAuthContext, useServerState, useUI } from '../context/AppContext';
 import { buildModuleMainRoomName, buildSubgroupRoomName } from '../utils/roomParser';
-import { formatSemesterLabel } from '../utils/semesterConfig';
+import {
+  formatSemesterHeading,
+  formatSemesterLabel,
+  getSemesterSortKey,
+} from '../utils/semesterConfig';
 
 function renderChannelIcon(c: Channel) {
   if (c.archived) {
@@ -101,6 +102,17 @@ function sortChannelsByType(channels: Channel[]): Channel[] {
   });
 }
 
+const SUBROOM_LONG_PRESS_MS = 450;
+
+function isSubroomChannel(c: Channel): boolean {
+  if (c.archived || c.chatid === 0) return false;
+  const isMain =
+    c.subtype === 'main' ||
+    c.name.toLowerCase() === 'hauptkanal' ||
+    /[:_]MAIN$/i.test(c.rawName);
+  return !isMain;
+}
+
 function TreeGroup({
   id,
   title,
@@ -108,6 +120,7 @@ function TreeGroup({
   addLabel,
   onAdd,
   muted,
+  onLongPressSubroom,
 }: {
   id: string;
   title: string;
@@ -115,10 +128,107 @@ function TreeGroup({
   addLabel?: string;
   onAdd?: () => void;
   muted?: boolean;
+  onLongPressSubroom?: (c: Channel) => void;
 }) {
   const { collapsed, toggleCollapsed } = useUI();
   const { activeChannelId, openChannel, drafts, outboxQueue } = useServerState();
   const closed = collapsed.includes(id);
+  const lpTimerRef = useRef<number | null>(null);
+  const lpTriggeredRef = useRef<boolean>(false);
+  const lpLastAtRef = useRef<number>(0);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  const clearLp = () => {
+    if (lpTimerRef.current !== null) {
+      window.clearTimeout(lpTimerRef.current);
+      lpTimerRef.current = null;
+    }
+    touchStartRef.current = null;
+  };
+
+  const startLp = (c: Channel) => {
+    if (!onLongPressSubroom || !isSubroomChannel(c)) return;
+    clearLp();
+    lpTriggeredRef.current = false;
+    lpTimerRef.current = window.setTimeout(() => {
+      lpTriggeredRef.current = true;
+      lpLastAtRef.current = Date.now();
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        try {
+          navigator.vibrate(15);
+        } catch {
+          // ignore vibration permission errors
+        }
+      }
+      onLongPressSubroom(c);
+    }, SUBROOM_LONG_PRESS_MS);
+  };
+
+  useEffect(() => () => clearLp(), []);
+
+  const buildSubroomTouchProps = (c: Channel) => {
+    if (!onLongPressSubroom || !isSubroomChannel(c)) {
+      return {
+        onClick: () => openChannel(c.id),
+      };
+    }
+    return {
+      onTouchStart: (e: React.TouchEvent<HTMLButtonElement>) => {
+        const t = e.touches[0];
+        if (t) {
+          touchStartRef.current = { x: t.clientX, y: t.clientY };
+        }
+        startLp(c);
+      },
+      onTouchMove: (e: React.TouchEvent<HTMLButtonElement>) => {
+        if (!touchStartRef.current) return;
+        const t = e.touches[0];
+        if (!t) return;
+        const dx = Math.abs(t.clientX - touchStartRef.current.x);
+        const dy = Math.abs(t.clientY - touchStartRef.current.y);
+        if (dx > 12 || dy > 12) {
+          clearLp();
+        }
+      },
+      onTouchEnd: (e: React.TouchEvent<HTMLButtonElement>) => {
+        clearLp();
+        if (lpTriggeredRef.current) {
+          e.preventDefault();
+        }
+      },
+      onTouchCancel: clearLp,
+      onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
+        if (e.pointerType === 'touch') return;
+        startLp(c);
+      },
+      onPointerUp: (e: React.PointerEvent<HTMLButtonElement>) => {
+        if (e.pointerType === 'touch') return;
+        clearLp();
+      },
+      onPointerLeave: (e: React.PointerEvent<HTMLButtonElement>) => {
+        if (e.pointerType === 'touch') return;
+        clearLp();
+      },
+      onPointerCancel: (e: React.PointerEvent<HTMLButtonElement>) => {
+        if (e.pointerType === 'touch') return;
+        clearLp();
+      },
+      onContextMenu: (e: React.MouseEvent<HTMLButtonElement>) => {
+        e.preventDefault();
+        clearLp();
+        if (Date.now() - lpLastAtRef.current < 450) return;
+        onLongPressSubroom(c);
+      },
+      onClick: (e: React.MouseEvent<HTMLButtonElement>) => {
+        if (lpTriggeredRef.current || Date.now() - lpLastAtRef.current < 450) {
+          e.preventDefault();
+          lpTriggeredRef.current = false;
+          return;
+        }
+        openChannel(c.id);
+      },
+    };
+  };
 
   const renderChannelBadges = (c: Channel) => {
     const draftText = drafts[c.id]?.trim();
@@ -205,8 +315,9 @@ function TreeGroup({
                 {subChannels.map((c) => (
                   <button
                     key={c.id}
+                    type="button"
                     className={`tree-item tree-item-sub${c.id === activeChannelId && !c.archived ? ' active' : ''}${muted ? ' muted' : ''}`}
-                    onClick={() => openChannel(c.id)}
+                    {...buildSubroomTouchProps(c)}
                   >
                     {renderChannelIcon(c)}
                     <span className="channel-name">{c.name}</span>
@@ -220,8 +331,9 @@ function TreeGroup({
           subChannels.map((c) => (
             <button
               key={c.id}
+              type="button"
               className={`tree-item${c.id === activeChannelId && !c.archived ? ' active' : ''}${muted ? ' muted' : ''}`}
-              onClick={() => openChannel(c.id)}
+              {...buildSubroomTouchProps(c)}
             >
               {renderChannelIcon(c)}
               <span className="channel-name">{c.name}</span>
@@ -251,29 +363,65 @@ export function Chats() {
     modules,
     channels,
     activeChannel,
+    openChannel,
+    deleteChannel,
     canCreateModule,
+    canDeleteChannel,
     activeSemesterLabel,
   } = useServerState();
+  const [longPressedSubroom, setLongPressedSubroom] = useState<Channel | null>(null);
+  const [confirmDeleteSubroom, setConfirmDeleteSubroom] = useState<Channel | null>(null);
 
   const joined = modules.filter((m) => m.joined);
   const custom = channels.filter((c) => !c.moduleId && !c.archived);
   const archived = channels.filter((c) => c.archived);
 
-  // AC 3 & AC 4: Group archived channels by their original module + semester (e.g. "Mathe 1 (SS 25)" or "Mathe 1 (WS 26/27)")
-  const archivedGroupsMap = new Map<string, { id: string; title: string; items: Channel[] }>();
+  // Bundle all archived channels first by Semester/Year (e.g. "WS 26/27 — Wintersemester 2026/27", "SS 2025 — Sommersemester 2025")
+  // and beneath each semester heading group by module (Main Channel + nested subrooms)
+  const semesterBucketsMap = new Map<
+    string,
+    {
+      semCode: string;
+      heading: string;
+      sortKey: number;
+      totalRooms: number;
+      modulesMap: Map<string, { id: string; title: string; items: Channel[] }>;
+    }
+  >();
+
   for (const ch of archived) {
-    const grpId = ch.archivedModuleId ?? `arch_${ch.semesterCode ?? 'OLD'}_${ch.id}`;
-    const grpTitle =
-      ch.archivedModuleTitle ??
-      `${ch.name} (${formatSemesterLabel(ch.semesterCode ?? 'SS25')})`;
-    const existing = archivedGroupsMap.get(grpId);
-    if (existing) {
-      existing.items.push(ch);
+    const semCode = (ch.semesterCode ?? 'SS25').toUpperCase();
+    let bucket = semesterBucketsMap.get(semCode);
+    if (!bucket) {
+      bucket = {
+        semCode,
+        heading: formatSemesterHeading(semCode),
+        sortKey: getSemesterSortKey(semCode),
+        totalRooms: 0,
+        modulesMap: new Map(),
+      };
+      semesterBucketsMap.set(semCode, bucket);
+    }
+    bucket.totalRooms += 1;
+
+    const grpId = ch.archivedModuleId ?? `arch_${semCode}_${ch.id}`;
+    const rawModTitle = (ch.archivedModuleTitle ?? ch.name).replace(/\s*\((?:WS|SS)[^)]+\)\s*$/i, '');
+    const existingMod = bucket.modulesMap.get(grpId);
+    if (existingMod) {
+      existingMod.items.push(ch);
     } else {
-      archivedGroupsMap.set(grpId, { id: grpId, title: grpTitle, items: [ch] });
+      bucket.modulesMap.set(grpId, { id: grpId, title: rawModTitle, items: [ch] });
     }
   }
-  const archivedGroups = Array.from(archivedGroupsMap.values());
+
+  const archivedSemesterSections = Array.from(semesterBucketsMap.values())
+    .sort((a, b) => b.sortKey - a.sortKey)
+    .map((b) => ({
+      semCode: b.semCode,
+      heading: b.heading,
+      totalRooms: b.totalRooms,
+      groups: Array.from(b.modulesMap.values()),
+    }));
 
   const ws26Count = joined.length;
   const customCount = custom.length;
@@ -411,6 +559,7 @@ export function Chats() {
                 items={channels.filter((c) => !c.archived && c.moduleId === m.id)}
                 addLabel="Untergruppe"
                 onAdd={() => setSubgroupModal(m.id)}
+                onLongPressSubroom={(c) => setLongPressedSubroom(c)}
               />
             ))}
             {joined.length === 0 && (
@@ -437,6 +586,7 @@ export function Chats() {
                 items={custom}
                 addLabel="Neue Gruppe"
                 onAdd={() => navigate('freegroup')}
+                onLongPressSubroom={(c) => setLongPressedSubroom(c)}
               />
             ) : (
               <div className="tree-empty-state">
@@ -455,9 +605,20 @@ export function Chats() {
 
         {tab === 'archive' && (
           <>
-            {archivedGroups.length > 0 ? (
-              archivedGroups.map((grp) => (
-                <TreeGroup key={grp.id} id={grp.id} title={grp.title} items={grp.items} muted />
+            {archivedSemesterSections.length > 0 ? (
+              archivedSemesterSections.map((sec) => (
+                <div key={sec.semCode} className="archive-semester-section">
+                  <div className="archive-semester-heading">
+                    <span className="archive-semester-title">{sec.heading}</span>
+                    <span className="archive-semester-badge">
+                      {sec.groups.length} {sec.groups.length === 1 ? 'Modul' : 'Module'} · {sec.totalRooms}{' '}
+                      {sec.totalRooms === 1 ? 'Chat' : 'Chats'}
+                    </span>
+                  </div>
+                  {sec.groups.map((grp) => (
+                    <TreeGroup key={grp.id} id={grp.id} title={grp.title} items={grp.items} muted />
+                  ))}
+                </div>
               ))
             ) : (
               <div className="tree-empty-state">
@@ -468,6 +629,86 @@ export function Chats() {
         )}
       </div>
       <TabBar active="chats" />
+
+      {longPressedSubroom && (
+        <div
+          className="modal-overlay"
+          onClick={() => setLongPressedSubroom(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Aktionen für Unterraum ${longPressedSubroom.name}`}
+        >
+          <div className="modal-sheet subroom-action-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-handle" aria-hidden />
+            <h2 className="modal-title" style={{ marginBottom: 2 }}>
+              {longPressedSubroom.name}
+            </h2>
+            <div className="modal-sub" style={{ marginBottom: 14 }}>
+              Unterraum #{longPressedSubroom.chatid} · {longPressedSubroom.members} Teiln.
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => {
+                  const targetId = longPressedSubroom.id;
+                  setLongPressedSubroom(null);
+                  openChannel(targetId);
+                }}
+              >
+                Unterraum öffnen
+              </button>
+
+              {canDeleteChannel(longPressedSubroom) ? (
+                <button
+                  type="button"
+                  className="btn-danger"
+                  onClick={() => {
+                    const target = longPressedSubroom;
+                    setLongPressedSubroom(null);
+                    setConfirmDeleteSubroom(target);
+                  }}
+                >
+                  <Trash2 size={17} />
+                  <span>Unterraum löschen</span>
+                </button>
+              ) : (
+                <div
+                  style={{
+                    fontSize: 12,
+                    color: 'var(--g500)',
+                    textAlign: 'center',
+                    padding: '6px 8px',
+                    background: 'var(--input)',
+                    borderRadius: 'var(--r-md)',
+                  }}
+                >
+                  Nur eigene Unterräume (oder als Admin) können gelöscht werden.
+                </div>
+              )}
+
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setLongPressedSubroom(null)}
+              >
+                Abbrechen
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirmDeleteSubroom && (
+        <ChatActionConfirm
+          action="delete"
+          channelName={confirmDeleteSubroom.name}
+          isModuleMain={false}
+          onConfirm={() => deleteChannel(confirmDeleteSubroom.id, false)}
+          onClose={() => setConfirmDeleteSubroom(null)}
+        />
+      )}
     </>
   );
 }
@@ -581,8 +822,6 @@ export function ChatView() {
     isChannelOwnedByUser,
     getModuleSubchannels,
     pollingMode,
-    isSyncing,
-    lastSyncedAt,
     nextRetryDelayMs,
     activeSemesterCode,
   } = useServerState();
@@ -631,21 +870,11 @@ export function ChatView() {
     </button>
   );
 
+  const showOutagePill = pollingMode === 'offline' || pollingMode === 'backoff';
   const syncTitle =
     pollingMode === 'offline'
       ? 'Offline-Modus aktiv'
-      : pollingMode === 'backoff'
-        ? `Verbindung gestört · Backoff (${Math.round(nextRetryDelayMs / 1000)}s)`
-        : pollingMode === 'paused'
-          ? 'Polling pausiert (Tab im Hintergrund)'
-          : `Live-Polling aktiv (2,5s)${lastSyncedAt ? ` · Zuletzt ${lastSyncedAt}` : ''}`;
-
-  const pillClass =
-    pollingMode === 'offline' || pollingMode === 'backoff'
-      ? 'warn'
-      : pollingMode === 'paused'
-        ? 'paused'
-        : 'live';
+      : `Verbindung gestört · Nächster Versuch in ${Math.round(nextRetryDelayMs / 1000)}s`;
 
   return (
     <>
@@ -655,34 +884,16 @@ export function ChatView() {
         sub={
           <span className="chat-sub-row">
             <span>{`${mod ? `${mod.short} · ${ch.semesterCode ?? activeSemesterCode}` : 'Eigene Gruppe'} · #${ch.chatid} · ${ch.members} Teiln.`}</span>
-            <span className={`sync-pill ${pillClass}`} title={syncTitle} aria-label={syncTitle}>
-              {pollingMode === 'offline' ? (
-                <>
-                  <WifiOff size={11} strokeWidth={2.5} />
-                  <span>Offline</span>
-                </>
-              ) : pollingMode === 'backoff' ? (
-                <>
-                  <WifiOff size={11} strokeWidth={2.5} />
-                  <span>Backoff {Math.round(nextRetryDelayMs / 1000)}s</span>
-                </>
-              ) : pollingMode === 'paused' ? (
-                <>
-                  <PauseCircle size={11} strokeWidth={2.5} />
-                  <span>Pausiert</span>
-                </>
-              ) : isSyncing ? (
-                <>
-                  <RefreshCw size={11} strokeWidth={2.5} className="spin-icon" />
-                  <span>Live</span>
-                </>
-              ) : (
-                <>
-                  <Radio size={11} strokeWidth={2.5} />
-                  <span>Live</span>
-                </>
-              )}
-            </span>
+            {showOutagePill && (
+              <span className="sync-pill warn" title={syncTitle} aria-label={syncTitle}>
+                <WifiOff size={11} strokeWidth={2.5} />
+                <span>
+                  {pollingMode === 'offline'
+                    ? 'Offline'
+                    : `Verbinde (${Math.round(nextRetryDelayMs / 1000)}s)`}
+                </span>
+              </span>
+            )}
           </span>
         }
       >
