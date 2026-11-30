@@ -11,11 +11,8 @@ import {
   FolderOpen,
   Hash,
   LogOut,
-  PauseCircle,
   PenLine,
   Plus,
-  Radio,
-  RefreshCw,
   Trash2,
   UserPlus,
   Users,
@@ -581,8 +578,6 @@ export function ChatView() {
     isChannelOwnedByUser,
     getModuleSubchannels,
     pollingMode,
-    isSyncing,
-    lastSyncedAt,
     nextRetryDelayMs,
     activeSemesterCode,
   } = useServerState();
@@ -631,21 +626,11 @@ export function ChatView() {
     </button>
   );
 
+  const showOutagePill = pollingMode === 'offline' || pollingMode === 'backoff';
   const syncTitle =
     pollingMode === 'offline'
       ? 'Offline-Modus aktiv'
-      : pollingMode === 'backoff'
-        ? `Verbindung gestört · Backoff (${Math.round(nextRetryDelayMs / 1000)}s)`
-        : pollingMode === 'paused'
-          ? 'Polling pausiert (Tab im Hintergrund)'
-          : `Live-Polling aktiv (2,5s)${lastSyncedAt ? ` · Zuletzt ${lastSyncedAt}` : ''}`;
-
-  const pillClass =
-    pollingMode === 'offline' || pollingMode === 'backoff'
-      ? 'warn'
-      : pollingMode === 'paused'
-        ? 'paused'
-        : 'live';
+      : `Verbindung gestört · Nächster Versuch in ${Math.round(nextRetryDelayMs / 1000)}s`;
 
   return (
     <>
@@ -655,34 +640,16 @@ export function ChatView() {
         sub={
           <span className="chat-sub-row">
             <span>{`${mod ? `${mod.short} · ${ch.semesterCode ?? activeSemesterCode}` : 'Eigene Gruppe'} · #${ch.chatid} · ${ch.members} Teiln.`}</span>
-            <span className={`sync-pill ${pillClass}`} title={syncTitle} aria-label={syncTitle}>
-              {pollingMode === 'offline' ? (
-                <>
-                  <WifiOff size={11} strokeWidth={2.5} />
-                  <span>Offline</span>
-                </>
-              ) : pollingMode === 'backoff' ? (
-                <>
-                  <WifiOff size={11} strokeWidth={2.5} />
-                  <span>Backoff {Math.round(nextRetryDelayMs / 1000)}s</span>
-                </>
-              ) : pollingMode === 'paused' ? (
-                <>
-                  <PauseCircle size={11} strokeWidth={2.5} />
-                  <span>Pausiert</span>
-                </>
-              ) : isSyncing ? (
-                <>
-                  <RefreshCw size={11} strokeWidth={2.5} className="spin-icon" />
-                  <span>Live</span>
-                </>
-              ) : (
-                <>
-                  <Radio size={11} strokeWidth={2.5} />
-                  <span>Live</span>
-                </>
-              )}
-            </span>
+            {showOutagePill && (
+              <span className="sync-pill warn" title={syncTitle} aria-label={syncTitle}>
+                <WifiOff size={11} strokeWidth={2.5} />
+                <span>
+                  {pollingMode === 'offline'
+                    ? 'Offline'
+                    : `Verbinde (${Math.round(nextRetryDelayMs / 1000)}s)`}
+                </span>
+              </span>
+            )}
           </span>
         }
       >
