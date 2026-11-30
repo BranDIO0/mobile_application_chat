@@ -18,9 +18,9 @@ import { useApp } from '../context/AppContext';
 
 export const LOGO_SRC = '/assets/hey-logo.png';
 
-export function StatusBar() {
+export function StatusBar({ chat = false }: { chat?: boolean } = {}) {
   return (
-    <div className="sbar">
+    <div className={`sbar${chat ? ' chat-status-bar' : ''}`}>
       <span>9:41</span>
       <span className="sbar-icons" aria-hidden>
         <Signal size={16} strokeWidth={2.6} />
@@ -70,18 +70,20 @@ export function SubHeader({
   sub,
   back = true,
   backIcon,
+  tone = 'default',
   children,
 }: {
   title: ReactNode;
   sub?: ReactNode;
   back?: boolean;
   backIcon?: ReactNode;
+  tone?: 'default' | 'chat';
   children?: ReactNode;
 }) {
   return (
     <>
-      <StatusBar />
-      <div className="sub-header" style={back ? undefined : { paddingLeft: 18 }}>
+      <StatusBar chat={tone === 'chat'} />
+      <div className={`sub-header${tone === 'chat' ? ' chat-header' : ''}`} style={back ? undefined : { paddingLeft: 18 }}>
         {back && <BackBtn icon={backIcon} />}
         <div className="titles">
           <div className="title">{title}</div>
