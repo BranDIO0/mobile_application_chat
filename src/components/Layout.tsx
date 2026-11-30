@@ -16,6 +16,7 @@ import {
   MessagesCircle,
   Paperclip,
   Pin,
+  PinOff,
   RotateCcw,
   SendHorizontal,
   Signal,
@@ -315,15 +316,39 @@ function MessageStatusBadge({
   }
 }
 
+const LONG_PRESS_MS = 450;
+
 export function ChatArea({ channel, dateLabel = 'Heute' }: { channel: Channel; dateLabel?: string }) {
   const { openFile, typing } = useUI();
-  const { retryMessage } = useServerState();
+  const { retryMessage, toggleMessageImportant } = useServerState();
   const ref = useRef<HTMLDivElement>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressTriggeredRef = useRef<boolean>(false);
+  const [actionMsgId, setActionMsgId] = useState<string | null>(null);
   const isTyping = typing === channel.id;
 
   useEffect(() => {
     ref.current?.scrollTo({ top: ref.current.scrollHeight, behavior: 'smooth' });
   }, [channel.messages.length, channel.id, isTyping]);
+
+  const clearLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
+  const startLongPress = (msgId: string) => {
+    if (channel.archived) return;
+    clearLongPress();
+    longPressTriggeredRef.current = false;
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTriggeredRef.current = true;
+      setActionMsgId((prev) => (prev === msgId ? null : msgId));
+    }, LONG_PRESS_MS);
+  };
+
+  useEffect(() => () => clearLongPress(), []);
 
   return (
     <div
@@ -333,6 +358,9 @@ export function ChatArea({ channel, dateLabel = 'Heute' }: { channel: Channel; d
       aria-live="polite"
       aria-label={`Nachrichten in ${channel.name}`}
       style={channel.archived ? { background: '#f9fafb' } : undefined}
+      onClick={() => {
+        if (actionMsgId) setActionMsgId(null);
+      }}
     >
       {channel.messages.length === 0 ? (
         <div className="empty-chat">
@@ -348,10 +376,34 @@ export function ChatArea({ channel, dateLabel = 'Heute' }: { channel: Channel; d
       {channel.messages.map((m) => {
         const self = m.from === 'self';
         const statusCls = self && m.deliveryStatus ? ` status-${m.deliveryStatus}` : '';
+        const impCls = m.important ? ' is-important' : '';
+        const isActionOpen = actionMsgId === m.id;
+
         return (
-          <div key={m.id} className={`msg ${self ? 'self' : 'other'}${statusCls}`}>
+          <div
+            key={m.id}
+            id={`msg-${m.id}`}
+            className={`msg ${self ? 'self' : 'other'}${statusCls}${impCls}`}
+            onPointerDown={() => startLongPress(m.id)}
+            onPointerUp={clearLongPress}
+            onPointerLeave={clearLongPress}
+            onPointerCancel={clearLongPress}
+            onContextMenu={(e) => {
+              if (channel.archived) return;
+              e.preventDefault();
+              clearLongPress();
+              setActionMsgId((prev) => (prev === m.id ? null : m.id));
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="msg-meta">
               {m.dozent && <span className="badge-dozent">Dozent</span>}
+              {m.important && (
+                <span className="badge-important" title="Als wichtig markierte Nachricht">
+                  <Pin size={10} strokeWidth={2.6} />
+                  <span>Wichtig</span>
+                </span>
+              )}
               <span>
                 {self ? 'Du' : m.from} · {m.time}
               </span>
@@ -359,11 +411,28 @@ export function ChatArea({ channel, dateLabel = 'Heute' }: { channel: Channel; d
                 <MessageStatusBadge msg={m} channelId={channel.id} onRetry={retryMessage} />
               )}
             </div>
-            {m.text && <div className="msg-bubble">{m.text}</div>}
+            {m.text && (
+              <div
+                className="msg-bubble"
+                title={
+                  channel.archived
+                    ? undefined
+                    : 'Gedrückt halten (oder Rechtsklick), um als „Wichtig“ zu markieren'
+                }
+              >
+                {m.text}
+              </div>
+            )}
             {m.file && (
               <button
                 className="msg-file"
-                onClick={() => openFile(m.file!, self ? 'dir' : m.from, channel.id)}
+                onClick={() => {
+                  if (longPressTriggeredRef.current) {
+                    longPressTriggeredRef.current = false;
+                    return;
+                  }
+                  openFile(m.file!, self ? 'dir' : m.from, channel.id);
+                }}
               >
                 <span className="msg-file-icon">
                   {m.file.kind === 'img' ? <Image size={18} /> : <FileText size={18} />}
@@ -376,6 +445,31 @@ export function ChatArea({ channel, dateLabel = 'Heute' }: { channel: Channel; d
                   </span>
                 </span>
               </button>
+            )}
+            {isActionOpen && !channel.archived && (
+              <div className="msg-longpress-popover" role="menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={`msg-pin-action-btn${m.important ? ' unpin' : ''}`}
+                  onClick={() => {
+                    void toggleMessageImportant(channel.id, m.id);
+                    setActionMsgId(null);
+                  }}
+                >
+                  {m.important ? (
+                    <>
+                      <PinOff size={14} strokeWidth={2.4} />
+                      <span>Wichtig-Markierung entfernen</span>
+                    </>
+                  ) : (
+                    <>
+                      <Pin size={14} strokeWidth={2.4} />
+                      <span>Als „Wichtig“ markieren</span>
+                    </>
+                  )}
+                </button>
+              </div>
             )}
           </div>
         );

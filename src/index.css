@@ -649,6 +649,79 @@ button:not(:disabled), [role='button'] { cursor: pointer; }
 /* Issue #21: dezenteres Dozent-Badge – helle Rot-Tönung statt Vollfläche, dünner Rand.
    Textfarbe #b8002e erreicht auf --red-10 ca. 5.8:1 Kontrast (WCAG AA). */
 .badge-dozent { background: var(--red-10); color: #b8002e; border: 1px solid rgba(227, 0, 57, 0.25); font-size: 9px; font-weight: 600; padding: 0 6px; border-radius: 9999px; text-transform: uppercase; letter-spacing: 0.3px; line-height: 14px; }
+/* AC 1 & AC 2: Important message badge, border highlight & long-press action popover */
+.badge-important {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: var(--warn-bg);
+  color: var(--warn);
+  border: 1px solid rgba(180, 83, 9, 0.35);
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 0 6px;
+  border-radius: 9999px;
+  line-height: 15px;
+}
+.msg {
+  position: relative;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.msg.is-important.other .msg-bubble {
+  border: 1.5px solid rgba(180, 83, 9, 0.45);
+  background: #fffdf7;
+}
+.msg.is-important.self .msg-bubble {
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.65);
+}
+.msg.jump-highlight .msg-bubble,
+.msg.jump-highlight .msg-file {
+  animation: pinFlash 1.4s ease-out;
+}
+@keyframes pinFlash {
+  0%, 30% {
+    box-shadow: 0 0 0 4px var(--red);
+    transform: scale(1.02);
+  }
+  100% {
+    box-shadow: none;
+    transform: none;
+  }
+}
+.msg-longpress-popover {
+  margin-top: 3px;
+  z-index: 25;
+  animation: enterFade 0.14s ease-out;
+}
+.msg-pin-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--surface);
+  color: var(--navy);
+  border: 1.5px solid var(--navy);
+  border-radius: 9999px;
+  padding: 5px 11px;
+  font-size: 12px;
+  font-weight: 700;
+  box-shadow: var(--shadow-md);
+  transition: transform 0.12s ease, background 0.12s ease;
+}
+.msg-pin-action-btn:hover {
+  background: var(--navy);
+  color: #fff;
+  transform: scale(1.02);
+}
+.msg-pin-action-btn.unpin {
+  color: var(--red);
+  border-color: rgba(227, 0, 57, 0.45);
+  background: var(--red-10);
+}
+.msg-pin-action-btn.unpin:hover {
+  background: var(--red);
+  color: #fff;
+}
 .msg-bubble { padding: 9px 13px; border-radius: 16px; font-size: 14px; line-height: 1.4; word-break: break-word; }
 .msg.other .msg-bubble { background: var(--surface); border: 1px solid var(--chat-line); color: var(--g900); border-top-left-radius: 4px; }
 .msg.self .msg-bubble { background: var(--navy); color: #fff; border-top-right-radius: 4px; }
