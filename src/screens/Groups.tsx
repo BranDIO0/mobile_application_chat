@@ -2,19 +2,23 @@ import { useState } from 'react';
 import {
   Check,
   ChevronRight,
+  CloudDownload,
   Download,
   FileText,
+  FolderOpen,
+  HardDrive,
   Image,
   MessageCircle,
   Plus,
   Search,
   Share2,
+  Trash2,
   X,
 } from 'lucide-react';
-import { CATEGORIES } from '../data/catalog';
+import { CATEGORIES, type FileAtt } from '../data/catalog';
 import { MainHeader, SubHeader, TabBar } from '../components/Layout';
 import { initials, useAuthContext, useServerState, useUI } from '../context/AppContext';
-import { buildCustomGroupRoomName } from '../utils/roomParser';
+import { buildCustomGroupRoomName, formatFileSize } from '../utils/roomParser';
 
 export function Catalog() {
   const { modules, joinModule, openModuleMain } = useServerState();
@@ -609,6 +613,235 @@ export function FileView() {
         >
           <Share2 size={18} /> Teilen
         </button>
+      </div>
+    </>
+  );
+}
+
+interface RoomAttachmentItem {
+  msgId: string;
+  file: FileAtt;
+  senderLabel: string;
+  timeLabel: string;
+  caption?: string;
+}
+
+/**
+ * AC 3 & AC 4: Per-room overview of all shared photos & documents ("Dateien & Medien"),
+ * reachable via the chat header. Separated into Photos/Media and Documents/Files,
+ * sorted newest first, showing sender, timestamp, and local cache vs. on-demand status.
+ */
+export function RoomMedia() {
+  const { openFile } = useUI();
+  const {
+    activeChannel: ch,
+    moduleOf,
+    isMediaCachedLocally,
+    mediaCacheStats,
+    clearOldMediaCache,
+  } = useServerState();
+  const mod = moduleOf(ch);
+  const [activeTab, setActiveTab] = useState<'photos' | 'docs'>('photos');
+
+  // Extract all attachments from room messages, sorted newest first (reverse message order)
+  const allAttachments: RoomAttachmentItem[] = ch.messages
+    .filter((m): m is typeof m & { file: FileAtt } => Boolean(m.file))
+    .map((m) => ({
+      msgId: m.id,
+      file: m.file,
+      senderLabel: m.from === 'self' ? 'Du' : m.from,
+      timeLabel: m.file.timestamp || m.time,
+      caption: m.text,
+    }))
+    .reverse();
+
+  const photos = allAttachments.filter((a) => a.file.kind === 'img');
+  const docs = allAttachments.filter((a) => a.file.kind !== 'img');
+  const displayed = activeTab === 'photos' ? photos : docs;
+
+  return (
+    <>
+      <SubHeader
+        tone="chat"
+        title="Dateien & Medien"
+        sub={`${ch.name}${mod ? ` · ${mod.short}` : ''} · ${allAttachments.length} Einträge`}
+      />
+
+      <div className="media-tab-bar">
+        <button
+          type="button"
+          className={`media-tab-btn${activeTab === 'photos' ? ' active' : ''}`}
+          onClick={() => setActiveTab('photos')}
+        >
+          <Image size={16} strokeWidth={2.2} />
+          <span>Fotos & Medien</span>
+          <span className="media-tab-count">{photos.length}</span>
+        </button>
+        <button
+          type="button"
+          className={`media-tab-btn${activeTab === 'docs' ? ' active' : ''}`}
+          onClick={() => setActiveTab('docs')}
+        >
+          <FileText size={16} strokeWidth={2.2} />
+          <span>Dokumente</span>
+          <span className="media-tab-count">{docs.length}</span>
+        </button>
+      </div>
+
+      <div className="scrollable" style={{ padding: '12px 16px 20px' }}>
+        {displayed.length === 0 ? (
+          <div className="media-empty-box">
+            <FolderOpen size={34} strokeWidth={1.6} />
+            <strong>
+              {activeTab === 'photos'
+                ? 'Noch keine Fotos in diesem Raum'
+                : 'Noch keine Dokumente in diesem Raum'}
+            </strong>
+            <span>
+              {activeTab === 'photos'
+                ? 'Aufgenommene Kamera-Fotos und geteilte Bilder erscheinen automatisch hier.'
+                : 'Geteilte PDFs, Übungsblätter und Vorlesungsunterlagen erscheinen hier.'}
+            </span>
+          </div>
+        ) : activeTab === 'photos' ? (
+          <div className="media-photo-grid">
+            {photos.map((item) => {
+              const cached = isMediaCachedLocally(item.file, ch.id);
+              const hasInlinePreview = Boolean(
+                cached || (item.file.url && item.file.url.startsWith('data:')),
+              );
+              return (
+                <button
+                  key={`${item.msgId}-${item.file.name}`}
+                  type="button"
+                  className="media-photo-card"
+                  onClick={() =>
+                    openFile(
+                      item.file,
+                      item.senderLabel === 'Du' ? 'dir' : item.senderLabel,
+                      ch.id,
+                    )
+                  }
+                >
+                  <div className="media-photo-thumb">
+                    {hasInlinePreview && item.file.url ? (
+                      <img src={item.file.url} alt={item.file.name} loading="lazy" />
+                    ) : (
+                      <div className="media-photo-placeholder">
+                        <Image size={26} strokeWidth={1.8} />
+                        <span className="on-demand-tag">
+                          <CloudDownload size={12} />
+                          <span>On-Demand</span>
+                        </span>
+                      </div>
+                    )}
+                    <span className={`media-cache-pill ${cached ? 'cached' : 'remote'}`}>
+                      {cached ? (
+                        <>
+                          <Check size={10} strokeWidth={2.8} />
+                          <span>Lokal</span>
+                        </>
+                      ) : (
+                        <>
+                          <CloudDownload size={10} strokeWidth={2.4} />
+                          <span>getphoto</span>
+                        </>
+                      )}
+                    </span>
+                  </div>
+                  <div className="media-photo-info">
+                    <div className="media-item-title">{item.file.name}</div>
+                    <div className="media-item-meta">
+                      <span>{item.senderLabel}</span>
+                      <span>·</span>
+                      <span>{item.timeLabel}</span>
+                    </div>
+                    <div className="media-item-size">{item.file.size}</div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="card-list">
+            {docs.map((item) => {
+              const cached = isMediaCachedLocally(item.file, ch.id);
+              return (
+                <button
+                  key={`${item.msgId}-${item.file.name}`}
+                  type="button"
+                  className="list-item media-doc-row"
+                  onClick={() =>
+                    openFile(
+                      item.file,
+                      item.senderLabel === 'Du' ? 'dir' : item.senderLabel,
+                      ch.id,
+                    )
+                  }
+                >
+                  <div className="media-doc-icon">
+                    <FileText size={20} strokeWidth={2} />
+                  </div>
+                  <div className="list-info">
+                    <span className="name">{item.file.name}</span>
+                    <span className="sub">
+                      Von {item.senderLabel} · {item.timeLabel} · {item.file.size}
+                    </span>
+                  </div>
+                  <span
+                    className={`media-doc-badge ${cached ? 'cached' : 'remote'}`}
+                    title={
+                      cached
+                        ? 'Bereits lokal im Medien-Cache gespeichert'
+                        : 'Wird erst beim Öffnen via getfile geladen (On-Demand)'
+                    }
+                  >
+                    {cached ? (
+                      <>
+                        <Check size={12} strokeWidth={2.6} />
+                        <span>Lokal</span>
+                      </>
+                    ) : (
+                      <>
+                        <CloudDownload size={13} strokeWidth={2.3} />
+                        <span>Laden</span>
+                      </>
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Storage hygiene card for older images (WhatsApp / Telegram LRU & TTL concept) */}
+        <div className="media-storage-card">
+          <div className="media-storage-head">
+            <HardDrive size={17} strokeWidth={2.2} />
+            <div className="media-storage-titles">
+              <strong>Lokaler Medien-Speicher (Auto-Bereinigung)</strong>
+              <span>
+                {mediaCacheStats.count} von max. {mediaCacheStats.maxItems} Dateien lokal gecacht (
+                {formatFileSize(mediaCacheStats.totalBytes)} / 15 MB · TTL: 14 Tage)
+              </span>
+            </div>
+          </div>
+          <p className="media-storage-desc">
+            Ältere Bilder werden wie bei WhatsApp/Telegram automatisch aus dem Gerätespeicher
+            entfernt und erst bei Bedarf erneut über <code>getphoto</code> / <code>getfile</code>{' '}
+            geladen.
+          </p>
+          {mediaCacheStats.count > 0 && (
+            <button
+              type="button"
+              className="media-storage-clear-btn"
+              onClick={() => void clearOldMediaCache(0)}
+            >
+              <Trash2 size={14} />
+              <span>Lokalen Medien-Cache jetzt freigeben ({mediaCacheStats.count})</span>
+            </button>
+          )}
+        </div>
       </div>
     </>
   );

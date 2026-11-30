@@ -8,6 +8,7 @@ import {
   EllipsisVertical,
   FileText,
   FolderKanban,
+  FolderOpen,
   Hash,
   LogOut,
   PauseCircle,
@@ -577,6 +578,14 @@ export function ChatView() {
           </span>
         }
       >
+        <button
+          className="icon-btn"
+          aria-label="Dateien & Medien im Raum"
+          title="Geteilte Fotos & Dateien anzeigen"
+          onClick={() => navigate('media')}
+        >
+          <FolderOpen size={21} />
+        </button>
         <button className="icon-btn" aria-label="Mitglieder" onClick={() => navigate('invite')}>
           <UserPlus size={22} />
         </button>
@@ -590,6 +599,7 @@ export function ChatView() {
         <>
           <div className="menu-backdrop" onClick={() => setMenu(false)} />
           <div className="menu" role="menu">
+            {item(<FolderOpen size={18} />, 'Dateien & Medien im Raum', () => navigate('media'))}
             {item(<UserPlus size={18} />, 'Mitglieder einladen', () => navigate('invite'))}
             {mod &&
               item(<Plus size={18} />, 'Untergruppe erstellen', () => setSubgroupModal(mod.id))}
@@ -622,6 +632,7 @@ export function ChatView() {
 }
 
 export function Archive() {
+  const { navigate } = useUI();
   const { activeChannel, channels } = useServerState();
   const ch =
     activeChannel.archived
@@ -630,7 +641,16 @@ export function Archive() {
 
   return (
     <>
-      <SubHeader tone="chat" title={ch.name} sub="SS25 · Archiviert" />
+      <SubHeader tone="chat" title={ch.name} sub="SS25 · Archiviert">
+        <button
+          className="icon-btn"
+          aria-label="Dateien & Medien im Raum"
+          title="Geteilte Fotos & Dateien anzeigen"
+          onClick={() => navigate('media')}
+        >
+          <FolderOpen size={21} />
+        </button>
+      </SubHeader>
       <div className="archive-banner">
         <ArchiveIcon size={18} style={{ flexShrink: 0, marginTop: 1 }} />
         <div>

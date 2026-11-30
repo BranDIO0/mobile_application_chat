@@ -13,6 +13,7 @@ export type ScreenId =
   | 'invite'
   | 'invitations'
   | 'file'
+  | 'media'
   | 'profile'
   | 'settings'
   | 'notifications';
