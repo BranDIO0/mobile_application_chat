@@ -13,6 +13,7 @@ import {
   type Msg,
 } from '../data/catalog';
 import type { ChatInvite, ChatMessage, ChatRoom } from '../types';
+import { formatSemesterLabel, getActiveSemesterCode } from './semesterConfig';
 
 export const CURRENT_SEMESTER = 'WS26';
 export const MAX_CHATNAME_LENGTH = 30;
@@ -133,6 +134,16 @@ export function createDynamicModuleFromToken(modToken: string, joined = true): M
   };
 }
 
+export function isRoomOwnedByUser(r: ChatRoom, currentUserId?: string): boolean {
+  if (Number(r.chatid) === 0) return false;
+  if (r.role && r.role.toLowerCase() === 'owner') return true;
+  const uid = currentUserId?.trim().toLowerCase();
+  if (uid && r.owner && !Array.isArray(r.owner)) {
+    return r.owner.userid?.toLowerCase() === uid;
+  }
+  return false;
+}
+
 export function isRoomJoinedByUser(r: ChatRoom, currentUserId?: string): boolean {
   if (Number(r.chatid) === 0) return true;
   if (typeof r.joined === 'boolean') return r.joined;
@@ -159,7 +170,9 @@ export function syncModulesWithServerRooms(
   currentModules: Module[],
   isMock: boolean,
   currentUserId?: string,
+  activeSemesterCode: string = getActiveSemesterCode(),
 ): Module[] {
+  const activeSem = activeSemesterCode.toUpperCase();
   const initialIds = new Set(INITIAL_MODULES.map((m) => m.id));
   const initialAbbrs = new Set(INITIAL_MODULES.map((m) => m.abbr.toLowerCase()));
 
@@ -168,12 +181,14 @@ export function syncModulesWithServerRooms(
     (m) => initialIds.has(m.id) || !initialAbbrs.has(m.short.toLowerCase()),
   );
 
+  // In mock mode, initial mock rooms belong to WS26; if a newer semester (e.g. SS27) is active,
+  // WS26 modules are archived so the new semester starts fresh unless rooms for the new semester exist.
+  const isDefaultWs26Active = activeSem === 'WS26';
+
   const nextModules = cleanedModules.map((m) => ({
     ...m,
-    // In real server mode (Live & Backup), start with 0 dummy participants and joined = false;
-    // real membership and participant counts come strictly from the server rooms.
-    participants: isMock ? m.participants : 0,
-    joined: isMock ? m.joined : false,
+    participants: isMock && isDefaultWs26Active ? m.participants : 0,
+    joined: isMock && isDefaultWs26Active ? m.joined : false,
   }));
 
   // Process MAIN rooms before SUB rooms so custom modules are registered by their full slug before any subgroup abbreviations
@@ -188,8 +203,8 @@ export function syncModulesWithServerRooms(
     const match = rawName.match(MOD_REGEX);
     if (!match || !match.groups) continue;
 
-    const sem = (match.groups.sem ?? CURRENT_SEMESTER).toUpperCase();
-    if (sem !== CURRENT_SEMESTER) continue;
+    const sem = (match.groups.sem ?? activeSem).toUpperCase();
+    if (sem !== activeSem) continue;
 
     const modToken = match.groups.mod ?? '';
     if (!modToken) continue;
@@ -222,32 +237,31 @@ export function parseChatRoom(
   room: ChatRoom,
   existingMessages: Channel['messages'] = [],
   modules: Module[] = INITIAL_MODULES,
+  currentUserId?: string,
+  activeSemesterCode: string = getActiveSemesterCode(),
 ): Channel {
+  const activeSem = activeSemesterCode.toUpperCase();
   const rawName = String(room.chatname ?? `Chat #${room.chatid}`).trim();
   const chatid = Number(room.chatid);
   const id = String(chatid);
   const participantCount = Array.isArray(room.participants) ? room.participants.length : undefined;
+  const isOwner = isRoomOwnedByUser(room, currentUserId);
 
   const modMatch = rawName.match(MOD_REGEX);
   if (modMatch && modMatch.groups) {
-    const sem = (modMatch.groups.sem ?? CURRENT_SEMESTER).toUpperCase();
+    const sem = (modMatch.groups.sem ?? activeSem).toUpperCase();
     const modToken = modMatch.groups.mod ?? '';
     const kind = (modMatch.groups.kind ?? 'MAIN').toUpperCase();
     const subRaw = modMatch.groups.sub ?? '';
 
     const matchedMod =
       findModuleByToken(modToken, modules) ?? createDynamicModuleFromToken(modToken, true);
-    const archived = sem !== CURRENT_SEMESTER;
+    const archived = sem !== activeSem;
     const isMain = kind === 'MAIN' || !subRaw;
     const modDisplayName = matchedMod.short;
+    const semLabel = formatSemesterLabel(sem, true);
 
-    const name = archived
-      ? isMain
-        ? `${modDisplayName} — Hauptkanal`
-        : `${modDisplayName} — ${unslugifyName(subRaw)}`
-      : isMain
-        ? 'Hauptkanal'
-        : unslugifyName(subRaw);
+    const name = isMain ? 'Hauptkanal' : unslugifyName(subRaw);
 
     const members = participantCount ?? (isMain ? Math.max(1, matchedMod.participants) : 1);
 
@@ -279,21 +293,26 @@ export function parseChatRoom(
       name,
       icon: archived ? '📦' : '💬',
       moduleId: archived ? undefined : matchedMod.id,
+      archivedModuleId: archived ? `arch_${sem}_${matchedMod.id}` : undefined,
+      archivedModuleTitle: archived ? `${modDisplayName} (${semLabel})` : undefined,
+      semesterCode: sem,
       subtype,
       members,
       archived,
       visibility: room.visibility,
+      isOwner,
       messages: existingMessages,
     };
   }
 
   const customMatch = rawName.match(CUSTOM_REGEX);
   if (customMatch && customMatch.groups) {
-    const sem = (customMatch.groups.sem ?? CURRENT_SEMESTER).toUpperCase();
-    const archived = sem !== CURRENT_SEMESTER;
+    const sem = customMatch.groups.sem ? customMatch.groups.sem.toUpperCase() : undefined;
+    const archived = Boolean(sem && sem !== activeSem);
     const name = unslugifyName(customMatch.groups.name ?? rawName);
     const lower = name.toLowerCase();
     const subtype: ChannelSubtype = /projekt|project|proj/.test(lower) ? 'project' : 'custom';
+    const semLabel = sem ? formatSemesterLabel(sem, true) : '';
     return {
       id,
       chatid,
@@ -303,7 +322,11 @@ export function parseChatRoom(
       subtype,
       members: participantCount ?? 1,
       archived,
+      semesterCode: sem ?? activeSem,
+      archivedModuleId: archived ? `arch_${sem}_custom` : undefined,
+      archivedModuleTitle: archived ? `Eigene Gruppen (${semLabel})` : undefined,
       visibility: room.visibility,
+      isOwner,
       messages: existingMessages,
     };
   }
@@ -318,6 +341,7 @@ export function parseChatRoom(
     members: participantCount ?? 1,
     archived: false,
     visibility: room.visibility,
+    isOwner,
     messages: existingMessages,
   };
 }
@@ -478,17 +502,25 @@ function clampRoomName(name: string): string {
   return name.slice(0, MAX_CHATNAME_LENGTH);
 }
 
-export function buildModuleMainRoomName(mod: Module): string {
+export function buildModuleMainRoomName(
+  mod: Module,
+  semCode: string = getActiveSemesterCode(),
+): string {
   const modKey = sanitizeServerToken(mod.slug || mod.short).slice(0, 14) || 'Modul';
-  return clampRoomName(`${CURRENT_SEMESTER}_MOD_${modKey}_MAIN`);
+  return clampRoomName(`${semCode.toUpperCase()}_MOD_${modKey}_MAIN`);
 }
 
 // Store type in the server room name: getchats has no separate subgroup-type field.
 // Keep the marker out of the display name and reserve its length before truncating.
-export function buildSubgroupRoomName(mod: Module, subgroupName: string, type = 'Lerngruppe'): string {
+export function buildSubgroupRoomName(
+  mod: Module,
+  subgroupName: string,
+  type = 'Lerngruppe',
+  semCode: string = getActiveSemesterCode(),
+): string {
   const modKey = sanitizeServerToken(mod.slug || mod.short).slice(0, 10) || 'Mod';
   const kind = type === 'Übungsblatt' ? 'SUBE' : type === 'Projekt' ? 'SUBP' : 'SUBS';
-  const prefix = `${CURRENT_SEMESTER}_MOD_${modKey}_${kind}_`;
+  const prefix = `${semCode.toUpperCase()}_MOD_${modKey}_${kind}_`;
   const maxSubLen = Math.max(2, MAX_CHATNAME_LENGTH - prefix.length);
   const subKey = sanitizeServerToken(subgroupName).slice(0, maxSubLen) || 'Gruppe';
   return clampRoomName(`${prefix}${subKey}`);

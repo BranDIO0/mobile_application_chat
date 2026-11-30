@@ -8,6 +8,18 @@ import {
   type ServerMode,
 } from '../api/mockServer';
 
+export type UserRole = 'admin' | 'dozent' | 'student';
+
+const USER_ROLE_STORAGE_KEY = 'hey_user_role';
+
+function readStoredUserRole(): UserRole {
+  const saved = localStorage.getItem(USER_ROLE_STORAGE_KEY);
+  if (saved === 'admin' || saved === 'dozent' || saved === 'student') {
+    return saved;
+  }
+  return 'admin';
+}
+
 function getTokenStorageKey(mode: ServerMode): string {
   if (mode === 'mock') return 'token_mock';
   if (mode === 'backup') return 'token_backup';
@@ -48,6 +60,12 @@ export function useAuth() {
   const [serverMode, setServerModeState] = useState<ServerMode>(() => getServerMode());
   const mockMode = serverMode === 'mock';
   const [accessToken, setAccessTokenState] = useState<string>(() => getAccessToken());
+  const [userRole, setUserRoleState] = useState<UserRole>(() => readStoredUserRole());
+
+  const setUserRole = useCallback((role: UserRole) => {
+    setUserRoleState(role);
+    localStorage.setItem(USER_ROLE_STORAGE_KEY, role);
+  }, []);
 
   const [userId, setUserId] = useState(() => localStorage.getItem('userId') ?? 'asesit00');
   const [displayName, setDisplayName] = useState(
@@ -204,6 +222,8 @@ export function useAuth() {
     setMockMode,
     accessToken,
     setAccessToken,
+    userRole,
+    setUserRole,
     userId,
     setUserId,
     displayName,

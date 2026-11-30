@@ -33,6 +33,7 @@ import type { Channel } from '../data/catalog';
 import { CATEGORIES, slugifyName } from '../data/catalog';
 import { useAuthContext, useServerState, useUI } from '../context/AppContext';
 import { buildModuleMainRoomName, buildSubgroupRoomName } from '../utils/roomParser';
+import { formatSemesterLabel } from '../utils/semesterConfig';
 
 function renderChannelIcon(c: Channel) {
   if (c.archived) {
@@ -144,13 +145,12 @@ function TreeGroup({
     );
   };
 
-  // Separate main channel and sorted subchannels for modules
+  // Separate main channel and sorted subchannels for modules (both active and archived)
   const mainChannel = items.find(
     (c) =>
-      !c.archived &&
-      (c.subtype === 'main' ||
-        c.name.toLowerCase() === 'hauptkanal' ||
-        /[:_]MAIN$/i.test(c.rawName)),
+      c.subtype === 'main' ||
+      c.name.toLowerCase() === 'hauptkanal' ||
+      /[:_]MAIN$/i.test(c.rawName),
   );
   const subChannels = mainChannel
     ? sortChannelsByType(items.filter((c) => c.id !== mainChannel.id))
@@ -246,12 +246,34 @@ export function Chats() {
     setSubgroupModal,
     navigate,
   } = useUI();
-  const { mockMode } = useAuthContext();
-  const { modules, channels, activeChannel } = useServerState();
+  const { mockMode, userRole } = useAuthContext();
+  const {
+    modules,
+    channels,
+    activeChannel,
+    canCreateModule,
+    activeSemesterLabel,
+  } = useServerState();
 
   const joined = modules.filter((m) => m.joined);
   const custom = channels.filter((c) => !c.moduleId && !c.archived);
   const archived = channels.filter((c) => c.archived);
+
+  // AC 3 & AC 4: Group archived channels by their original module + semester (e.g. "Mathe 1 (SS 25)" or "Mathe 1 (WS 26/27)")
+  const archivedGroupsMap = new Map<string, { id: string; title: string; items: Channel[] }>();
+  for (const ch of archived) {
+    const grpId = ch.archivedModuleId ?? `arch_${ch.semesterCode ?? 'OLD'}_${ch.id}`;
+    const grpTitle =
+      ch.archivedModuleTitle ??
+      `${ch.name} (${formatSemesterLabel(ch.semesterCode ?? 'SS25')})`;
+    const existing = archivedGroupsMap.get(grpId);
+    if (existing) {
+      existing.items.push(ch);
+    } else {
+      archivedGroupsMap.set(grpId, { id: grpId, title: grpTitle, items: [ch] });
+    }
+  }
+  const archivedGroups = Array.from(archivedGroupsMap.values());
 
   const ws26Count = joined.length;
   const customCount = custom.length;
@@ -271,7 +293,7 @@ export function Chats() {
             className={`segmented-btn${tab === 'ws26' ? ' active' : ''}`}
             onClick={() => setTab('ws26')}
           >
-            <span>WS 26/27</span>
+            <span>{activeSemesterLabel}</span>
             <span className="seg-badge">{ws26Count}</span>
           </button>
           <button
@@ -292,7 +314,7 @@ export function Chats() {
               className={`segmented-btn${tab === 'archive' ? ' active' : ''}`}
               onClick={() => setTab('archive')}
             >
-              <span>Archiv (SS25)</span>
+              <span>Archiv</span>
               {archiveCount > 0 && <span className="seg-badge">{archiveCount}</span>}
             </button>
           )}
@@ -329,16 +351,32 @@ export function Chats() {
               className="toolbar-action-btn"
               onClick={() => {
                 if (joined.length === 0) {
-                  setModuleModalOpen(true);
+                  if (canCreateModule) {
+                    setModuleModalOpen(true);
+                  } else {
+                    navigate('catalog');
+                  }
                   return;
                 }
                 const targetModId = activeChannel?.moduleId ?? joined[0]?.id ?? '';
                 setSubgroupModal(targetModId);
               }}
-              title="Neue Gruppe oder Untergruppe anlegen"
+              title={
+                joined.length === 0
+                  ? canCreateModule
+                    ? 'Neues Modul anlegen'
+                    : 'Kurs im Modulkatalog beitreten'
+                  : 'Neue Gruppe oder Untergruppe anlegen'
+              }
             >
               <Plus size={16} strokeWidth={2.4} />
-              <span>{joined.length === 0 ? 'Modul anlegen' : 'Gruppe / Untergruppe'}</span>
+              <span>
+                {joined.length === 0
+                  ? canCreateModule
+                    ? 'Modul anlegen'
+                    : `Kurs beitreten (${userRole === 'student' ? 'Stud.' : ''})`
+                  : 'Gruppe / Untergruppe'}
+              </span>
             </button>
           </>
         )}
@@ -357,7 +395,7 @@ export function Chats() {
         {tab === 'archive' && (
           <div className="archive-info-pill">
             <ArchiveIcon size={14} />
-            <span>Sommersemester 2025 · Nur-Lese-Modus</span>
+            <span>Archivierte Semester · Nur-Lese-Modus</span>
           </div>
         )}
       </div>
@@ -377,7 +415,7 @@ export function Chats() {
             ))}
             {joined.length === 0 && (
               <div className="tree-empty-state">
-                <p>Du bist noch keinem Kurs im WS 26/27 beigetreten.</p>
+                <p>Du bist noch keinem Kurs im {activeSemesterLabel} beigetreten.</p>
                 <button
                   type="button"
                   className="btn-primary sm"
@@ -417,8 +455,10 @@ export function Chats() {
 
         {tab === 'archive' && (
           <>
-            {archived.length > 0 ? (
-              <TreeGroup id="archive" title="Archiv SS25" items={archived} muted />
+            {archivedGroups.length > 0 ? (
+              archivedGroups.map((grp) => (
+                <TreeGroup key={grp.id} id={grp.id} title={grp.title} items={grp.items} muted />
+              ))
             ) : (
               <div className="tree-empty-state">
                 <p>Keine archivierten Kurse vorhanden.</p>
@@ -432,16 +472,33 @@ export function Chats() {
   );
 }
 
-function ChatActionConfirm({ action, channelName, onConfirm, onClose }: {
+function ChatActionConfirm({
+  action,
+  channelName,
+  isModuleMain,
+  subrooms,
+  onConfirm,
+  onClose,
+}: {
   action: 'leave' | 'delete';
   channelName: string;
+  isModuleMain?: boolean;
+  subrooms?: Array<{ id: string; chatid: number; name: string }>;
   onConfirm: () => Promise<void>;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const submitting = useRef(false);
   const [busy, setBusy] = useState(false);
-  const label = action === 'leave' ? 'Gruppe verlassen' : 'Raum löschen';
+  const subCount = subrooms?.length ?? 0;
+  const label =
+    action === 'leave'
+      ? 'Gruppe verlassen'
+      : isModuleMain
+        ? subCount > 0
+          ? `Modul + ${subCount} Unterräume löschen`
+          : 'Modul löschen'
+        : 'Raum löschen';
 
   useEffect(() => {
     const element = dialog.current;
@@ -467,8 +524,26 @@ function ChatActionConfirm({ action, channelName, onConfirm, onClose }: {
         <p id="chat-action-description">
           {action === 'leave'
             ? `Möchtest du die Gruppe „${channelName}“ wirklich verlassen?`
-            : `Möchtest du den Raum „${channelName}“ wirklich löschen?`}
+            : isModuleMain
+              ? `Möchtest du das Modul „${channelName}“ wirklich vollständig löschen?`
+              : `Möchtest du den Raum „${channelName}“ wirklich löschen?`}
         </p>
+        {action === 'delete' && isModuleMain && subCount > 0 && (
+          <div className="cascade-delete-warning">
+            <strong>Schutz vor toten Daten ({subCount} Unterräume):</strong>
+            <span>
+              Das Modul kann nur zusammen mit allen zugehörigen Unterräumen gelöscht werden.
+              Folgende Unterräume werden automatisch zuerst entfernt:
+            </span>
+            <ul>
+              {subrooms!.map((sr) => (
+                <li key={sr.id}>
+                  • {sr.name} (#{sr.chatid})
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
       <button
         type="button"
@@ -485,7 +560,7 @@ function ChatActionConfirm({ action, channelName, onConfirm, onClose }: {
           }
         }}
       >
-        {label}
+        {busy ? 'Lösche…' : label}
       </button>
       <button type="button" className="chat-action-alert-btn" disabled={busy} onClick={onClose} autoFocus>
         Abbrechen
@@ -496,25 +571,51 @@ function ChatActionConfirm({ action, channelName, onConfirm, onClose }: {
 
 export function ChatView() {
   const { navigate, setSubgroupModal, toast } = useUI();
-  const { mockMode } = useAuthContext();
+  const { mockMode, userRole } = useAuthContext();
   const {
     activeChannel: ch,
     moduleOf,
     leaveChannel,
     deleteChannel,
+    canDeleteChannel,
+    isChannelOwnedByUser,
+    getModuleSubchannels,
     pollingMode,
     isSyncing,
     lastSyncedAt,
     nextRetryDelayMs,
+    activeSemesterCode,
   } = useServerState();
   const mod = moduleOf(ch);
   const [menu, setMenu] = useState(false);
-  const [confirmation, setConfirmation] = useState<{ action: 'leave' | 'delete'; id: string; name: string } | null>(null);
+  const [confirmation, setConfirmation] = useState<{
+    action: 'leave' | 'delete';
+    id: string;
+    name: string;
+    isModuleMain?: boolean;
+    subrooms?: Array<{ id: string; chatid: number; name: string }>;
+  } | null>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
   const closeConfirmation = () => {
     setConfirmation(null);
     moreButton.current?.focus();
   };
+
+  const isMainModuleRoom =
+    Boolean(ch.moduleId) &&
+    (ch.subtype === 'main' ||
+      ch.name.toLowerCase() === 'hauptkanal' ||
+      /[:_]MAIN$/i.test(ch.rawName));
+  const allowedToDelete = canDeleteChannel(ch);
+  const isOwnRoom = isChannelOwnedByUser(ch);
+  const moduleSubrooms = isMainModuleRoom ? getModuleSubchannels(ch.moduleId) : [];
+  const deleteMenuLabel = isMainModuleRoom
+    ? moduleSubrooms.length > 0
+      ? `Modul + ${moduleSubrooms.length} Unterräume löschen`
+      : 'Gesamtes Modul löschen'
+    : !isOwnRoom && userRole === 'admin'
+      ? 'Raum löschen (Admin)'
+      : 'Raum löschen';
 
   const item = (icon: ReactNode, label: string, fn: () => void, danger = false) => (
     <button
@@ -553,7 +654,7 @@ export function ChatView() {
         title={ch.name}
         sub={
           <span className="chat-sub-row">
-            <span>{`${mod ? `${mod.short} · WS26` : 'Eigene Gruppe'} · #${ch.chatid} · ${ch.members} Teiln.`}</span>
+            <span>{`${mod ? `${mod.short} · ${ch.semesterCode ?? activeSemesterCode}` : 'Eigene Gruppe'} · #${ch.chatid} · ${ch.members} Teiln.`}</span>
             <span className={`sync-pill ${pillClass}`} title={syncTitle} aria-label={syncTitle}>
               {pollingMode === 'offline' ? (
                 <>
@@ -617,11 +718,32 @@ export function ChatView() {
               )}
             {ch.chatid !== 0 && <div className="menu-divider" role="separator" />}
             {ch.chatid !== 0 &&
-              item(<LogOut size={18} />, 'Gruppe verlassen', () =>
-                setConfirmation({ action: 'leave', id: ch.id, name: ch.name }), true)}
+              item(
+                <LogOut size={18} />,
+                'Gruppe verlassen',
+                () =>
+                  setConfirmation({
+                    action: 'leave',
+                    id: ch.id,
+                    name: isMainModuleRoom && mod ? mod.short : ch.name,
+                  }),
+                true,
+              )}
             {ch.chatid !== 0 &&
-              item(<Trash2 size={18} />, 'Raum löschen', () =>
-                setConfirmation({ action: 'delete', id: ch.id, name: ch.name }), true)}
+              allowedToDelete &&
+              item(
+                <Trash2 size={18} />,
+                deleteMenuLabel,
+                () =>
+                  setConfirmation({
+                    action: 'delete',
+                    id: ch.id,
+                    name: isMainModuleRoom && mod ? mod.short : ch.name,
+                    isModuleMain: isMainModuleRoom,
+                    subrooms: moduleSubrooms,
+                  }),
+                true,
+              )}
           </div>
         </>
       )}
@@ -629,9 +751,13 @@ export function ChatView() {
         <ChatActionConfirm
           action={confirmation.action}
           channelName={confirmation.name}
-          onConfirm={() => confirmation.action === 'leave'
-            ? leaveChannel(confirmation.id)
-            : deleteChannel(confirmation.id)}
+          isModuleMain={confirmation.isModuleMain}
+          subrooms={confirmation.subrooms}
+          onConfirm={() =>
+            confirmation.action === 'leave'
+              ? leaveChannel(confirmation.id)
+              : deleteChannel(confirmation.id)
+          }
           onClose={closeConfirmation}
         />
       )}
@@ -646,10 +772,13 @@ export function Archive() {
     activeChannel.archived
       ? activeChannel
       : (channels.find((c) => c.archived) ?? activeChannel);
+  const semCode = ch.semesterCode ?? 'SS25';
+  const semLabel = formatSemesterLabel(semCode);
+  const headerTitle = ch.archivedModuleTitle ? `${ch.name} (${ch.archivedModuleTitle})` : ch.name;
 
   return (
     <>
-      <SubHeader tone="chat" title={ch.name} sub="SS25 · Archiviert">
+      <SubHeader tone="chat" title={headerTitle} sub={`${semCode} · Archiviert`}>
         <button
           className="icon-btn"
           aria-label="Dateien & Medien im Raum"
@@ -662,12 +791,12 @@ export function Archive() {
       <div className="archive-banner">
         <ArchiveIcon size={18} style={{ flexShrink: 0, marginTop: 1 }} />
         <div>
-          <strong>Archivierter Kurs — SS25</strong>
+          <strong>Archivierter Kurs — {semLabel}</strong>
           Nur-Lese-Modus. Nachrichten und Dateien sind weiterhin abrufbar.
         </div>
       </div>
       <PinnedMessagesBar channel={ch} />
-      <ChatArea channel={ch} dateLabel="14. Juli 2025" />
+      <ChatArea channel={ch} dateLabel={`Archiv (${semLabel})`} />
       <InputBar channel={ch} />
     </>
   );
@@ -675,7 +804,7 @@ export function Archive() {
 
 export function SubgroupModal() {
   const { subgroupModal, setSubgroupModal, navigate } = useUI();
-  const { modules, activeChannel, createSubgroup } = useServerState();
+  const { modules, activeChannel, createSubgroup, activeSemesterCode } = useServerState();
   const joinedMods = modules.filter((m) => m.joined);
   const initialModId =
     joinedMods.find((m) => m.id === subgroupModal)?.id ??
@@ -692,7 +821,12 @@ export function SubgroupModal() {
   const close = () => setSubgroupModal(null);
   const currentMod = modules.find((m) => m.id === selectedModId) ?? joinedMods[0];
   if (!currentMod) return null;
-  const previewName = buildSubgroupRoomName(currentMod, name.trim() || 'Name', type);
+  const previewName = buildSubgroupRoomName(
+    currentMod,
+    name.trim() || 'Name',
+    type,
+    activeSemesterCode,
+  );
 
   return (
     <div
@@ -715,7 +849,7 @@ export function SubgroupModal() {
       >
         <div className="modal-handle" aria-hidden />
         <h2 id="sg-modal-title" className="modal-title">Untergruppe erstellen</h2>
-        <div className="modal-sub">in {currentMod.short} · WS26</div>
+        <div className="modal-sub">in {currentMod.short} · {activeSemesterCode}</div>
 
         <div className="field">
           <label htmlFor="sg-mod">Zugehöriges Modul (Kurs) *</label>
@@ -792,7 +926,7 @@ export function SubgroupModal() {
 
 export function ModuleModal() {
   const { moduleModalOpen, setModuleModalOpen } = useUI();
-  const { createModule } = useServerState();
+  const { createModule, activeSemesterCode } = useServerState();
   const [shortName, setShortName] = useState('');
   const [fullName, setFullName] = useState('');
   const [code, setCode] = useState('');
@@ -815,7 +949,7 @@ export function ModuleModal() {
     category,
     joined: true,
   };
-  const previewServerName = buildModuleMainRoomName(previewMod);
+  const previewServerName = buildModuleMainRoomName(previewMod, activeSemesterCode);
 
   return (
     <div

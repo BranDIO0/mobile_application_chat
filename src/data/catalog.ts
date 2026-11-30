@@ -61,7 +61,11 @@ export type Channel = {
   subtype?: ChannelSubtype;
   members: number;
   archived?: boolean;
+  semesterCode?: string;
+  archivedModuleId?: string;
+  archivedModuleTitle?: string;
   visibility?: 'public' | 'private';
+  isOwner?: boolean;
   messages: Msg[];
 };
 
@@ -76,6 +80,7 @@ export type Module = {
   category: string;
   joined: boolean;
   slug: string;
+  isOwner?: boolean;
 };
 
 export type Invitation = {
