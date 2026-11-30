@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Check,
   ChevronRight,
@@ -8,6 +8,7 @@ import {
   FolderOpen,
   HardDrive,
   Image,
+  Loader2,
   MessageCircle,
   Plus,
   Search,
@@ -15,6 +16,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { chatApi } from '../api/chatApi';
+import { getAccessToken } from '../api/client';
 import { CATEGORIES, type FileAtt } from '../data/catalog';
 import { MainHeader, SubHeader, TabBar } from '../components/Layout';
 import { initials, useAuthContext, useServerState, useUI } from '../context/AppContext';
@@ -537,36 +540,152 @@ export function Invitations() {
 
 export function FileView() {
   const { openFileState, toast } = useUI();
-  const { channel, moduleOf } = useServerState();
+  const { token, serverMode } = useAuthContext();
+  const {
+    channel,
+    moduleOf,
+    loadMediaFromCache,
+    cacheMediaOnDemand,
+    isMediaCachedLocally,
+    isOffline,
+  } = useServerState();
   const { file, sharedBy, channelId } = openFileState;
   const ch = channel(channelId);
   const mod = moduleOf(ch);
   const isImg = file.kind === 'img';
   const ext = file.name.split('.').pop()?.toUpperCase();
+  const cachedLocally = isMediaCachedLocally(file, channelId);
 
-  const download = () => {
-    if (file.url && file.url !== '#') {
+  const [resolvedUrl, setResolvedUrl] = useState<string | null>(() =>
+    file.url && file.url.startsWith('data:') ? file.url : null,
+  );
+  const [loadingOnDemand, setLoadingOnDemand] = useState<boolean>(false);
+  const [fromLocalCache, setFromLocalCache] = useState<boolean>(() =>
+    Boolean(file.url && file.url.startsWith('data:')),
+  );
+
+  // Build the targeted getphoto / getfile endpoint URL (AC 4)
+  const serverMediaUrl =
+    file.photoid && token
+      ? chatApi.photoUrl(file.photoid, token)
+      : file.fileid && token
+        ? chatApi.fileUrl(file.fileid, token)
+        : file.url && file.url !== '#'
+          ? file.url
+          : undefined;
+
+  // AC 4: On-demand loading when opening FileView (check LRU cache first, otherwise fetch via getphoto/getfile)
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadOnDemand = async () => {
+      if (file.url && file.url.startsWith('data:')) {
+        setResolvedUrl(file.url);
+        setFromLocalCache(true);
+        await cacheMediaOnDemand(file, channelId, file.url);
+        return;
+      }
+
+      // 1. Check IndexedDB media_blobs LRU cache first
+      const cachedDataUrl = await loadMediaFromCache(file, channelId);
+      if (cancelled) return;
+      if (cachedDataUrl) {
+        setResolvedUrl(cachedDataUrl);
+        setFromLocalCache(true);
+        return;
+      }
+
+      if (!serverMediaUrl || isOffline) {
+        setResolvedUrl(null);
+        setFromLocalCache(false);
+        return;
+      }
+
+      // 2. Fetch on-demand from server via getphoto / getfile and store in LRU cache
+      setLoadingOnDemand(true);
+      try {
+        const headers: Record<string, string> = {};
+        if (serverMode === 'live') {
+          const accessTok = getAccessToken();
+          if (accessTok) headers['X-Access-Token'] = accessTok;
+        }
+        const res = await fetch(serverMediaUrl, { headers, cache: 'no-store' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blob = await res.blob();
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () =>
+            typeof reader.result === 'string'
+              ? resolve(reader.result)
+              : reject(new Error('Invalid blob'));
+          reader.onerror = () => reject(reader.error);
+          reader.readAsDataURL(blob);
+        });
+        if (cancelled) return;
+        setResolvedUrl(dataUrl);
+        setFromLocalCache(true);
+        await cacheMediaOnDemand(file, channelId, dataUrl);
+      } catch {
+        if (!cancelled) {
+          // Fallback to direct URL if fetch/blob conversion isn't possible
+          setResolvedUrl(serverMediaUrl);
+          setFromLocalCache(false);
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadingOnDemand(false);
+        }
+      }
+    };
+
+    void loadOnDemand();
+    return () => {
+      cancelled = true;
+    };
+  }, [file, channelId, serverMediaUrl, isOffline, serverMode, loadMediaFromCache, cacheMediaOnDemand]);
+
+  const download = async () => {
+    const targetUrl = resolvedUrl ?? serverMediaUrl;
+    if (targetUrl && targetUrl !== '#') {
+      if (!fromLocalCache && targetUrl.startsWith('data:')) {
+        await cacheMediaOnDemand(file, channelId, targetUrl);
+      }
       const a = document.createElement('a');
-      a.href = file.url;
+      a.href = targetUrl;
       a.download = file.name;
       a.target = '_blank';
       a.rel = 'noopener noreferrer';
       a.click();
+      toast(`${file.name} heruntergeladen (${isImg ? 'getphoto' : 'getfile'})`);
+    } else if (isOffline) {
+      toast('Offline: Datei nicht im lokalen Cache – bitte online erneut versuchen');
+    } else {
+      toast(`${file.name} heruntergeladen`);
     }
-    toast(`${file.name} heruntergeladen`);
   };
 
   return (
     <>
       <SubHeader title={file.name}>
-        <button className="icon-btn" aria-label="Herunterladen" onClick={download}>
+        <button
+          className="icon-btn"
+          aria-label="Herunterladen"
+          onClick={() => void download()}
+          disabled={loadingOnDemand}
+        >
           <Download size={22} />
         </button>
       </SubHeader>
       <div className="file-preview">
-        {isImg && file.url && file.url !== '#' ? (
+        {loadingOnDemand ? (
+          <div className="file-ondemand-loader">
+            <Loader2 size={32} className="spin-icon" />
+            <strong>Lade {isImg ? 'Foto (getphoto)' : 'Datei (getfile)'} vom Server…</strong>
+            <span>On-Demand-Abruf · Wird im LRU-Medien-Cache abgelegt</span>
+          </div>
+        ) : isImg && resolvedUrl && resolvedUrl !== '#' ? (
           <img
-            src={file.url}
+            src={resolvedUrl}
             alt={file.name}
             style={{
               maxWidth: '85%',
@@ -595,7 +714,20 @@ export function FileView() {
         )}
         <div className="file-meta">{file.name}</div>
         <div className="file-size">
-          {file.size} · {ext === 'JPG' ? 'JPEG' : ext} · 29.10.2026
+          {file.size} · {ext === 'JPG' ? 'JPEG' : ext} · {file.timestamp || '29.10.2026'}
+        </div>
+        <div className={`file-cache-status ${cachedLocally || fromLocalCache ? 'cached' : 'remote'}`}>
+          {cachedLocally || fromLocalCache ? (
+            <>
+              <Check size={13} strokeWidth={2.6} />
+              <span>Lokal im LRU-Medien-Cache verfügbar</span>
+            </>
+          ) : (
+            <>
+              <CloudDownload size={13} strokeWidth={2.4} />
+              <span>On-Demand via {isImg ? 'getphoto' : 'getfile'}</span>
+            </>
+          )}
         </div>
       </div>
       <div className="file-sharer">
@@ -604,7 +736,7 @@ export function FileView() {
         {mod ? ` · ${mod.short}` : ''}
       </div>
       <div className="file-actions">
-        <button className="btn-primary md" onClick={download}>
+        <button className="btn-primary md" onClick={() => void download()} disabled={loadingOnDemand}>
           <Download size={18} /> Herunterladen
         </button>
         <button
