@@ -1,4 +1,5 @@
 import { createElement, Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { AppState, Platform, Text, type AppStateStatus } from 'react-native';
 import { formatError, isSimulatedOffline, setSimulatedOfflineStore } from '../api/client';
 import { chatApi } from '../api/chatApi';
 import { isMockModeEnabled, type ServerMode } from '../api/mockServer';
@@ -19,7 +20,8 @@ import {
 } from '../data/catalog';
 import type { ChatRoom, UserProfile } from '../types';
 import type { UserRole } from './useAuth';
-import { fileToBase64 } from '../utils/fileToBase64';
+import type { SelectedAttachment } from '../utils/fileToBase64';
+import { onAppEvent } from '../utils/platformStorage';
 import {
   buildStorageScopeKey,
   getCachedMediaBlob,
@@ -93,7 +95,9 @@ function isSameMsgSignature(a: Msg, b: Msg): boolean {
 }
 
 function isNetworkOrOfflineError(err: unknown): boolean {
-  if (isSimulatedOffline() || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+  const webOffline =
+    Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.onLine === false;
+  if (isSimulatedOffline() || webOffline) {
     return true;
   }
   if (err instanceof Error) {
@@ -101,6 +105,7 @@ function isNetworkOrOfflineError(err: unknown): boolean {
     return (
       msg.includes('failed to fetch') ||
       msg.includes('networkerror') ||
+      msg.includes('network request failed') ||
       msg.includes('offline')
     );
   }
@@ -240,7 +245,9 @@ const boldText = (parts: Array<string | { bold: string }>) =>
     Fragment,
     null,
     ...parts.map((part, idx) =>
-      typeof part === 'string' ? part : createElement('strong', { key: idx }, part.bold),
+      typeof part === 'string'
+        ? part
+        : createElement(Text, { key: idx, style: { fontWeight: '700' } }, part.bold),
     ),
   );
 
@@ -529,12 +536,20 @@ export function useChat({
     isMockModeEnabled() ? MOCK_INITIAL_NOTIFS : [],
   );
 
-  // AC 2 & AC 4: Track foreground visibility, network/simulated offline state, and error backoff
-  const [isForeground, setIsForeground] = useState<boolean>(() =>
-    typeof document !== 'undefined' ? !document.hidden : true,
-  );
+  // AC 2 & AC 4: Track foreground visibility via React Native AppState, network/simulated offline state, and error backoff
+  const [isForeground, setIsForeground] = useState<boolean>(() => {
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      return !document.hidden;
+    }
+    return AppState.currentState === 'active';
+  });
+  const isForegroundRef = useRef<boolean>(isForeground);
+  useEffect(() => {
+    isForegroundRef.current = isForeground;
+  }, [isForeground]);
+
   const [browserOnline, setBrowserOnline] = useState<boolean>(() =>
-    typeof navigator !== 'undefined' ? navigator.onLine : true,
+    Platform.OS === 'web' && typeof navigator !== 'undefined' ? navigator.onLine !== false : true,
   );
   const [simulatedOffline, setSimulatedOfflineState] = useState<boolean>(() =>
     isSimulatedOffline(),
@@ -571,31 +586,43 @@ export function useChat({
   }, [simulatedOffline, setSimulatedOffline]);
 
   useEffect(() => {
-    const handleVisibilityChange = () => {
-      setIsForeground(!document.hidden);
-    };
-    const handleOnline = () => {
-      setBrowserOnline(true);
-      consecutiveErrorsRef.current = 0;
-      setConsecutivePollErrors(0);
-      setPollErrorMsg(null);
-    };
-    const handleOffline = () => {
-      setBrowserOnline(false);
-    };
-    const handleSimOfflineChange = () => {
-      setSimulatedOfflineState(isSimulatedOffline());
-    };
+    const appStateSub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+      setIsForeground(nextState === 'active');
+    });
 
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-    window.addEventListener('hse-offline-mode-change', handleSimOfflineChange);
+    const unsubSimOffline = onAppEvent('hse-offline-mode-change', () => {
+      setSimulatedOfflineState(isSimulatedOffline());
+    });
+
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof document !== 'undefined') {
+      const handleVisibilityChange = () => {
+        setIsForeground(!document.hidden);
+      };
+      const handleOnline = () => {
+        setBrowserOnline(true);
+        consecutiveErrorsRef.current = 0;
+        setConsecutivePollErrors(0);
+        setPollErrorMsg(null);
+      };
+      const handleOffline = () => {
+        setBrowserOnline(false);
+      };
+
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+      window.addEventListener('online', handleOnline);
+      window.addEventListener('offline', handleOffline);
+      return () => {
+        appStateSub.remove();
+        unsubSimOffline();
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+        window.removeEventListener('online', handleOnline);
+        window.removeEventListener('offline', handleOffline);
+      };
+    }
+
     return () => {
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-      window.removeEventListener('hse-offline-mode-change', handleSimOfflineChange);
+      appStateSub.remove();
+      unsubSimOffline();
     };
   }, []);
 
@@ -833,10 +860,10 @@ export function useChat({
 
   useEffect(() => {
     if (!token || !isSessionReady) return;
-    const timer = window.setTimeout(() => {
+    const timer = setTimeout(() => {
       void reloadRooms();
     }, 0);
-    return () => window.clearTimeout(timer);
+    return () => clearTimeout(timer);
   }, [token, isSessionReady, serverMode, reloadRooms]);
 
   const channel = useCallback(
@@ -885,29 +912,29 @@ export function useChat({
     const baseIntervalMs = isChatScreenOpen ? CHAT_POLL_INTERVAL_MS : LIST_POLL_INTERVAL_MS;
     let cancelled = false;
     let inFlight = false;
-    let timerId: number | null = null;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
     let listTickCounter = 0;
 
     const clearScheduledTimer = () => {
       if (timerId !== null) {
-        window.clearTimeout(timerId);
+        clearTimeout(timerId);
         timerId = null;
       }
     };
 
     const scheduleNext = () => {
-      if (cancelled || document.hidden || isSimulatedOffline()) return;
+      if (cancelled || !isForegroundRef.current || isSimulatedOffline()) return;
       clearScheduledTimer();
       // AC 4: Exponential backoff based on consecutive error count
       const delayMs = computeBackoffDelayMs(baseIntervalMs, consecutiveErrorsRef.current);
       setNextRetryDelayMs(delayMs);
-      timerId = window.setTimeout(() => {
+      timerId = setTimeout(() => {
         void poll();
       }, delayMs);
     };
 
     const poll = async () => {
-      if (cancelled || !token || !isSessionReady || document.hidden || isSimulatedOffline()) return;
+      if (cancelled || !token || !isSessionReady || !isForegroundRef.current || isSimulatedOffline()) return;
       // AC 3: Prevent overlapping requests if a poll or manual refresh is already in flight
       if (inFlight) return;
       inFlight = true;
@@ -1074,7 +1101,9 @@ export function useChat({
 
     try {
       for (const item of pending) {
-        if (isSimulatedOffline() || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+        const webOffline =
+          Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.onLine === false;
+        if (isSimulatedOffline() || webOffline) {
           break;
         }
         updateOptimisticStatus(item.channelId, item.tempId, 'sending');
@@ -1121,10 +1150,10 @@ export function useChat({
   // Trigger automatic outbox flush as soon as the app comes back online
   useEffect(() => {
     if (isOffline || !token || !isSessionReady || outboxQueue.length === 0) return;
-    const timer = window.setTimeout(() => {
+    const timer = setTimeout(() => {
       void flushOutboxQueue();
     }, 0);
-    return () => window.clearTimeout(timer);
+    return () => clearTimeout(timer);
   }, [isOffline, token, isSessionReady, outboxQueue.length, flushOutboxQueue]);
 
   // ── Messages & Attachments (postmessage with Optimistic UI, Offline Queue & Status Icons - AC 5 & AP 6) ──
@@ -1236,7 +1265,11 @@ export function useChat({
     }
   };
 
-  const attachFile = async (chId: string, selectedFile?: File, captionText?: string) => {
+  const attachFile = async (
+    chId: string,
+    selectedFile?: SelectedAttachment,
+    captionText?: string,
+  ) => {
     const target = channel(chId) ?? activeChannel;
     if (!token || target.archived) return;
 
@@ -1250,9 +1283,9 @@ export function useChat({
 
     try {
       if (selectedFile) {
-        const base64 = await fileToBase64(selectedFile);
-        const isImg = selectedFile.type.startsWith('image/');
-        const sizeLabel = formatFileSize(selectedFile.size);
+        const base64 = selectedFile.base64DataUrl;
+        const isImg = selectedFile.mimeType.startsWith('image/');
+        const sizeLabel = formatFileSize(selectedFile.sizeBytes);
         const header = `[ATTACHMENT::${selectedFile.name}::${sizeLabel}::${isImg ? 'img' : 'pdf'}]`;
         metaText = cleanCaption ? `${header} ${cleanCaption}` : header;
         photoBase64 = isImg ? base64 : undefined;

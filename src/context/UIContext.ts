@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { INITIAL_MODULES, TAFEL, type FileAtt, type ScreenId } from '../data/catalog';
+import { getItemSync, setItemSync } from '../utils/platformStorage';
 
 export type Dir = 'push' | 'pop' | 'fade';
 export type OpenFile = { file: FileAtt; sharedBy: string; channelId: string };
@@ -17,17 +18,14 @@ export const DEFAULT_SETTINGS: AppSettings = {
   highContrast: false,
   fontSizeScale: '100',
   showTabLabels: true,
-  reducedMotion:
-    typeof window !== 'undefined'
-      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
-      : false,
+  reducedMotion: false,
 };
 
 /**
  * Manages cross-screen client & UI state:
  * - Screen navigation stack, transition direction, active chat tab
  * - Global modals (SubgroupModal, ModuleModal) & toast messages
- * - Persistent accessibility settings, onboarding progress, and tree collapse state
+ * - Persistent accessibility settings, onboarding progress, muted subrooms, and tree collapse state
  */
 export function useUIState() {
   const [stack, setStack] = useState<ScreenId[]>(['splash']);
@@ -36,10 +34,10 @@ export function useUIState() {
   const [toastMsg, setToastMsg] = useState<{ id: number; text: string } | null>(null);
   const [activeChatTab, setActiveChatTab] = useState<ChatCategoryTab>('ws26');
 
-  const [onboarded, setOnboarded] = useState(() => localStorage.getItem('onboarded') === 'true');
+  const [onboarded, setOnboarded] = useState(() => getItemSync('onboarded') === 'true');
   const [obDone, setObDone] = useState<number[]>(() => {
     try {
-      const raw = localStorage.getItem('obDone');
+      const raw = getItemSync('obDone');
       return raw ? (JSON.parse(raw) as number[]) : [];
     } catch {
       return [];
@@ -47,11 +45,11 @@ export function useUIState() {
   });
 
   useEffect(() => {
-    localStorage.setItem('onboarded', String(onboarded));
+    setItemSync('onboarded', String(onboarded));
   }, [onboarded]);
 
   useEffect(() => {
-    localStorage.setItem('obDone', JSON.stringify(obDone));
+    setItemSync('obDone', JSON.stringify(obDone));
   }, [obDone]);
 
   const markOb = useCallback(
@@ -70,7 +68,7 @@ export function useUIState() {
 
   const [settings, setSettings] = useState<AppSettings>(() => {
     try {
-      const saved = localStorage.getItem('hey_settings');
+      const saved = getItemSync('hey_settings');
       if (saved) return { ...DEFAULT_SETTINGS, ...JSON.parse(saved) };
     } catch {
       // fallback
@@ -80,7 +78,7 @@ export function useUIState() {
 
   useEffect(() => {
     try {
-      localStorage.setItem('hey_settings', JSON.stringify(settings));
+      setItemSync('hey_settings', JSON.stringify(settings));
     } catch {
       // ignore
     }
@@ -92,10 +90,47 @@ export function useUIState() {
   );
   const [accordionMode, setAccordionMode] = useState<boolean>(false);
 
-  const timers = useRef<number[]>([]);
+  // Muted subrooms (persisted in platformStorage)
+  const [mutedChannelIds, setMutedChannelIds] = useState<string[]>(() => {
+    try {
+      const raw = getItemSync('hey_muted_channels_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed.map(String);
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  });
+
+  useEffect(() => {
+    try {
+      setItemSync('hey_muted_channels_v1', JSON.stringify(mutedChannelIds));
+    } catch {
+      // ignore
+    }
+  }, [mutedChannelIds]);
+
+  const isChannelMuted = useCallback(
+    (channelId: string): boolean => mutedChannelIds.includes(channelId),
+    [mutedChannelIds],
+  );
+
+  const toggleMuteChannel = useCallback((channelId: string): boolean => {
+    let nextMuted = false;
+    setMutedChannelIds((prev) => {
+      const already = prev.includes(channelId);
+      nextMuted = !already;
+      return already ? prev.filter((id) => id !== channelId) : [...prev, channelId];
+    });
+    return nextMuted;
+  }, []);
+
+  const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   useEffect(() => () => timers.current.forEach(clearTimeout), []);
   const later = useCallback((fn: () => void, ms: number) => {
-    timers.current.push(window.setTimeout(fn, ms));
+    timers.current.push(setTimeout(fn, ms));
   }, []);
 
   const screen = stack[stack.length - 1]!;
@@ -196,6 +231,9 @@ export function useUIState() {
     setCollapsed,
     accordionMode,
     setAccordionMode,
+    mutedChannelIds,
+    isChannelMuted,
+    toggleMuteChannel,
   };
 }
 

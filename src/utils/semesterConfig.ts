@@ -1,3 +1,5 @@
+import { emitAppEvent, getItemSync, setItemSync } from './platformStorage';
+
 const SEMESTER_CONFIG_KEY = 'hey_semester_config_v1';
 
 export interface SemesterConfig {
@@ -41,7 +43,7 @@ export const MONTH_NAMES_DE = [
 
 export function loadSemesterConfig(): SemesterConfig {
   try {
-    const raw = localStorage.getItem(SEMESTER_CONFIG_KEY);
+    const raw = getItemSync(SEMESTER_CONFIG_KEY);
     if (!raw) return DEFAULT_SEMESTER_CONFIG;
     const parsed = JSON.parse(raw) as Partial<SemesterConfig>;
     return {
@@ -74,8 +76,8 @@ export function loadSemesterConfig(): SemesterConfig {
 
 export function saveSemesterConfig(config: SemesterConfig): void {
   try {
-    localStorage.setItem(SEMESTER_CONFIG_KEY, JSON.stringify(config));
-    window.dispatchEvent(new Event('hse-semester-config-change'));
+    setItemSync(SEMESTER_CONFIG_KEY, JSON.stringify(config));
+    emitAppEvent('hse-semester-config-change');
   } catch {
     // ignore storage errors
   }

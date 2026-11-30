@@ -1,4 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
+import {
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import {
   Calendar,
   ChevronRight,
@@ -12,11 +22,13 @@ import {
   ShieldCheck,
   Trash2,
   User,
-} from 'lucide-react';
+} from 'lucide-react-native';
 import { formatError } from '../api/client';
-import { MainHeader, SubHeader, TabBar, clickable } from '../components/Layout';
+import { MainHeader, SubHeader, TabBar } from '../components/Layout';
+import { SelectField } from '../components/SelectField';
 import { useAuthContext, useServerState, useUI } from '../context/AppContext';
 import type { UserRole } from '../hooks/useAuth';
+import { useTheme } from '../theme/theme';
 import { formatFileSize } from '../utils/roomParser';
 import {
   DEFAULT_SEMESTER_CONFIG,
@@ -25,65 +37,91 @@ import {
   formatSemesterLabel,
 } from '../utils/semesterConfig';
 
-function LogoutButton({ className, showIcon = false }: { className: string; showIcon?: boolean }) {
+function LogoutButton({
+  variant = 'danger',
+  showIcon = false,
+}: {
+  variant?: 'danger' | 'secondary';
+  showIcon?: boolean;
+}) {
   const { logout } = useAuthContext();
+  const { colors, fs, radii } = useTheme();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const submitting = useRef(false);
-  const dialog = useRef<HTMLDialogElement>(null);
 
-  useEffect(() => {
-    const element = dialog.current;
-    if (open) element?.showModal();
-    return () => element?.close();
-  }, [open]);
+  const isDanger = variant === 'danger';
 
   return (
     <>
-      <button type="button" className={className} onClick={() => setOpen(true)}>
-        {showIcon && <LogOut size={18} />} Abmelden
-      </button>
-      {open && (
-        <dialog
-          ref={dialog}
-          className="chat-action-alert"
-          aria-labelledby="logout-title"
-          aria-describedby="logout-description"
-          aria-busy={busy}
-          onCancel={(event) => {
-            event.preventDefault();
-            if (!submitting.current) setOpen(false);
+      <Pressable
+        onPress={() => setOpen(true)}
+        style={({ pressed }) => [
+          styles.actionBtn,
+          {
+            backgroundColor: isDanger ? colors.red10 : colors.input,
+            borderColor: isDanger ? 'rgba(227, 0, 57, 0.3)' : colors.line,
+            borderRadius: radii.md,
+            opacity: pressed ? 0.8 : 1,
+          },
+        ]}
+      >
+        {showIcon && <LogOut size={18} color={isDanger ? colors.red : colors.g900} />}
+        <Text
+          style={{
+            fontSize: fs(14),
+            fontWeight: '700',
+            color: isDanger ? colors.red : colors.g900,
           }}
         >
-          <div className="chat-action-alert-body">
-            <LogOut size={30} />
-            <h2 id="logout-title">Abmelden?</h2>
-            <p id="logout-description">Möchtest du dich wirklich abmelden?</p>
-          </div>
-          <button
-            type="button"
-            className="chat-action-alert-btn danger"
-            disabled={busy}
-            onClick={async () => {
-              if (submitting.current) return;
-              submitting.current = true;
-              setBusy(true);
-              try {
-                await logout();
-              } finally {
-                submitting.current = false;
-                setBusy(false);
-                setOpen(false);
-              }
-            }}
+          Abmelden
+        </Text>
+      </Pressable>
+
+      <Modal visible={open} transparent animationType="fade" onRequestClose={() => !busy && setOpen(false)}>
+        <Pressable style={styles.dialogBackdrop} onPress={() => !busy && setOpen(false)}>
+          <Pressable
+            style={[styles.dialogCard, { backgroundColor: colors.surface }]}
+            onPress={(e) => e.stopPropagation()}
           >
-            Abmelden
-          </button>
-          <button type="button" className="chat-action-alert-btn" disabled={busy} onClick={() => setOpen(false)} autoFocus>
-            Abbrechen
-          </button>
-        </dialog>
-      )}
+            <LogOut size={30} color={colors.red} />
+            <Text style={{ fontSize: fs(18), fontWeight: '700', color: colors.g900 }}>
+              Abmelden?
+            </Text>
+            <Text style={{ fontSize: fs(13.5), color: colors.g600, textAlign: 'center' }}>
+              Möchtest du dich wirklich abmelden? Lokale Caches und Entwürfe werden gelöscht.
+            </Text>
+            <View style={{ width: '100%', gap: 8, marginTop: 8 }}>
+              <Pressable
+                disabled={busy}
+                onPress={async () => {
+                  if (busy) return;
+                  setBusy(true);
+                  try {
+                    await logout();
+                  } finally {
+                    setBusy(false);
+                    setOpen(false);
+                  }
+                }}
+                style={[styles.dialogBtn, { backgroundColor: colors.red, borderRadius: radii.md }]}
+              >
+                <Text style={{ color: '#ffffff', fontWeight: '700', fontSize: fs(14) }}>
+                  {busy ? 'Melde ab…' : 'Abmelden'}
+                </Text>
+              </Pressable>
+              <Pressable
+                disabled={busy}
+                onPress={() => setOpen(false)}
+                style={[styles.dialogBtn, { backgroundColor: colors.input, borderRadius: radii.md }]}
+              >
+                <Text style={{ color: colors.g900, fontWeight: '600', fontSize: fs(14) }}>
+                  Abbrechen
+                </Text>
+              </Pressable>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </>
   );
 }
@@ -93,6 +131,7 @@ export function Profile() {
   const { modules, channels, openChannel, activeSemesterCode, activeSemesterLabel } =
     useServerState();
   const { navigate, toast } = useUI();
+  const { colors, fs, radii } = useTheme();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(displayName);
 
@@ -121,128 +160,174 @@ export function Profile() {
   };
 
   return (
-    <>
+    <View style={[styles.flex1, { backgroundColor: colors.bg }]}>
       <SubHeader title="Profil">
         {mockMode && (
-          <button
-            className="text-btn"
-            onClick={() => (editing ? save() : (setDraft(displayName), setEditing(true)))}
+          <Pressable
+            onPress={() => {
+              if (editing) {
+                save();
+              } else {
+                setDraft(displayName);
+                setEditing(true);
+              }
+            }}
+            style={{ paddingHorizontal: 8, paddingVertical: 6 }}
           >
-            {editing ? 'Fertig' : 'Bearbeiten'}
-          </button>
+            <Text style={{ color: colors.navy, fontWeight: '700', fontSize: fs(14) }}>
+              {editing ? 'Fertig' : 'Bearbeiten'}
+            </Text>
+          </Pressable>
         )}
       </SubHeader>
-      <div className="scrollable">
-        <div className="profile-hero">
-          <div className="profile-av">{displayName.trim()[0]?.toUpperCase() ?? 'A'}</div>
+
+      <ScrollView style={styles.flex1}>
+        <View style={[styles.profileHero, { backgroundColor: colors.navy }]}>
+          <View style={[styles.profileAv, { backgroundColor: colors.red }]}>
+            <Text style={{ color: '#ffffff', fontSize: fs(28), fontWeight: '700' }}>
+              {displayName.trim()[0]?.toUpperCase() ?? 'A'}
+            </Text>
+          </View>
           {editing ? (
-            <input
-              className="profile-name-input"
+            <TextInput
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && save()}
+              onChangeText={setDraft}
+              onSubmitEditing={save}
               autoFocus
-              aria-label="Anzeigename"
+              style={[
+                styles.profileNameInput,
+                { fontSize: fs(18), borderRadius: radii.md },
+              ]}
             />
           ) : (
-            <div className="profile-name">{displayName}</div>
+            <Text style={{ color: '#ffffff', fontSize: fs(21), fontWeight: '700', marginTop: 8 }}>
+              {displayName}
+            </Text>
           )}
-          <div className="profile-uid">
+          <Text style={{ color: '#c8d9e7', fontSize: fs(12.5), marginTop: 2 }}>
             {userId} · {roleLabel}
-          </div>
-          <div className="profile-chips">
-            <span className="profile-chip" style={{ background: userRole === 'dozent' ? 'var(--red)' : undefined }}>
-              {roleChipLabel}
-            </span>
-            <span className="profile-chip">Informatik B.Sc.</span>
-            <span className="profile-chip">{activeSemesterLabel}</span>
-          </div>
-        </div>
-        <div className="stat-row">
-          <div className="stat-item">
-            <div className="stat-num">{joined.length}</div>
-            <div className="stat-label">Kurse</div>
-          </div>
-          <div className="stat-item">
-            <div className="stat-num">{subs.length}</div>
-            <div className="stat-label">Lerngruppen</div>
-          </div>
-          <div className="stat-item">
-            <div className="stat-num">{sent}</div>
-            <div className="stat-label">Nachrichten</div>
-          </div>
-        </div>
-        <div className="sec">Aktive Kurse</div>
+          </Text>
+          <View style={styles.chipRow}>
+            <View
+              style={[
+                styles.profileChip,
+                userRole === 'dozent' && { backgroundColor: colors.red },
+              ]}
+            >
+              <Text style={styles.profileChipText}>{roleChipLabel}</Text>
+            </View>
+            <View style={styles.profileChip}>
+              <Text style={styles.profileChipText}>Informatik B.Sc.</Text>
+            </View>
+            <View style={styles.profileChip}>
+              <Text style={styles.profileChipText}>{activeSemesterLabel}</Text>
+            </View>
+          </View>
+        </View>
+
+        <View
+          style={[
+            styles.statRow,
+            { backgroundColor: colors.surface, borderBottomColor: colors.line },
+          ]}
+        >
+          <View style={styles.statItem}>
+            <Text style={{ fontSize: fs(20), fontWeight: '800', color: colors.navy }}>
+              {joined.length}
+            </Text>
+            <Text style={{ fontSize: fs(11.5), color: colors.g500 }}>Kurse</Text>
+          </View>
+          <View style={styles.statItem}>
+            <Text style={{ fontSize: fs(20), fontWeight: '800', color: colors.navy }}>
+              {subs.length}
+            </Text>
+            <Text style={{ fontSize: fs(11.5), color: colors.g500 }}>Lerngruppen</Text>
+          </View>
+          <View style={styles.statItem}>
+            <Text style={{ fontSize: fs(20), fontWeight: '800', color: colors.navy }}>{sent}</Text>
+            <Text style={{ fontSize: fs(11.5), color: colors.g500 }}>Nachrichten</Text>
+          </View>
+        </View>
+
+        <Text style={[styles.secHeading, { color: colors.g500, fontSize: fs(12) }]}>
+          AKTIVE KURSE
+        </Text>
         {joined.length === 0 && (
-          <div className="empty-state" style={{ padding: '12px 18px' }}>
-            Noch keinem Kurs beigetreten.
-          </div>
+          <View style={{ padding: 18 }}>
+            <Text style={{ color: colors.g500, fontSize: fs(13) }}>
+              Noch keinem Kurs beigetreten.
+            </Text>
+          </View>
         )}
         {joined.map((m) => {
           const chs = channels.filter((c) => !c.archived && c.moduleId === m.id);
           const subCount = chs.filter((c) => c.name !== 'Hauptkanal').length;
           const main = chs.find((c) => c.name === 'Hauptkanal') ?? chs[0];
           return (
-            <div
+            <Pressable
               key={m.id}
-              className="list-item"
-              {...clickable(() => main && openChannel(main.id))}
+              onPress={() => main && openChannel(main.id)}
+              style={({ pressed }) => [
+                styles.listItem,
+                {
+                  backgroundColor: pressed ? colors.bg : colors.surface,
+                  borderBottomColor: colors.line,
+                },
+              ]}
             >
-              <div className="avatar sm navy" style={{ fontSize: 11, fontWeight: 700 }}>
-                {m.abbr}
-              </div>
-              <div className="list-info">
-                <span className="name">{m.full}</span>
-                <span className="sub">
+              <View style={[styles.modAbbrAvatar, { backgroundColor: colors.navy }]}>
+                <Text style={{ color: '#ffffff', fontSize: fs(11), fontWeight: '700' }}>
+                  {m.abbr}
+                </Text>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontSize: fs(14), fontWeight: '600', color: colors.g900 }}>
+                  {m.full}
+                </Text>
+                <Text style={{ fontSize: fs(12), color: colors.g500 }}>
                   {activeSemesterCode} · Hauptkanal
                   {subCount ? ` + ${subCount} Untergruppe${subCount > 1 ? 'n' : ''}` : ''}
-                </span>
-              </div>
-              <span className="chev">
-                <ChevronRight size={18} />
-              </span>
-            </div>
+                </Text>
+              </View>
+              <ChevronRight size={18} color={colors.g400} />
+            </Pressable>
           );
         })}
-        <div className="sec">Konto</div>
-        <div className="list-item" {...clickable(() => navigate('settings'))}>
-          <SettingsIcon size={20} color="var(--g600)" />
-          <div className="list-info">
-            <span className="name">Einstellungen</span>
-          </div>
-          <span className="chev">
-            <ChevronRight size={18} />
-          </span>
-        </div>
-        <div style={{ padding: 18 }}>
-          <LogoutButton className="btn-danger" showIcon />
-        </div>
-      </div>
-    </>
+
+        <Text style={[styles.secHeading, { color: colors.g500, fontSize: fs(12) }]}>KONTO</Text>
+        <Pressable
+          onPress={() => navigate('settings')}
+          style={({ pressed }) => [
+            styles.listItem,
+            {
+              backgroundColor: pressed ? colors.bg : colors.surface,
+              borderBottomColor: colors.line,
+            },
+          ]}
+        >
+          <SettingsIcon size={20} color={colors.g600} />
+          <Text style={{ flex: 1, fontSize: fs(14.5), fontWeight: '600', color: colors.g900 }}>
+            Einstellungen
+          </Text>
+          <ChevronRight size={18} color={colors.g400} />
+        </Pressable>
+
+        <View style={{ padding: 18 }}>
+          <LogoutButton variant="danger" showIcon />
+        </View>
+      </ScrollView>
+    </View>
   );
 }
 
-function Toggle({
-  on,
-  onChange,
-  label,
-}: {
-  on: boolean;
-  onChange: (v: boolean) => void;
-  label: string;
-}) {
-  return (
-    <button
-      className={`toggle-pill${on ? '' : ' off'}`}
-      role="switch"
-      aria-checked={on}
-      aria-label={label}
-      onClick={() => onChange(!on)}
-    />
-  );
-}
-
-const Chev = () => <ChevronRight size={16} />;
+const DAY_OPTIONS = Array.from({ length: 31 }, (_, i) => ({
+  value: i + 1,
+  label: `${i + 1}.`,
+}));
+const MONTH_OPTIONS = MONTH_NAMES_DE.map((name, idx) => ({
+  value: idx + 1,
+  label: name,
+}));
 
 export function Settings() {
   const { settings: s, setSettings, navigate, reset, toast } = useUI();
@@ -267,12 +352,14 @@ export function Settings() {
     activeSemesterCode,
     activeSemesterLabel,
   } = useServerState();
+  const { colors, fs, radii } = useTheme();
   const [deleting, setDeleting] = useState(false);
   const [tokenVisible, setTokenVisible] = useState(false);
 
   const autoDetectedSem = computeSemesterCodeForDate(undefined, semesterConfig);
+  const setFlag = (k: 'highContrast' | 'showTabLabels' | 'reducedMotion') => (v: boolean) =>
+    setSettings({ ...s, [k]: v });
 
-  const set = (k: keyof typeof s) => (v: boolean) => setSettings({ ...s, [k]: v });
   const shortName = displayName
     .split(' ')
     .map((w, i) => (i === 0 ? w : `${w[0]}.`))
@@ -312,149 +399,246 @@ export function Settings() {
   };
 
   return (
-    <>
+    <View style={[styles.flex1, { backgroundColor: colors.bg }]}>
       <SubHeader title="Einstellungen" />
-      <div className="scrollable">
+      <ScrollView style={styles.flex1}>
         {/* 1. Konto & Profil (Oben) */}
-        <div className="sec">Konto & Profil</div>
-        <div className="setting-row">
-          <span className="s-label">Hochschulkürzel</span>
-          <span className="s-val">{userId}</span>
-        </div>
-        <div className="setting-row" {...clickable(() => navigate('profile'))}>
-          <span className="s-label">Anzeigename</span>
-          <span className="s-val">
-            {shortName} <Chev />
-          </span>
-        </div>
+        <Text style={[styles.secHeading, { color: colors.g500, fontSize: fs(12) }]}>
+          KONTO & PROFIL
+        </Text>
+        <View
+          style={[
+            styles.settingRow,
+            { backgroundColor: colors.surface, borderBottomColor: colors.line },
+          ]}
+        >
+          <Text style={{ fontSize: fs(14), color: colors.g900, fontWeight: '500' }}>
+            Hochschulkürzel
+          </Text>
+          <Text style={{ fontSize: fs(13.5), color: colors.g600, fontWeight: '600' }}>
+            {userId}
+          </Text>
+        </View>
+        <Pressable
+          onPress={() => navigate('profile')}
+          style={[
+            styles.settingRow,
+            { backgroundColor: colors.surface, borderBottomColor: colors.line },
+          ]}
+        >
+          <Text style={{ fontSize: fs(14), color: colors.g900, fontWeight: '500' }}>
+            Anzeigename
+          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+            <Text style={{ fontSize: fs(13.5), color: colors.g600, fontWeight: '600' }}>
+              {shortName}
+            </Text>
+            <ChevronRight size={16} color={colors.g400} />
+          </View>
+        </Pressable>
 
         {/* 2. Usability & Barrierefreiheit */}
-        <div className="sec">Usability & Barrierefreiheit</div>
-        <div
-          className="setting-row"
-          style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 8, padding: '12px 18px' }}
+        <Text style={[styles.secHeading, { color: colors.g500, fontSize: fs(12) }]}>
+          USABILITY & BARRIEREFREIHEIT
+        </Text>
+        <View
+          style={[
+            styles.settingBlock,
+            { backgroundColor: colors.surface, borderBottomColor: colors.line },
+          ]}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', alignItems: 'center' }}>
-            <span className="s-label">Schriftgröße</span>
-            <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--g600)' }}>
-              {s.fontSizeScale === '130' ? 'Sehr groß (130 %)' : s.fontSizeScale === '115' ? 'Groß (115 %)' : 'Standard (100 %)'}
-            </span>
-          </div>
-          <div className="font-scale-selector" role="radiogroup" aria-label="Schriftgröße auswählen">
+          <View style={styles.rowBetween}>
+            <Text style={{ fontSize: fs(14), color: colors.g900, fontWeight: '500' }}>
+              Schriftgröße
+            </Text>
+            <Text style={{ fontSize: fs(12), fontWeight: '600', color: colors.g600 }}>
+              {s.fontSizeScale === '130'
+                ? 'Sehr groß (130 %)'
+                : s.fontSizeScale === '115'
+                  ? 'Groß (115 %)'
+                  : 'Standard (100 %)'}
+            </Text>
+          </View>
+          <View
+            style={[
+              styles.segGrid3,
+              { backgroundColor: colors.input, borderColor: colors.line, borderRadius: radii.md },
+            ]}
+          >
             {(
               [
                 { id: '100' as const, label: 'Standard (100 %)' },
                 { id: '115' as const, label: 'Groß (115 %)' },
                 { id: '130' as const, label: 'Sehr groß (130 %)' },
-              ]
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                role="radio"
-                aria-checked={s.fontSizeScale === opt.id}
-                className={`scale-btn${s.fontSizeScale === opt.id ? ' active' : ''}`}
-                onClick={() => setSettings({ ...s, fontSizeScale: opt.id })}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="setting-row">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <span className="s-label">Hoher Kontrast</span>
-            <span style={{ fontSize: 11, color: 'var(--g500)' }}>WCAG AAA (7:1) & stärkere Konturen</span>
-          </div>
-          <Toggle on={s.highContrast} onChange={set('highContrast')} label="Hoher Kontrast" />
-        </div>
-        <div className="setting-row">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <span className="s-label">Text-Labels in Navigation</span>
-            <span style={{ fontSize: 11, color: 'var(--g500)' }}>Beschriftungen in unterer TabBar</span>
-          </div>
-          <Toggle
-            on={s.showTabLabels}
-            onChange={set('showTabLabels')}
-            label="Text-Labels in Navigation anzeigen"
+              ] as const
+            ).map((opt) => {
+              const active = s.fontSizeScale === opt.id;
+              return (
+                <Pressable
+                  key={opt.id}
+                  onPress={() => setSettings({ ...s, fontSizeScale: opt.id })}
+                  style={[
+                    styles.segCell,
+                    { backgroundColor: active ? colors.navy : 'transparent' },
+                  ]}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      fontSize: fs(11),
+                      fontWeight: '700',
+                      color: active ? '#ffffff' : colors.g600,
+                    }}
+                  >
+                    {opt.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        <View
+          style={[
+            styles.settingRow,
+            { backgroundColor: colors.surface, borderBottomColor: colors.line },
+          ]}
+        >
+          <View style={{ flex: 1, paddingRight: 10 }}>
+            <Text style={{ fontSize: fs(14), color: colors.g900, fontWeight: '500' }}>
+              Hoher Kontrast
+            </Text>
+            <Text style={{ fontSize: fs(11), color: colors.g500 }}>
+              WCAG AAA (7:1) & stärkere Konturen
+            </Text>
+          </View>
+          <Switch
+            value={s.highContrast}
+            onValueChange={setFlag('highContrast')}
+            trackColor={{ false: colors.g300, true: colors.navy }}
+            thumbColor="#ffffff"
           />
-        </div>
-        <div className="setting-row">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <span className="s-label">Animationen reduzieren</span>
-            <span style={{ fontSize: 11, color: 'var(--g500)' }}>Reduziert Übergänge & Bildschirmeffekte</span>
-          </div>
-          <Toggle
-            on={s.reducedMotion}
-            onChange={set('reducedMotion')}
-            label="Animationen reduzieren"
+        </View>
+
+        <View
+          style={[
+            styles.settingRow,
+            { backgroundColor: colors.surface, borderBottomColor: colors.line },
+          ]}
+        >
+          <View style={{ flex: 1, paddingRight: 10 }}>
+            <Text style={{ fontSize: fs(14), color: colors.g900, fontWeight: '500' }}>
+              Text-Labels in Navigation
+            </Text>
+            <Text style={{ fontSize: fs(11), color: colors.g500 }}>
+              Beschriftungen in unterer TabBar
+            </Text>
+          </View>
+          <Switch
+            value={s.showTabLabels}
+            onValueChange={setFlag('showTabLabels')}
+            trackColor={{ false: colors.g300, true: colors.navy }}
+            thumbColor="#ffffff"
           />
-        </div>
+        </View>
+
+        <View
+          style={[
+            styles.settingRow,
+            { backgroundColor: colors.surface, borderBottomColor: colors.line },
+          ]}
+        >
+          <View style={{ flex: 1, paddingRight: 10 }}>
+            <Text style={{ fontSize: fs(14), color: colors.g900, fontWeight: '500' }}>
+              Animationen reduzieren
+            </Text>
+            <Text style={{ fontSize: fs(11), color: colors.g500 }}>
+              Reduziert Übergänge & Bildschirmeffekte
+            </Text>
+          </View>
+          <Switch
+            value={s.reducedMotion}
+            onValueChange={setFlag('reducedMotion')}
+            trackColor={{ false: colors.g300, true: colors.navy }}
+            thumbColor="#ffffff"
+          />
+        </View>
 
         {/* 3. Medien-Speicher & Cache */}
-        <div className="sec">Medien-Speicher & Cache (LRU / TTL)</div>
-        <div
-          className="setting-row"
-          style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8, padding: '12px 18px' }}
+        <Text style={[styles.secHeading, { color: colors.g500, fontSize: fs(12) }]}>
+          MEDIEN-SPEICHER & CACHE (LRU / TTL)
+        </Text>
+        <View
+          style={[
+            styles.settingBlock,
+            { backgroundColor: colors.surface, borderBottomColor: colors.line },
+          ]}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <HardDrive size={19} color="var(--navy)" />
-            <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
-              <span className="s-label" style={{ fontWeight: 600 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <HardDrive size={19} color={colors.navy} />
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontSize: fs(13.5), fontWeight: '600', color: colors.g900 }}>
                 Lokaler Medien-Cache ({mediaCacheStats.count} / {mediaCacheStats.maxItems} Dateien)
-              </span>
-              <span style={{ fontSize: 11.5, color: 'var(--g500)' }}>
+              </Text>
+              <Text style={{ fontSize: fs(11.5), color: colors.g500 }}>
                 Belegt: {formatFileSize(mediaCacheStats.totalBytes)} von max. 15 MB · Auto-Löschung
                 nach 14 Tagen
-              </span>
-            </div>
-          </div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button
-              type="button"
-              className="media-storage-clear-btn"
-              style={{ flex: 1 }}
+              </Text>
+            </View>
+          </View>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <Pressable
               disabled={mediaCacheStats.count === 0}
-              onClick={() => void clearOldMediaCache(5)}
+              onPress={() => void clearOldMediaCache(5)}
+              style={[
+                styles.smallOutlineBtn,
+                {
+                  flex: 1,
+                  backgroundColor: colors.input,
+                  borderColor: colors.line,
+                  opacity: mediaCacheStats.count === 0 ? 0.5 : 1,
+                },
+              ]}
             >
-              <Trash2 size={14} />
-              <span>Ältere bereinigen (Top 5 behalten)</span>
-            </button>
-            <button
-              type="button"
-              className="media-storage-clear-btn"
+              <Trash2 size={14} color={colors.navy} />
+              <Text style={{ fontSize: fs(11.5), fontWeight: '700', color: colors.navy }}>
+                Ältere bereinigen (Top 5)
+              </Text>
+            </Pressable>
+            <Pressable
               disabled={mediaCacheStats.count === 0}
-              onClick={() => void clearOldMediaCache(0)}
+              onPress={() => void clearOldMediaCache(0)}
+              style={[
+                styles.smallOutlineBtn,
+                {
+                  backgroundColor: colors.input,
+                  borderColor: colors.line,
+                  opacity: mediaCacheStats.count === 0 ? 0.5 : 1,
+                },
+              ]}
             >
-              <span>Alle leeren</span>
-            </button>
-          </div>
-        </div>
+              <Text style={{ fontSize: fs(11.5), fontWeight: '700', color: colors.navy }}>
+                Alle leeren
+              </Text>
+            </Pressable>
+          </View>
+        </View>
 
-        {/* 4. Verschiedene Ansichten & Semester-Einstellungen (Unten) */}
-        <div className="sec">Ansicht & Rolle simulieren (Rechte-Test)</div>
-        <div
-          style={{
-            padding: '12px 18px',
-            background: '#fff',
-            borderBottom: '1px solid var(--line)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 8,
-          }}
+        {/* 4. Ansicht & Rolle simulieren */}
+        <Text style={[styles.secHeading, { color: colors.g500, fontSize: fs(12) }]}>
+          ANSICHT & ROLLE SIMULIEREN (RECHTE-TEST)
+        </Text>
+        <View
+          style={[
+            styles.settingBlock,
+            { backgroundColor: colors.surface, borderBottomColor: colors.line },
+          ]}
         >
-          <div
-            role="radiogroup"
-            aria-label="Rolle und Berechtigungen simulieren"
-            style={{
-              display: 'grid',
-              gridTemplateColumns: '1fr 1fr 1fr',
-              gap: 4,
-              background: 'var(--input)',
-              padding: 4,
-              borderRadius: 'var(--r-md)',
-              border: '1.5px solid var(--line)',
-            }}
+          <View
+            style={[
+              styles.segGrid3,
+              { backgroundColor: colors.input, borderColor: colors.line, borderRadius: radii.md },
+            ]}
           >
             {(
               [
@@ -472,7 +656,7 @@ export function Settings() {
                 },
                 {
                   id: 'student' as UserRole,
-                  label: 'Schüler / Stud.',
+                  label: 'Schüler',
                   Icon: User,
                   toastMsg: 'Rolle: Studierender (Räume erstellen & nur eigene Räume löschen)',
                 },
@@ -480,94 +664,67 @@ export function Settings() {
             ).map(({ id, label, Icon, toastMsg }) => {
               const active = userRole === id;
               return (
-                <button
+                <Pressable
                   key={id}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  onClick={() => {
+                  onPress={() => {
                     setUserRole(id);
                     toast(toastMsg);
                   }}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: 5,
-                    padding: '7px 6px',
-                    borderRadius: 9,
-                    border: 'none',
-                    fontSize: 11.5,
-                    fontWeight: 700,
-                    background: active ? 'var(--navy)' : 'transparent',
-                    color: active ? '#fff' : 'var(--g600)',
-                    transition: 'all 0.15s',
-                    whiteSpace: 'nowrap',
-                  }}
+                  style={[
+                    styles.segCell,
+                    { backgroundColor: active ? colors.navy : 'transparent' },
+                  ]}
                 >
-                  <Icon size={14} strokeWidth={2.3} />
-                  <span>{label}</span>
-                </button>
+                  <Icon size={14} color={active ? '#ffffff' : colors.g600} strokeWidth={2.3} />
+                  <Text
+                    style={{
+                      fontSize: fs(11.5),
+                      fontWeight: '700',
+                      color: active ? '#ffffff' : colors.g600,
+                    }}
+                  >
+                    {label}
+                  </Text>
+                </Pressable>
               );
             })}
-          </div>
-          <div style={{ fontSize: 11.5, color: 'var(--g600)', lineHeight: 1.4 }}>
-            {userRole === 'admin' && (
-              <>
-                <strong>Admin (Standard):</strong> Darf Module & Räume erstellen sowie{' '}
-                <strong>alle Räume und Module</strong> (inkl. Unterräumen) löschen.
-              </>
-            )}
-            {userRole === 'dozent' && (
-              <>
-                <strong>Dozent:in:</strong> Darf <strong>Module & Räume erstellen</strong>, wird im
-                Chat mit <strong>[Dozent]</strong> markiert und darf{' '}
-                <strong>eigene Module & Räume</strong> löschen.
-              </>
-            )}
-            {userRole === 'student' && (
-              <>
-                <strong>Schüler / Studierende:r:</strong> Darf{' '}
-                <strong>Räume (Untergruppen & freie Gruppen) erstellen</strong> und{' '}
-                <strong>nur eigene Räume löschen</strong> (keine Modul-Erstellung).
-              </>
-            )}
-          </div>
-        </div>
+          </View>
+          <Text style={{ fontSize: fs(11.5), color: colors.g600, lineHeight: fs(17) }}>
+            {userRole === 'admin'
+              ? 'Admin (Standard): Darf Module & Räume erstellen sowie alle Räume und Module (inkl. Unterräumen) löschen.'
+              : userRole === 'dozent'
+                ? 'Dozent:in: Darf Module & Räume erstellen, wird im Chat mit [Dozent] markiert und darf eigene Module & Räume löschen.'
+                : 'Schüler / Studierende:r: Darf Räume (Untergruppen & freie Gruppen) erstellen und nur eigene Räume löschen (keine Modul-Erstellung).'}
+          </Text>
+        </View>
 
-        <div className="sec">Semester-Zeitraum & Auto-Archivierung</div>
-        <div
-          style={{
-            padding: '12px 18px',
-            background: '#fff',
-            borderBottom: '1px solid var(--line)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 10,
-          }}
+        {/* 5. Semester-Zeitraum & Auto-Archivierung */}
+        <Text style={[styles.secHeading, { color: colors.g500, fontSize: fs(12) }]}>
+          SEMESTER-ZEITRAUM & AUTO-ARCHIVIERUNG
+        </Text>
+        <View
+          style={[
+            styles.settingBlock,
+            { backgroundColor: colors.surface, borderBottomColor: colors.line, gap: 10 },
+          ]}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 700, color: 'var(--navy)' }}>
-              <Calendar size={16} />
-              <span>Aktives Semester: {activeSemesterLabel} ({activeSemesterCode})</span>
-            </span>
-            <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--g500)' }}>
-              {semesterConfig.mode === 'auto' ? 'Automatisch' : 'Manuell / Simulation'}
-            </span>
-          </div>
+          <View style={styles.rowBetween}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+              <Calendar size={16} color={colors.navy} />
+              <Text style={{ fontSize: fs(13), fontWeight: '700', color: colors.navy }}>
+                Aktiv: {activeSemesterLabel} ({activeSemesterCode})
+              </Text>
+            </View>
+            <Text style={{ fontSize: fs(11), fontWeight: '600', color: colors.g500 }}>
+              {semesterConfig.mode === 'auto' ? 'Automatisch' : 'Simulation'}
+            </Text>
+          </View>
 
-          <div
-            role="radiogroup"
-            aria-label="Aktives Semester auswählen oder Semesterwechsel simulieren"
-            style={{
-              display: 'grid',
-              gridTemplateColumns: '1fr 1fr 1fr 1fr',
-              gap: 4,
-              background: 'var(--input)',
-              padding: 4,
-              borderRadius: 'var(--r-md)',
-              border: '1.5px solid var(--line)',
-            }}
+          <View
+            style={[
+              styles.segGrid3,
+              { backgroundColor: colors.input, borderColor: colors.line, borderRadius: radii.md },
+            ]}
           >
             {(
               [
@@ -576,9 +733,8 @@ export function Settings() {
                   label: `Auto (${autoDetectedSem})`,
                   active: semesterConfig.mode === 'auto',
                   onSelect: () => {
-                    const next = { ...semesterConfig, mode: 'auto' as const };
-                    updateSemesterConfig(next);
-                    toast(`Automatische Semester-Erkennung aktiv (${formatSemesterLabel(autoDetectedSem)})`);
+                    updateSemesterConfig({ ...semesterConfig, mode: 'auto' });
+                    toast(`Automatische Erkennung aktiv (${formatSemesterLabel(autoDetectedSem)})`);
                   },
                 },
                 {
@@ -586,8 +742,11 @@ export function Settings() {
                   label: 'WS 26/27',
                   active: semesterConfig.mode === 'manual' && semesterConfig.manualSemester === 'WS26',
                   onSelect: () => {
-                    const next = { ...semesterConfig, mode: 'manual' as const, manualSemester: 'WS26' };
-                    updateSemesterConfig(next);
+                    updateSemesterConfig({
+                      ...semesterConfig,
+                      mode: 'manual',
+                      manualSemester: 'WS26',
+                    });
                     toast('Aktives Semester: WS 26/27 (SS25-Kurse archiviert)');
                   },
                 },
@@ -596,8 +755,11 @@ export function Settings() {
                   label: 'SS 27 (Neu)',
                   active: semesterConfig.mode === 'manual' && semesterConfig.manualSemester === 'SS27',
                   onSelect: () => {
-                    const next = { ...semesterConfig, mode: 'manual' as const, manualSemester: 'SS27' };
-                    updateSemesterConfig(next);
+                    updateSemesterConfig({
+                      ...semesterConfig,
+                      mode: 'manual',
+                      manualSemester: 'SS27',
+                    });
                     toast('Neues Semester SS 27 gestartet · Alle WS26-Module + Unterräume archiviert!');
                   },
                 },
@@ -606,384 +768,553 @@ export function Settings() {
                   label: 'SS 25',
                   active: semesterConfig.mode === 'manual' && semesterConfig.manualSemester === 'SS25',
                   onSelect: () => {
-                    const next = { ...semesterConfig, mode: 'manual' as const, manualSemester: 'SS25' };
-                    updateSemesterConfig(next);
+                    updateSemesterConfig({
+                      ...semesterConfig,
+                      mode: 'manual',
+                      manualSemester: 'SS25',
+                    });
                     toast('Aktives Semester: SS 25');
                   },
                 },
               ] as const
             ).map((opt) => (
-              <button
+              <Pressable
                 key={opt.id}
-                type="button"
-                role="radio"
-                aria-checked={opt.active}
-                onClick={opt.onSelect}
-                style={{
-                  padding: '6px 4px',
-                  borderRadius: 8,
-                  border: 'none',
-                  fontSize: 11,
-                  fontWeight: 700,
-                  background: opt.active ? 'var(--navy)' : 'transparent',
-                  color: opt.active ? '#fff' : 'var(--g600)',
-                  transition: 'all 0.15s',
-                  whiteSpace: 'nowrap',
-                }}
+                onPress={opt.onSelect}
+                style={[
+                  styles.segCell,
+                  { backgroundColor: opt.active ? colors.navy : 'transparent', paddingHorizontal: 3 },
+                ]}
               >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: '1fr 1fr',
-              gap: 10,
-              paddingTop: 4,
-            }}
-          >
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <label htmlFor="ss-start-day" style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--g700)' }}>
-                Beginn Sommersemester (SSXX)
-              </label>
-              <div style={{ display: 'flex', gap: 4 }}>
-                <select
-                  id="ss-start-day"
-                  aria-label="Starttag Sommersemester"
-                  value={semesterConfig.ssStartDay}
-                  onChange={(e) => {
-                    const next = {
-                      ...semesterConfig,
-                      ssStartDay: Number(e.target.value),
-                    };
-                    updateSemesterConfig(next);
-                    toast(`SSXX-Beginn auf ${e.target.value}. ${MONTH_NAMES_DE[semesterConfig.ssStartMonth - 1]} gesetzt`);
-                  }}
+                <Text
+                  numberOfLines={1}
                   style={{
-                    width: 56,
-                    padding: '6px 6px',
-                    borderRadius: 8,
-                    border: '1.5px solid var(--line)',
-                    background: 'var(--input)',
-                    fontSize: 12,
-                    fontWeight: 600,
+                    fontSize: fs(10.5),
+                    fontWeight: '700',
+                    color: opt.active ? '#ffffff' : colors.g600,
                   }}
                 >
-                  {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
-                    <option key={d} value={d}>
-                      {d}.
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label="Startmonat Sommersemester"
+                  {opt.label}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <View style={{ flex: 1, gap: 4 }}>
+              <Text style={{ fontSize: fs(11.5), fontWeight: '700', color: colors.g700 }}>
+                Beginn SSXX
+              </Text>
+              <View style={{ flexDirection: 'row', gap: 4 }}>
+                <SelectField
+                  label="Starttag Sommersemester"
+                  value={semesterConfig.ssStartDay}
+                  options={DAY_OPTIONS}
+                  compact
+                  style={{ width: 64 }}
+                  onChange={(d) => {
+                    updateSemesterConfig({ ...semesterConfig, ssStartDay: d });
+                    toast(`SSXX-Beginn auf ${d}. ${MONTH_NAMES_DE[semesterConfig.ssStartMonth - 1]} gesetzt`);
+                  }}
+                />
+                <SelectField
+                  label="Startmonat Sommersemester"
                   value={semesterConfig.ssStartMonth}
-                  onChange={(e) => {
-                    const m = Number(e.target.value);
-                    const next = {
-                      ...semesterConfig,
-                      ssStartMonth: m,
-                    };
-                    updateSemesterConfig(next);
+                  options={MONTH_OPTIONS}
+                  compact
+                  style={{ flex: 1 }}
+                  onChange={(m) => {
+                    updateSemesterConfig({ ...semesterConfig, ssStartMonth: m });
                     toast(`SSXX-Beginn auf ${semesterConfig.ssStartDay}. ${MONTH_NAMES_DE[m - 1]} gesetzt`);
                   }}
-                  style={{
-                    flex: 1,
-                    minWidth: 0,
-                    padding: '6px 6px',
-                    borderRadius: 8,
-                    border: '1.5px solid var(--line)',
-                    background: 'var(--input)',
-                    fontSize: 12,
-                    fontWeight: 600,
-                  }}
-                >
-                  {MONTH_NAMES_DE.map((name, idx) => (
-                    <option key={name} value={idx + 1}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
+                />
+              </View>
+            </View>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <label htmlFor="ws-start-day" style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--g700)' }}>
-                Beginn Wintersemester (WSXX)
-              </label>
-              <div style={{ display: 'flex', gap: 4 }}>
-                <select
-                  id="ws-start-day"
-                  aria-label="Starttag Wintersemester"
+            <View style={{ flex: 1, gap: 4 }}>
+              <Text style={{ fontSize: fs(11.5), fontWeight: '700', color: colors.g700 }}>
+                Beginn WSXX
+              </Text>
+              <View style={{ flexDirection: 'row', gap: 4 }}>
+                <SelectField
+                  label="Starttag Wintersemester"
                   value={semesterConfig.wsStartDay}
-                  onChange={(e) => {
-                    const next = {
-                      ...semesterConfig,
-                      wsStartDay: Number(e.target.value),
-                    };
-                    updateSemesterConfig(next);
-                    toast(`WSXX-Beginn auf ${e.target.value}. ${MONTH_NAMES_DE[semesterConfig.wsStartMonth - 1]} gesetzt`);
+                  options={DAY_OPTIONS}
+                  compact
+                  style={{ width: 64 }}
+                  onChange={(d) => {
+                    updateSemesterConfig({ ...semesterConfig, wsStartDay: d });
+                    toast(`WSXX-Beginn auf ${d}. ${MONTH_NAMES_DE[semesterConfig.wsStartMonth - 1]} gesetzt`);
                   }}
-                  style={{
-                    width: 56,
-                    padding: '6px 6px',
-                    borderRadius: 8,
-                    border: '1.5px solid var(--line)',
-                    background: 'var(--input)',
-                    fontSize: 12,
-                    fontWeight: 600,
-                  }}
-                >
-                  {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
-                    <option key={d} value={d}>
-                      {d}.
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label="Startmonat Wintersemester"
+                />
+                <SelectField
+                  label="Startmonat Wintersemester"
                   value={semesterConfig.wsStartMonth}
-                  onChange={(e) => {
-                    const m = Number(e.target.value);
-                    const next = {
-                      ...semesterConfig,
-                      wsStartMonth: m,
-                    };
-                    updateSemesterConfig(next);
+                  options={MONTH_OPTIONS}
+                  compact
+                  style={{ flex: 1 }}
+                  onChange={(m) => {
+                    updateSemesterConfig({ ...semesterConfig, wsStartMonth: m });
                     toast(`WSXX-Beginn auf ${semesterConfig.wsStartDay}. ${MONTH_NAMES_DE[m - 1]} gesetzt`);
                   }}
-                  style={{
-                    flex: 1,
-                    minWidth: 0,
-                    padding: '6px 6px',
-                    borderRadius: 8,
-                    border: '1.5px solid var(--line)',
-                    background: 'var(--input)',
-                    fontSize: 12,
-                    fontWeight: 600,
-                  }}
-                >
-                  {MONTH_NAMES_DE.map((name, idx) => (
-                    <option key={name} value={idx + 1}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-          </div>
+                />
+              </View>
+            </View>
+          </View>
 
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-            <span style={{ fontSize: 11, color: 'var(--g500)', lineHeight: 1.35 }}>
-              Zu Semesterbeginn werden alle Module + Unterräume älterer Semester automatisch ins Archiv (Nur-Lese-Modus) verschoben.
-            </span>
-            <button
-              type="button"
-              onClick={() => {
+          <View style={styles.rowBetween}>
+            <Text style={{ flex: 1, fontSize: fs(11), color: colors.g500, paddingRight: 8 }}>
+              Zu Semesterbeginn werden alle Module + Unterräume älterer Semester automatisch ins
+              Archiv verschoben.
+            </Text>
+            <Pressable
+              onPress={() => {
                 updateSemesterConfig(DEFAULT_SEMESTER_CONFIG);
                 toast('Standard-Zeitraum wiederhergestellt (28. Feb. = SSXX · 31. Aug. = WSXX)');
               }}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 4,
-                padding: '5px 8px',
-                borderRadius: 8,
-                border: '1px solid var(--line)',
-                background: 'var(--input)',
-                color: 'var(--navy)',
-                fontSize: 11,
-                fontWeight: 700,
-                whiteSpace: 'nowrap',
-                flexShrink: 0,
-              }}
-              title="Auf Standardwerte (28. Februar / 31. August) zurücksetzen"
+              style={[
+                styles.smallOutlineBtn,
+                { backgroundColor: colors.input, borderColor: colors.line },
+              ]}
             >
-              <RotateCcw size={12} />
-              <span>Standard</span>
-            </button>
-          </div>
-        </div>
+              <RotateCcw size={12} color={colors.navy} />
+              <Text style={{ fontSize: fs(11), fontWeight: '700', color: colors.navy }}>
+                Standard
+              </Text>
+            </Pressable>
+          </View>
+        </View>
 
-        {/* 5. Datenquelle, Server & Netzwerk-Simulation (Ganz unten) */}
-        <div className="sec">Datenquelle & Server-Verbindung</div>
-        <div style={{ padding: '10px 18px', background: '#fff', borderBottom: '1px solid var(--line)' }}>
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: '1fr 1fr 1fr',
-              gap: 4,
-              background: 'var(--input)',
-              padding: 4,
-              borderRadius: 'var(--r-md)',
-              border: '1.5px solid var(--line)',
-            }}
+        {/* 6. Datenquelle & Server-Verbindung */}
+        <Text style={[styles.secHeading, { color: colors.g500, fontSize: fs(12) }]}>
+          DATENQUELLE & SERVER-VERBINDUNG
+        </Text>
+        <View
+          style={[
+            styles.settingBlock,
+            { backgroundColor: colors.surface, borderBottomColor: colors.line },
+          ]}
+        >
+          <View
+            style={[
+              styles.segGrid3,
+              { backgroundColor: colors.input, borderColor: colors.line, borderRadius: radii.md },
+            ]}
           >
             {(
               [
                 { id: 'live', label: 'HSE-Live', msg: 'HSE-Server (www2.hs-esslingen.de) aktiv' },
-                { id: 'backup', label: 'Backup-Server', msg: 'Backup-Server (api.chat.throin.de) aktiv' },
+                { id: 'backup', label: 'Backup', msg: 'Backup-Server (api.chat.throin.de) aktiv' },
                 { id: 'mock', label: 'Mockup', msg: 'Mockup-Daten (Lokaler Server) aktiv' },
               ] as const
             ).map((opt) => {
               const active = serverMode === opt.id;
               return (
-                <button
+                <Pressable
                   key={opt.id}
-                  type="button"
-                  onClick={() => {
+                  onPress={() => {
                     setServerMode(opt.id);
                     toast(opt.msg);
                   }}
-                  style={{
-                    padding: '6px 6px',
-                    borderRadius: 9,
-                    border: 'none',
-                    fontSize: 11.5,
-                    fontWeight: 700,
-                    background: active ? 'var(--navy)' : 'transparent',
-                    color: active ? '#fff' : 'var(--g600)',
-                    transition: 'all 0.15s',
-                    whiteSpace: 'nowrap',
-                  }}
+                  style={[
+                    styles.segCell,
+                    { backgroundColor: active ? colors.navy : 'transparent' },
+                  ]}
                 >
-                  {opt.label}
-                </button>
+                  <Text
+                    style={{
+                      fontSize: fs(11.5),
+                      fontWeight: '700',
+                      color: active ? '#ffffff' : colors.g600,
+                    }}
+                  >
+                    {opt.label}
+                  </Text>
+                </Pressable>
               );
             })}
-          </div>
-        </div>
-        <div className="setting-row" {...clickable(cycleServerMode)}>
-          <span className="s-label">Aktiver Endpunkt</span>
-          <span className="s-val">
-            {serverModeLabel} <Chev />
-          </span>
-        </div>
+          </View>
+        </View>
+
+        <Pressable
+          onPress={cycleServerMode}
+          style={[
+            styles.settingRow,
+            { backgroundColor: colors.surface, borderBottomColor: colors.line },
+          ]}
+        >
+          <Text style={{ fontSize: fs(14), color: colors.g900, fontWeight: '500' }}>
+            Aktiver Endpunkt
+          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+            <Text style={{ fontSize: fs(13), color: colors.g600, fontWeight: '600' }}>
+              {serverModeLabel}
+            </Text>
+            <ChevronRight size={16} color={colors.g400} />
+          </View>
+        </Pressable>
+
         {serverMode === 'live' && (
-          <div
-            className="setting-row"
-            style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6, padding: '10px 18px' }}
+          <View
+            style={[
+              styles.settingBlock,
+              { backgroundColor: colors.surface, borderBottomColor: colors.line },
+            ]}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <label htmlFor="s-access-token" className="s-label">
+            <View style={styles.rowBetween}>
+              <Text style={{ fontSize: fs(13.5), color: colors.g900, fontWeight: '500' }}>
                 X-Access-Token (HSE-Live)
-              </label>
-              <span style={{ fontSize: 11, color: accessToken.trim() ? 'var(--navy)' : 'var(--g500)', fontWeight: 600 }}>
-                {accessToken.trim() ? 'Gespeichert' : 'Fehlt'}
-              </span>
-            </div>
-            <div style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 6 }}>
-              <input
-                id="s-access-token"
-                type={tokenVisible ? 'text' : 'password'}
-                placeholder="Token eingeben (z. B. a71d…)"
-                value={accessToken}
-                onChange={(e) => setAccessToken(e.target.value)}
-                autoComplete="off"
-                spellCheck={false}
+              </Text>
+              <Text
                 style={{
-                  flex: 1,
-                  padding: '8px 38px 8px 10px',
-                  borderRadius: 'var(--r-md)',
-                  border: '1.5px solid var(--line)',
-                  background: 'var(--input)',
-                  fontSize: 13,
-                  color: 'var(--g800)',
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => setTokenVisible((v) => !v)}
-                aria-label={tokenVisible ? 'Token verbergen' : 'Token anzeigen'}
-                style={{
-                  position: 'absolute',
-                  right: 4,
-                  background: 'transparent',
-                  border: 'none',
-                  color: 'var(--g500)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  width: 32,
-                  height: 32,
+                  fontSize: fs(11),
+                  fontWeight: '600',
+                  color: accessToken.trim() ? colors.navy : colors.g500,
                 }}
               >
-                {tokenVisible ? <EyeOff size={16} /> : <Eye size={16} />}
-              </button>
-            </div>
-          </div>
+                {accessToken.trim() ? 'Gespeichert' : 'Fehlt'}
+              </Text>
+            </View>
+            <View style={{ position: 'relative', flexDirection: 'row', alignItems: 'center' }}>
+              <TextInput
+                value={accessToken}
+                onChangeText={setAccessToken}
+                placeholder="Token eingeben (z. B. a71d…)"
+                placeholderTextColor={colors.g500}
+                secureTextEntry={!tokenVisible}
+                autoCapitalize="none"
+                autoCorrect={false}
+                style={[
+                  styles.tokenInput,
+                  {
+                    backgroundColor: colors.input,
+                    borderColor: colors.line,
+                    color: colors.g900,
+                    borderRadius: radii.md,
+                    fontSize: fs(13),
+                  },
+                ]}
+              />
+              <Pressable
+                onPress={() => setTokenVisible((v) => !v)}
+                style={styles.tokenEyeBtn}
+                accessibilityLabel={tokenVisible ? 'Token verbergen' : 'Token anzeigen'}
+              >
+                {tokenVisible ? (
+                  <EyeOff size={16} color={colors.g500} />
+                ) : (
+                  <Eye size={16} color={colors.g500} />
+                )}
+              </Pressable>
+            </View>
+          </View>
         )}
-        <div className="setting-row">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <span className="s-label">Offline-Modus simulieren</span>
-            <span style={{ fontSize: 11, color: 'var(--g500)' }}>
-              Trennt Server-Verbindung zum Testen von Backoff & Warteschleife
-            </span>
-          </div>
-          <Toggle
-            on={simulatedOffline}
-            onChange={setSimulatedOffline}
-            label="Offline-Modus simulieren"
-          />
-        </div>
 
-        <div style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <LogoutButton className="btn-secondary" />
-          <button className="btn-danger" onClick={handleDeleteAccount} disabled={deleting}>
-            {deleting ? 'Lösche Konto…' : 'Konto löschen'}
-          </button>
-        </div>
-        <div style={{ textAlign: 'center', fontSize: 11, color: 'var(--g500)', padding: '0 0 16px' }}>
-          HEy! v1.0.0
-        </div>
-      </div>
-    </>
+        <View
+          style={[
+            styles.settingRow,
+            { backgroundColor: colors.surface, borderBottomColor: colors.line },
+          ]}
+        >
+          <View style={{ flex: 1, paddingRight: 10 }}>
+            <Text style={{ fontSize: fs(14), color: colors.g900, fontWeight: '500' }}>
+              Offline-Modus simulieren
+            </Text>
+            <Text style={{ fontSize: fs(11), color: colors.g500 }}>
+              Trennt Server-Verbindung zum Testen von Backoff & Warteschleife
+            </Text>
+          </View>
+          <Switch
+            value={simulatedOffline}
+            onValueChange={setSimulatedOffline}
+            trackColor={{ false: colors.g300, true: colors.navy }}
+            thumbColor="#ffffff"
+          />
+        </View>
+
+        <View style={{ padding: 18, gap: 10 }}>
+          <LogoutButton variant="secondary" />
+          <Pressable
+            disabled={deleting}
+            onPress={() => void handleDeleteAccount()}
+            style={({ pressed }) => [
+              styles.actionBtn,
+              {
+                backgroundColor: colors.red10,
+                borderColor: 'rgba(227, 0, 57, 0.3)',
+                borderRadius: radii.md,
+                opacity: deleting ? 0.6 : pressed ? 0.8 : 1,
+              },
+            ]}
+          >
+            <Text style={{ color: colors.red, fontWeight: '700', fontSize: fs(14) }}>
+              {deleting ? 'Lösche Konto…' : 'Konto löschen'}
+            </Text>
+          </Pressable>
+        </View>
+        <Text
+          style={{
+            textAlign: 'center',
+            fontSize: fs(11),
+            color: colors.g500,
+            paddingBottom: 24,
+          }}
+        >
+          HEy! v1.0.0 · React Native (Expo)
+        </Text>
+      </ScrollView>
+    </View>
   );
 }
 
 export function Notifications() {
   const { notifs, markAllRead, openNotif } = useServerState();
+  const { colors, fs } = useTheme();
   const fresh = notifs.filter((n) => n.unread);
   const old = notifs.filter((n) => !n.unread);
-  const item = (n: (typeof notifs)[number]) => (
-    <div key={n.id} className="notif-item" {...clickable(() => openNotif(n))}>
-      <div className={`notif-dot${n.unread ? ' unread' : ''}`} />
-      <div className="notif-body">
-        <div className="notif-text">{n.html}</div>
-        <div className="notif-time">{n.time}</div>
-      </div>
-    </div>
+
+  const renderItem = (n: (typeof notifs)[number]) => (
+    <Pressable
+      key={n.id}
+      onPress={() => openNotif(n)}
+      style={({ pressed }) => [
+        styles.notifItem,
+        {
+          backgroundColor: pressed ? colors.bg : colors.surface,
+          borderBottomColor: colors.line,
+        },
+      ]}
+    >
+      <View
+        style={[
+          styles.notifDot,
+          { backgroundColor: n.unread ? colors.red : colors.g300 },
+        ]}
+      />
+      <View style={{ flex: 1 }}>
+        <Text style={{ fontSize: fs(13.5), color: colors.g900, lineHeight: fs(19) }}>
+          {n.html}
+        </Text>
+        <Text style={{ fontSize: fs(11.5), color: colors.g500, marginTop: 2 }}>{n.time}</Text>
+      </View>
+    </Pressable>
   );
 
   return (
-    <>
+    <View style={[styles.flex1, { backgroundColor: colors.bg }]}>
       <MainHeader title="Benachrichtigungen" />
-      <div className="scrollable">
-        <div style={{ display: 'flex', alignItems: 'center', paddingRight: 12 }}>
-          <div className="sec" style={{ flex: 1, paddingTop: 2 }}>
-            Neu ({fresh.length})
-          </div>
-          <button
-            className="text-btn"
-            disabled={!fresh.length}
-            onClick={markAllRead}
-            style={{ fontSize: 13 }}
-          >
-            Alle lesen
-          </button>
-        </div>
-        {fresh.map(item)}
-        {!fresh.length && <div className="empty-state">Alles gelesen.</div>}
+      <ScrollView style={styles.flex1}>
+        <View style={[styles.rowBetween, { paddingHorizontal: 18, paddingTop: 10, paddingBottom: 4 }]}>
+          <Text style={{ fontSize: fs(12), fontWeight: '700', color: colors.g500 }}>
+            NEU ({fresh.length})
+          </Text>
+          <Pressable disabled={!fresh.length} onPress={markAllRead}>
+            <Text
+              style={{
+                fontSize: fs(13),
+                fontWeight: '600',
+                color: fresh.length ? colors.navy : colors.g400,
+              }}
+            >
+              Alle lesen
+            </Text>
+          </Pressable>
+        </View>
+        {fresh.map(renderItem)}
+        {!fresh.length && (
+          <View style={{ padding: 24, alignItems: 'center' }}>
+            <Text style={{ color: colors.g500, fontSize: fs(13.5) }}>Alles gelesen.</Text>
+          </View>
+        )}
         {old.length > 0 && (
           <>
-            <div className="sec">Früher</div>
-            {old.map(item)}
+            <Text style={[styles.secHeading, { color: colors.g500, fontSize: fs(12) }]}>
+              FRÜHER
+            </Text>
+            {old.map(renderItem)}
           </>
         )}
-      </div>
+      </ScrollView>
       <TabBar active="notifications" />
-    </>
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  flex1: {
+    flex: 1,
+  },
+  secHeading: {
+    fontWeight: '700',
+    letterSpacing: 0.4,
+    paddingHorizontal: 18,
+    paddingTop: 18,
+    paddingBottom: 6,
+  },
+  profileHero: {
+    alignItems: 'center',
+    paddingVertical: 22,
+    paddingHorizontal: 18,
+  },
+  profileAv: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  profileNameInput: {
+    marginTop: 8,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    color: '#ffffff',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    minWidth: 200,
+    textAlign: 'center',
+    fontWeight: '700',
+  },
+  chipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 6,
+    marginTop: 12,
+  },
+  profileChip: {
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 9999,
+  },
+  profileChipText: {
+    color: '#ffffff',
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  statRow: {
+    flexDirection: 'row',
+    borderBottomWidth: 1,
+    paddingVertical: 14,
+  },
+  statItem: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  listItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  modAbbrAvatar: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  settingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 18,
+    paddingVertical: 13,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  settingBlock: {
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 8,
+  },
+  rowBetween: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  segGrid3: {
+    flexDirection: 'row',
+    gap: 4,
+    padding: 4,
+    borderWidth: 1.5,
+  },
+  segCell: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 7,
+    paddingHorizontal: 6,
+    borderRadius: 8,
+  },
+  smallOutlineBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  tokenInput: {
+    flex: 1,
+    paddingLeft: 10,
+    paddingRight: 38,
+    paddingVertical: 8,
+    borderWidth: 1.5,
+  },
+  tokenEyeBtn: {
+    position: 'absolute',
+    right: 4,
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  actionBtn: {
+    height: 46,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    borderWidth: 1,
+  },
+  dialogBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(16, 24, 40, 0.5)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  dialogCard: {
+    width: '100%',
+    maxWidth: 340,
+    borderRadius: 20,
+    padding: 22,
+    alignItems: 'center',
+    gap: 8,
+  },
+  dialogBtn: {
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  notifItem: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 12,
+    paddingHorizontal: 18,
+    paddingVertical: 13,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  notifDot: {
+    width: 9,
+    height: 9,
+    borderRadius: 4.5,
+    marginTop: 6,
+  },
+});

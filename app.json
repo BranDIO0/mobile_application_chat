@@ -1,0 +1,51 @@
+{
+  "expo": {
+    "name": "HEy! Chat",
+    "slug": "hey-chat",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/hey-logo.png",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "splash": {
+      "image": "./assets/hey-logo.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#f5f7fa"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSCameraUsageDescription": "HEy! Chat benötigt Zugriff auf die Kamera, um Fotos direkt im Chat aufzunehmen und zu teilen.",
+        "NSPhotoLibraryUsageDescription": "HEy! Chat benötigt Zugriff auf deine Fotos, um Bilder im Chat zu teilen."
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/hey-logo.png",
+        "backgroundColor": "#002b49"
+      },
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.READ_EXTERNAL_STORAGE"
+      ]
+    },
+    "web": {
+      "bundler": "metro",
+      "favicon": "./assets/hey-logo.png"
+    },
+    "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "HEy! Chat benötigt Kamerazugriff zum direkten Fotografieren im Chat."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "HEy! Chat benötigt Zugriff auf deine Galerie zum Teilen von Bildern."
+        }
+      ]
+    ]
+  }
+}

@@ -1,5 +1,6 @@
 import { ERROR_CODES, type ApiResponse, type ChatInvite, type ChatMessage, type ChatRoom, type UserProfile } from '../types';
 import { ApiError } from './client';
+import { emitAppEvent, getItemSync, setItemSync } from '../utils/platformStorage';
 
 const STORAGE_KEY = 'hse_chat_mock_db_v2';
 const MODE_KEY = 'hse_chat_use_mock';
@@ -8,19 +9,19 @@ const SERVER_MODE_KEY = 'hse_chat_server_mode';
 export type ServerMode = 'live' | 'backup' | 'mock';
 
 export function getServerMode(): ServerMode {
-  const saved = localStorage.getItem(SERVER_MODE_KEY);
+  const saved = getItemSync(SERVER_MODE_KEY);
   if (saved === 'live' || saved === 'backup' || saved === 'mock') {
     return saved;
   }
-  const legacyMock = localStorage.getItem(MODE_KEY);
+  const legacyMock = getItemSync(MODE_KEY);
   if (legacyMock === 'true') return 'mock';
   return 'live';
 }
 
 export function setServerModeStore(mode: ServerMode): void {
-  localStorage.setItem(SERVER_MODE_KEY, mode);
-  localStorage.setItem(MODE_KEY, mode === 'mock' ? 'true' : 'false');
-  window.dispatchEvent(new Event('hse-mock-mode-change'));
+  setItemSync(SERVER_MODE_KEY, mode);
+  setItemSync(MODE_KEY, mode === 'mock' ? 'true' : 'false');
+  emitAppEvent('hse-mock-mode-change');
 }
 
 export function isMockModeEnabled(): boolean {
@@ -298,10 +299,10 @@ function createInitialDb(): MockDb {
 
 function loadDb(): MockDb {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = getItemSync(STORAGE_KEY);
     if (!raw) {
       const init = createInitialDb();
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(init));
+      setItemSync(STORAGE_KEY, JSON.stringify(init));
       return init;
     }
     return JSON.parse(raw) as MockDb;
@@ -312,7 +313,7 @@ function loadDb(): MockDb {
 
 function saveDb(db: MockDb): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+    setItemSync(STORAGE_KEY, JSON.stringify(db));
   } catch {
     // ignore storage quota errors
   }

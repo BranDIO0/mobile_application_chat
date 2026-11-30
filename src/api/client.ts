@@ -1,50 +1,53 @@
+import { Platform } from 'react-native';
 import { ERROR_CODES, type ApiResponse } from '../types';
 import { getServerMode, handleMockRequest, isMockModeEnabled } from './mockServer';
+import { emitAppEvent, getItemSync, removeItemSync, setItemSync } from '../utils/platformStorage';
 
-/** Proxied base URLs (see vite.config.ts) + direct backup server URL fallback. */
-export const LIVE_BASE_URL = '/api-proxy';
-export const BACKUP_BASE_URL = '/api-backup-proxy';
+/** Direct HSE & Backup server URLs (used natively on iOS/Android without CORS restrictions). */
+export const DIRECT_LIVE_URL = 'https://www2.hs-esslingen.de/~chkohl/chat';
 export const DIRECT_BACKUP_URL = 'https://api.chat.throin.de';
 
+export const LIVE_BASE_URL = DIRECT_LIVE_URL;
+export const BACKUP_BASE_URL = DIRECT_BACKUP_URL;
 export const BASE_URL = LIVE_BASE_URL;
 
 const ACCESS_TOKEN_KEY = 'hse_chat_access_token';
 const SIMULATE_OFFLINE_KEY = 'hse_chat_simulate_offline';
 
 export function isSimulatedOffline(): boolean {
-  return localStorage.getItem(SIMULATE_OFFLINE_KEY) === 'true';
+  return getItemSync(SIMULATE_OFFLINE_KEY) === 'true';
 }
 
 export function setSimulatedOfflineStore(offline: boolean): void {
   if (offline) {
-    localStorage.setItem(SIMULATE_OFFLINE_KEY, 'true');
+    setItemSync(SIMULATE_OFFLINE_KEY, 'true');
   } else {
-    localStorage.removeItem(SIMULATE_OFFLINE_KEY);
+    removeItemSync(SIMULATE_OFFLINE_KEY);
   }
-  window.dispatchEvent(new Event('hse-offline-mode-change'));
+  emitAppEvent('hse-offline-mode-change');
 }
 
-/** Reads the X-Access-Token from localStorage (or optional .env.local VITE_ACCESS_TOKEN). */
+/** Reads the X-Access-Token from local storage (or optional EXPO_PUBLIC_ACCESS_TOKEN). */
 export function getAccessToken(): string {
-  return (
-    localStorage.getItem(ACCESS_TOKEN_KEY)?.trim() ||
-    (import.meta.env.VITE_ACCESS_TOKEN as string | undefined)?.trim() ||
-    ''
-  );
+  const envToken =
+    typeof process !== 'undefined' && process.env
+      ? (process.env.EXPO_PUBLIC_ACCESS_TOKEN as string | undefined)
+      : undefined;
+  return getItemSync(ACCESS_TOKEN_KEY)?.trim() || envToken?.trim() || '';
 }
 
-/** Persists or clears the X-Access-Token locally in the browser (never committed to Git). */
+/** Persists or clears the X-Access-Token locally on the device (never committed to Git). */
 export function setAccessToken(token: string): void {
   const cleaned = token.trim();
   if (cleaned) {
-    localStorage.setItem(ACCESS_TOKEN_KEY, cleaned);
+    setItemSync(ACCESS_TOKEN_KEY, cleaned);
   } else {
-    localStorage.removeItem(ACCESS_TOKEN_KEY);
+    removeItemSync(ACCESS_TOKEN_KEY);
   }
 }
 
 export function getActiveBaseUrl(): string {
-  return getServerMode() === 'backup' ? BACKUP_BASE_URL : LIVE_BASE_URL;
+  return getServerMode() === 'backup' ? DIRECT_BACKUP_URL : DIRECT_LIVE_URL;
 }
 
 /** Error thrown for every non-2xx response. `code` is the HTTP status (e.g. 451–469). */
@@ -84,7 +87,11 @@ export function formatError(error: unknown): string {
     return `HTTP ${error.code}: ${error.message}`;
   }
   if (error instanceof Error) {
-    if (error.message.includes('Failed to fetch') || error.message.includes('NetworkError')) {
+    if (
+      error.message.includes('Failed to fetch') ||
+      error.message.includes('NetworkError') ||
+      error.message.includes('Network request failed')
+    ) {
       return 'Netzwerkfehler: Keine Verbindung zum Chat-Server möglich.';
     }
     return error.message;
@@ -110,16 +117,19 @@ function buildRequestUrlAndInit(
   if (accessToken) {
     headers['X-Access-Token'] = accessToken;
   }
-  // AC 1: Every request must execute with cache: 'no-store' because the HSE server sends
-  // an Expires header 1 year in the future, which would otherwise serve stale cached responses.
-  const init: RequestInit = { method, headers, cache: 'no-store' };
+  const init: RequestInit = { method, headers };
+  if (Platform.OS === 'web') {
+    init.cache = 'no-store';
+  }
 
   if (method === 'GET') {
-    const query = new URLSearchParams({ request: name });
+    const parts: string[] = [`request=${encodeURIComponent(name)}`];
     for (const [key, value] of Object.entries(params)) {
-      if (value !== undefined) query.set(key, String(value));
+      if (value !== undefined) {
+        parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`);
+      }
     }
-    url += `?${query}`;
+    url += `?${parts.join('&')}`;
   } else {
     headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify({ request: name, ...params });
@@ -138,7 +148,9 @@ export async function request<T = ApiResponse>(
   name: string,
   params: Params = {},
 ): Promise<T> {
-  if (isSimulatedOffline() || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+  const webOffline =
+    Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.onLine === false;
+  if (isSimulatedOffline() || webOffline) {
     throw new Error('Failed to fetch: Offline mode active');
   }
 
@@ -151,20 +163,8 @@ export async function request<T = ApiResponse>(
   const accessToken = mode === 'live' ? getAccessToken() : '';
   const { url, init } = buildRequestUrlAndInit(baseUrl, method, name, params, accessToken);
 
-  let res = await fetch(url, init);
-  let text = await res.text();
-
-  // If backup mode is selected and Vite dev server hasn't reloaded vite.config.ts yet
-  // (returning the SPA index.html or 404 HTML for /api-backup-proxy), fall back to direct URL
-  if (mode === 'backup' && /^\s*<!doctype|^\s*<html/i.test(text)) {
-    try {
-      const direct = buildRequestUrlAndInit(DIRECT_BACKUP_URL, method, name, params);
-      res = await fetch(direct.url, direct.init);
-      text = await res.text();
-    } catch {
-      // Keep original response if direct fetch is blocked by CORS
-    }
-  }
+  const res = await fetch(url, init);
+  const text = await res.text();
 
   let data: ApiResponse;
   try {

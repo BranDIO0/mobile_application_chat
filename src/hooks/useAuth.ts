@@ -7,13 +7,14 @@ import {
   setServerModeStore,
   type ServerMode,
 } from '../api/mockServer';
+import { getItemSync, removeItemSync, setItemSync } from '../utils/platformStorage';
 
 export type UserRole = 'admin' | 'dozent' | 'student';
 
 const USER_ROLE_STORAGE_KEY = 'hey_user_role';
 
 function readStoredUserRole(): UserRole {
-  const saved = localStorage.getItem(USER_ROLE_STORAGE_KEY);
+  const saved = getItemSync(USER_ROLE_STORAGE_KEY);
   if (saved === 'admin' || saved === 'dozent' || saved === 'student') {
     return saved;
   }
@@ -27,32 +28,32 @@ function getTokenStorageKey(mode: ServerMode): string {
 }
 
 function readStoredToken(mode: ServerMode): string | null {
-  if (localStorage.getItem('remember') === 'false') return null;
+  if (getItemSync('remember') === 'false') return null;
   const key = getTokenStorageKey(mode);
-  const stored = localStorage.getItem(key);
+  const stored = getItemSync(key);
   if (stored) {
     if (mode !== 'mock' && stored.startsWith('mock_tok_')) {
-      localStorage.removeItem(key);
+      removeItemSync(key);
       return null;
     }
     return stored;
   }
-  const legacy = localStorage.getItem('token');
+  const legacy = getItemSync('token');
   if (legacy) {
     const isMockTok = legacy.startsWith('mock_tok_');
     if ((mode === 'mock') === isMockTok) {
-      localStorage.setItem(key, legacy);
-      localStorage.removeItem('token');
+      setItemSync(key, legacy);
+      removeItemSync('token');
       return legacy;
     }
-    localStorage.removeItem('token');
+    removeItemSync('token');
   }
   return null;
 }
 
 /**
  * Manages authentication & connection client state:
- * - userId, session token, remember flag, displayName
+ * - userId, session token, remember flag, displayName, userRole
  * - serverMode ('live' | 'backup' | 'mock') and X-Access-Token (for HSE-Live)
  * - automatic token validation on startup via `validatetoken`
  */
@@ -64,34 +65,36 @@ export function useAuth() {
 
   const setUserRole = useCallback((role: UserRole) => {
     setUserRoleState(role);
-    localStorage.setItem(USER_ROLE_STORAGE_KEY, role);
+    setItemSync(USER_ROLE_STORAGE_KEY, role);
   }, []);
 
-  const [userId, setUserId] = useState(() => localStorage.getItem('userId') ?? 'asesit00');
+  const [userId, setUserId] = useState(() => getItemSync('userId') ?? 'asesit00');
   const [displayName, setDisplayName] = useState(
     () =>
-      localStorage.getItem('displayName') ??
-      (isMockModeEnabled() ? 'Max Mustermann' : localStorage.getItem('userId') || 'Studierender'),
+      getItemSync('displayName') ??
+      (isMockModeEnabled() ? 'Max Mustermann' : getItemSync('userId') || 'Studierender'),
   );
-  const [remember, setRememberState] = useState(() => localStorage.getItem('remember') !== 'false');
+  const [remember, setRememberState] = useState(() => getItemSync('remember') !== 'false');
   const [token, setTokenState] = useState<string | null>(() => readStoredToken(getServerMode()));
   const [validatedToken, setValidatedToken] = useState<string | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
   const [sessionError, setSessionError] = useState<string | null>(null);
 
-  useEffect(() => localStorage.setItem('userId', userId), [userId]);
+  useEffect(() => {
+    setItemSync('userId', userId);
+  }, [userId]);
 
   useEffect(() => {
-    localStorage.setItem('displayName', displayName);
+    setItemSync('displayName', displayName);
   }, [displayName]);
 
   useEffect(() => {
     const key = getTokenStorageKey(getServerMode());
-    localStorage.setItem('remember', String(remember));
+    setItemSync('remember', String(remember));
     if (!remember || !token) {
-      localStorage.removeItem(key);
+      removeItemSync(key);
     } else {
-      localStorage.setItem(key, token);
+      setItemSync(key, token);
     }
   }, [remember, token]);
 
@@ -111,8 +114,8 @@ export function useAuth() {
         if (cancelled) return;
         if (res.message && res.message.toLowerCase().includes('not valid')) {
           const key = getTokenStorageKey(getServerMode());
-          localStorage.removeItem(key);
-          localStorage.removeItem('token');
+          removeItemSync(key);
+          removeItemSync('token');
           setTokenState(null);
           setValidatedToken(null);
           setSessionError('Gespeicherter Token ist abgelaufen. Bitte neu anmelden.');
@@ -125,8 +128,8 @@ export function useAuth() {
         if (cancelled) return;
         if (e instanceof ApiError && (e.code === 456 || e.code === 403 || e.code === 404)) {
           const key = getTokenStorageKey(getServerMode());
-          localStorage.removeItem(key);
-          localStorage.removeItem('token');
+          removeItemSync(key);
+          removeItemSync('token');
           setTokenState(null);
           setValidatedToken(null);
           if (e.code === 456) {
@@ -152,10 +155,10 @@ export function useAuth() {
       }
       const key = getTokenStorageKey(getServerMode());
       if (nextToken && keep) {
-        localStorage.setItem(key, nextToken);
+        setItemSync(key, nextToken);
       } else if (!nextToken) {
-        localStorage.removeItem(key);
-        localStorage.removeItem('token');
+        removeItemSync(key);
+        removeItemSync('token');
       }
       if (nextToken) setValidatedToken(nextToken);
       else setValidatedToken(null);
@@ -192,10 +195,10 @@ export function useAuth() {
     setLoggingOut(true);
     const key = getTokenStorageKey(getServerMode());
     try {
-      if (token) await chatApi.logout(token).catch(() => {}); // token is dropped locally anyway
+      if (token) await chatApi.logout(token).catch(() => {});
     } finally {
-      localStorage.removeItem(key);
-      localStorage.removeItem('token');
+      removeItemSync(key);
+      removeItemSync('token');
       setTokenState(null);
       setValidatedToken(null);
       setLoggingOut(false);
@@ -206,8 +209,8 @@ export function useAuth() {
     if (!token) return;
     const key = getTokenStorageKey(getServerMode());
     await chatApi.deregister(token);
-    localStorage.removeItem(key);
-    localStorage.removeItem('token');
+    removeItemSync(key);
+    removeItemSync('token');
     setTokenState(null);
     setValidatedToken(null);
   }, [token]);

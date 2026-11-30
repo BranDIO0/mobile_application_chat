@@ -1,411 +1,528 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Image,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { CameraView, useCameraPermissions, type CameraType } from 'expo-camera';
+import * as ImagePicker from 'expo-image-picker';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   Camera,
   CameraOff,
   ImagePlus,
-  Loader2,
   RotateCcw,
   SendHorizontal,
   SwitchCamera,
   Trash2,
   X,
-} from 'lucide-react';
+} from 'lucide-react-native';
 import { formatFileSize } from '../utils/roomParser';
+import { uriToBase64DataUrl, type SelectedAttachment } from '../utils/fileToBase64';
+import { useTheme } from '../theme/theme';
 
 export interface CapturedPhoto {
-  file: File;
-  previewUrl: string;
+  attachment: SelectedAttachment;
+  previewUri: string;
   sizeLabel: string;
 }
 
 interface CameraModalProps {
+  visible: boolean;
   channelName: string;
-  initialCaptured?: CapturedPhoto | null;
   onClose: () => void;
-  onSendPhoto: (file: File, captionText?: string) => Promise<void>;
+  onSendPhoto: (attachment: SelectedAttachment, captionText?: string) => Promise<void>;
 }
 
 /**
- * AC 1 & AC 2: Direct camera capture modal with:
- * - Live camera viewfinder (`getUserMedia`) + front/rear switch (`facingMode`)
- * - Clear error feedback & fallback to gallery / native `<input capture="environment">`
- *   when camera permission is denied or no camera device is available (AC 2)
- * - Photo preview before sending with optional caption text, discard/retake, and send (AC 1)
+ * React Native direct camera capture modal using `expo-camera` + `expo-image-picker`:
+ * - Live camera viewfinder with front/rear camera toggle
+ * - Permission request flow & clear error fallback to gallery
+ * - Photo preview before sending with optional caption text, retake/discard, and send
  */
 export function CameraModal({
+  visible,
   channelName,
-  initialCaptured = null,
   onClose,
   onSendPhoto,
 }: CameraModalProps) {
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const galleryInputRef = useRef<HTMLInputElement>(null);
-  const nativeCaptureInputRef = useRef<HTMLInputElement>(null);
+  const { colors, fs } = useTheme();
+  const cameraRef = useRef<CameraView>(null);
+  const [permission, requestPermission] = useCameraPermissions();
+  const [facing, setFacing] = useState<CameraType>('back');
+  const [captured, setCaptured] = useState<CapturedPhoto | null>(null);
+  const [caption, setCaption] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
-  const [startingCamera, setStartingCamera] = useState<boolean>(!initialCaptured);
-  const [cameraError, setCameraError] = useState<string | null>(null);
-  const [captured, setCaptured] = useState<CapturedPhoto | null>(initialCaptured);
-  const [caption, setCaption] = useState<string>('');
-  const [sending, setSending] = useState<boolean>(false);
-
-  const stopCameraStream = useCallback(() => {
-    if (streamRef.current) {
-      for (const track of streamRef.current.getTracks()) {
-        track.stop();
-      }
-      streamRef.current = null;
-    }
-  }, []);
-
-  const startCamera = useCallback(
-    async (mode: 'environment' | 'user') => {
-      stopCameraStream();
-      setStartingCamera(true);
-      setCameraError(null);
-
-      if (
-        typeof navigator === 'undefined' ||
-        !navigator.mediaDevices ||
-        typeof navigator.mediaDevices.getUserMedia !== 'function'
-      ) {
-        setStartingCamera(false);
-        setCameraError(
-          'Dein Browser oder Gerät unterstützt keinen direkten Kamerazugriff. Du kannst stattdessen ein Foto aus der Galerie oder Dateiverwaltung auswählen.',
-        );
-        return;
-      }
-
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: { ideal: mode },
-            width: { ideal: 1280 },
-            height: { ideal: 960 },
-          },
-          audio: false,
-        });
-        streamRef.current = stream;
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          await videoRef.current.play().catch(() => {});
-        }
-        setStartingCamera(false);
-      } catch (err) {
-        setStartingCamera(false);
-        const errName = err instanceof DOMException ? err.name : '';
-        if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
-          setCameraError(
-            'Kamerazugriff wurde verweigert. Bitte erlaube den Kamerazugriff im Browser oder wähle ein vorhandenes Bild aus der Galerie aus.',
-          );
-        } else if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
-          setCameraError(
-            'Keine Kamera an diesem Gerät gefunden. Du kannst ein vorhandenes Foto aus deiner Galerie oder Dateiverwaltung auswählen.',
-          );
-        } else {
-          setCameraError(
-            'Kamera konnte nicht gestartet werden (ggf. wird sie von einer anderen App verwendet). Nutze bitte die Galerie-Auswahl als Fallback.',
-          );
-        }
-      }
-    },
-    [stopCameraStream],
-  );
-
-  useEffect(() => {
-    if (!captured) {
-      const t = window.setTimeout(() => {
-        void startCamera(facingMode);
-      }, 0);
-      return () => {
-        window.clearTimeout(t);
-        stopCameraStream();
-      };
-    }
-    return () => {
-      stopCameraStream();
-    };
-  }, [facingMode, captured, startCamera, stopCameraStream]);
-
-  const handleToggleFacingMode = () => {
-    setFacingMode((prev) => (prev === 'environment' ? 'user' : 'environment'));
-  };
-
-  const handleTakeSnapshot = () => {
-    const video = videoRef.current;
-    if (!video || !video.videoWidth || !video.videoHeight) return;
-
-    const maxDim = 1280;
-    let w = video.videoWidth;
-    let h = video.videoHeight;
-    if (w > maxDim || h > maxDim) {
-      if (w >= h) {
-        h = Math.round((h * maxDim) / w);
-        w = maxDim;
-      } else {
-        w = Math.round((w * maxDim) / h);
-        h = maxDim;
-      }
-    }
-
-    const canvas = document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.drawImage(video, 0, 0, w, h);
-
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.84);
-    canvas.toBlob(
-      (blob) => {
-        if (!blob) return;
-        const now = new Date();
-        const stamp = `${now.getHours().toString().padStart(2, '0')}${now.getMinutes().toString().padStart(2, '0')}${now.getSeconds().toString().padStart(2, '0')}`;
-        const fileName = `Kamera_${stamp}.jpg`;
-        const file = new File([blob], fileName, { type: 'image/jpeg' });
-        stopCameraStream();
-        setCaptured({
-          file,
-          previewUrl: dataUrl,
-          sizeLabel: formatFileSize(file.size),
-        });
-      },
-      'image/jpeg',
-      0.84,
-    );
-  };
-
-  const handleFilePicked = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
-    e.target.value = '';
-    if (!f) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      stopCameraStream();
-      setCaptured({
-        file: f,
-        previewUrl: typeof reader.result === 'string' ? reader.result : '',
-        sizeLabel: formatFileSize(f.size),
-      });
-    };
-    reader.readAsDataURL(f);
-  };
-
-  const handleDiscard = () => {
-    if (initialCaptured) {
-      onClose();
-      return;
-    }
+  const resetAndClose = useCallback(() => {
     setCaptured(null);
     setCaption('');
-  };
+    setErrorMsg(null);
+    setBusy(false);
+    onClose();
+  }, [onClose]);
 
-  const handleSend = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!captured || sending) return;
-    setSending(true);
+  const handleCapture = async () => {
+    if (!cameraRef.current || busy) return;
+    setBusy(true);
+    setErrorMsg(null);
     try {
-      await onSendPhoto(captured.file, caption.trim() || undefined);
-      onClose();
+      const pic = await cameraRef.current.takePictureAsync({
+        quality: 0.75,
+        base64: true,
+      });
+      if (!pic?.uri) {
+        throw new Error('Kein Foto aufgenommen.');
+      }
+      const dataUrl = pic.base64
+        ? `data:image/jpeg;base64,${pic.base64}`
+        : await uriToBase64DataUrl(pic.uri, 'image/jpeg');
+      const approxBytes = Math.round((dataUrl.length * 3) / 4);
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const fileName = `Foto_${stamp}.jpg`;
+      setCaptured({
+        attachment: {
+          name: fileName,
+          mimeType: 'image/jpeg',
+          sizeBytes: approxBytes,
+          base64DataUrl: dataUrl,
+        },
+        previewUri: pic.uri,
+        sizeLabel: formatFileSize(approxBytes),
+      });
+    } catch {
+      setErrorMsg('Foto konnte nicht aufgenommen werden. Du kannst alternativ die Galerie öffnen.');
     } finally {
-      setSending(false);
+      setBusy(false);
     }
   };
 
+  const handlePickFromGallery = async () => {
+    setErrorMsg(null);
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        quality: 0.8,
+        base64: true,
+      });
+      if (result.canceled || !result.assets?.[0]) return;
+      const asset = result.assets[0];
+      const mime = asset.mimeType || 'image/jpeg';
+      const dataUrl = asset.base64
+        ? `data:${mime};base64,${asset.base64}`
+        : await uriToBase64DataUrl(asset.uri, mime);
+      const sizeBytes = asset.fileSize ?? Math.round((dataUrl.length * 3) / 4);
+      const fileName = asset.fileName || `Bild_${Date.now()}.jpg`;
+      setCaptured({
+        attachment: {
+          name: fileName,
+          mimeType: mime,
+          sizeBytes,
+          base64DataUrl: dataUrl,
+        },
+        previewUri: asset.uri,
+        sizeLabel: formatFileSize(sizeBytes),
+      });
+    } catch {
+      setErrorMsg('Galerie konnte nicht geöffnet werden.');
+    }
+  };
+
+  const handleSend = async () => {
+    if (!captured || busy) return;
+    setBusy(true);
+    try {
+      await onSendPhoto(captured.attachment, caption.trim() || undefined);
+      resetAndClose();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const hasPermission = Boolean(permission?.granted);
+
   return (
-    <div
-      className="modal-overlay"
-      onClick={onClose}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="cam-modal-title"
-    >
-      <div className="modal-sheet camera-sheet" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-handle" aria-hidden />
-        <div className="camera-sheet-head">
-          <div>
-            <h2 id="cam-modal-title" className="modal-title">
-              {captured ? 'Foto prüfen & senden' : 'Foto aufnehmen'}
-            </h2>
-            <div className="modal-sub" style={{ marginTop: 2 }}>
-              in {channelName}
-            </div>
-          </div>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="Kamera schließen"
-            onClick={onClose}
-          >
-            <X size={20} />
-          </button>
-        </div>
-
-        {/* Hidden file inputs for native capture & gallery fallback (AC 1 & AC 2) */}
-        <input
-          ref={nativeCaptureInputRef}
-          type="file"
-          accept="image/*"
-          capture="environment"
-          style={{ display: 'none' }}
-          onChange={handleFilePicked}
-        />
-        <input
-          ref={galleryInputRef}
-          type="file"
-          accept="image/*"
-          style={{ display: 'none' }}
-          onChange={handleFilePicked}
-        />
-
-        {!captured ? (
-          <div className="camera-stage">
-            {cameraError ? (
-              <div className="camera-fallback-box" role="alert">
-                <div className="camera-fallback-icon">
-                  <CameraOff size={28} strokeWidth={2} />
-                </div>
-                <strong>Kamerazugriff nicht verfügbar</strong>
-                <p>{cameraError}</p>
-                <div className="camera-fallback-actions">
-                  <button
-                    type="button"
-                    className="btn-primary md"
-                    onClick={() => galleryInputRef.current?.click()}
-                  >
-                    <ImagePlus size={18} />
-                    <span>Bild aus Galerie / Dateien wählen</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    onClick={() => nativeCaptureInputRef.current?.click()}
-                  >
-                    <Camera size={18} />
-                    <span>Geräte-Kamera öffnen (Fallback)</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="toolbar-text-btn"
-                    style={{ justifyContent: 'center', color: 'var(--navy)' }}
-                    onClick={() => void startCamera(facingMode)}
-                  >
-                    <RotateCcw size={14} />
-                    <span>Kamerazugriff erneut prüfen</span>
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <>
-                <div className="camera-viewfinder-wrap">
-                  <video
-                    ref={videoRef}
-                    className="camera-video"
-                    playsInline
-                    muted
-                    autoPlay
-                  />
-                  {startingCamera && (
-                    <div className="camera-loading-overlay">
-                      <Loader2 size={26} className="spin-icon" />
-                      <span>Kamera wird gestartet…</span>
-                    </div>
-                  )}
-                </div>
-
-                <div className="camera-controls-bar">
-                  <button
-                    type="button"
-                    className="camera-side-btn"
-                    onClick={() => galleryInputRef.current?.click()}
-                    title="Vorhandenes Bild aus Galerie wählen"
-                  >
-                    <ImagePlus size={18} />
-                    <span>Galerie</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className="camera-shutter-btn"
-                    onClick={handleTakeSnapshot}
-                    disabled={startingCamera}
-                    aria-label="Foto auslösen"
-                    title="Foto aufnehmen"
-                  >
-                    <span className="camera-shutter-inner" />
-                  </button>
-
-                  <button
-                    type="button"
-                    className="camera-side-btn"
-                    onClick={handleToggleFacingMode}
-                    disabled={startingCamera}
-                    title="Kamera wechseln (Front / Rück)"
-                  >
-                    <SwitchCamera size={18} />
-                    <span>Wechseln</span>
-                  </button>
-                </div>
-
-                <div style={{ textAlign: 'center' }}>
-                  <button
-                    type="button"
-                    className="camera-sim-deny-btn"
-                    onClick={() => {
-                      stopCameraStream();
-                      setCameraError(
-                        'Kamerazugriff wurde verweigert (Berechtigung abgelehnt). Du kannst weiterhin ein vorhandenes Bild aus der Galerie oder Dateiverwaltung auswählen.',
-                      );
-                    }}
-                  >
-                    Berechtigung verweigert testen (AC 2)
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-        ) : (
-          <form className="camera-preview-form" onSubmit={handleSend}>
-            <div className="camera-preview-frame">
-              <img src={captured.previewUrl} alt="Aufgenommenes Foto" />
-              <div className="camera-preview-meta">
-                <span>{captured.file.name}</span>
-                <span>{captured.sizeLabel}</span>
-              </div>
-            </div>
-
-            <div className="field">
-              <label htmlFor="cam-caption">Nachricht zum Foto (optional)</label>
-              <input
-                id="cam-caption"
-                type="text"
-                placeholder="z. B. Tafelbild aus der Vorlesung…"
-                value={caption}
-                onChange={(e) => setCaption(e.target.value)}
-                disabled={sending}
-                autoFocus
-              />
-            </div>
-
-            <div className="camera-preview-actions">
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={handleDiscard}
-                disabled={sending}
+    <Modal visible={visible} animationType="slide" onRequestClose={resetAndClose}>
+      <SafeAreaView style={styles.overlay} edges={['top', 'bottom']}>
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          {/* Header */}
+          <View style={styles.header}>
+            <Pressable
+              onPress={resetAndClose}
+              style={styles.headerBtn}
+              accessibilityLabel="Kamera schließen"
+            >
+              <X size={22} color="#ffffff" />
+            </Pressable>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.headerTitle, { fontSize: fs(15) }]} numberOfLines={1}>
+                {captured ? 'Foto-Vorschau' : 'Foto aufnehmen'}
+              </Text>
+              <Text style={[styles.headerSub, { fontSize: fs(11.5) }]} numberOfLines={1}>
+                Für {channelName}
+              </Text>
+            </View>
+            {!captured && hasPermission && (
+              <Pressable
+                onPress={() => setFacing((f) => (f === 'back' ? 'front' : 'back'))}
+                style={styles.headerBtn}
+                accessibilityLabel="Kamera wechseln"
               >
-                {initialCaptured ? <Trash2 size={17} /> : <RotateCcw size={17} />}
-                <span>{initialCaptured ? 'Verwerfen' : 'Neu aufnehmen'}</span>
-              </button>
-              <button type="submit" className="btn-primary md" disabled={sending}>
-                <SendHorizontal size={17} />
-                <span>{sending ? 'Sende…' : 'Foto senden'}</span>
-              </button>
-            </div>
-          </form>
-        )}
-      </div>
-    </div>
+                <SwitchCamera size={21} color="#ffffff" />
+              </Pressable>
+            )}
+          </View>
+
+          {/* Main Stage */}
+          <View style={styles.stage}>
+            {captured ? (
+              <View style={styles.previewWrap}>
+                <Image
+                  source={{ uri: captured.previewUri }}
+                  style={styles.previewImg}
+                  resizeMode="contain"
+                />
+                <View style={styles.previewMetaBadge}>
+                  <Text style={styles.previewMetaText} numberOfLines={1}>
+                    {captured.attachment.name} · {captured.sizeLabel}
+                  </Text>
+                </View>
+              </View>
+            ) : !hasPermission ? (
+              <View style={styles.errorBox}>
+                <CameraOff size={42} color="#f87171" />
+                <Text style={[styles.errorTitle, { fontSize: fs(16) }]}>
+                  Kamerazugriff benötigt
+                </Text>
+                <Text style={[styles.errorText, { fontSize: fs(13) }]}>
+                  {errorMsg ??
+                    'Bitte erlaube den Kamerazugriff, um Fotos direkt im Chat aufzunehmen, oder wähle alternativ ein Bild aus deiner Galerie.'}
+                </Text>
+                <View style={styles.errorActions}>
+                  <Pressable
+                    onPress={() => void requestPermission()}
+                    style={[styles.primaryActionBtn, { backgroundColor: colors.red }]}
+                  >
+                    <Camera size={17} color="#ffffff" />
+                    <Text style={styles.actionBtnText}>Kamera erlauben</Text>
+                  </Pressable>
+                  <Pressable onPress={() => void handlePickFromGallery()} style={styles.secondaryActionBtn}>
+                    <ImagePlus size={17} color="#ffffff" />
+                    <Text style={styles.actionBtnText}>Aus Galerie wählen</Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : (
+              <View style={{ flex: 1, width: '100%' }}>
+                <CameraView ref={cameraRef} style={{ flex: 1 }} facing={facing} />
+                {errorMsg ? (
+                  <View style={styles.inlineErrorPill}>
+                    <Text style={{ color: '#fecaca', fontSize: 12, textAlign: 'center' }}>
+                      {errorMsg}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+            )}
+          </View>
+
+          {/* Controls */}
+          {captured ? (
+            <View style={styles.previewControls}>
+              <TextInput
+                value={caption}
+                onChangeText={setCaption}
+                placeholder="Bildunterschrift hinzufügen (optional)…"
+                placeholderTextColor="#94a3b8"
+                editable={!busy}
+                style={[styles.captionInput, { fontSize: fs(14) }]}
+              />
+              <View style={styles.previewActionRow}>
+                <Pressable
+                  disabled={busy}
+                  onPress={() => {
+                    setCaptured(null);
+                    setCaption('');
+                  }}
+                  style={styles.retakeBtn}
+                >
+                  <RotateCcw size={16} color="#e2e8f0" />
+                  <Text style={styles.retakeText}>Neu</Text>
+                </Pressable>
+                <Pressable disabled={busy} onPress={resetAndClose} style={styles.discardBtn}>
+                  <Trash2 size={16} color="#fca5a5" />
+                  <Text style={styles.discardText}>Verwerfen</Text>
+                </Pressable>
+                <Pressable
+                  disabled={busy}
+                  onPress={() => void handleSend()}
+                  style={[styles.sendPhotoBtn, { backgroundColor: colors.red }]}
+                >
+                  {busy ? (
+                    <ActivityIndicator size="small" color="#ffffff" />
+                  ) : (
+                    <>
+                      <SendHorizontal size={17} color="#ffffff" />
+                      <Text style={styles.sendPhotoText}>Senden</Text>
+                    </>
+                  )}
+                </Pressable>
+              </View>
+            </View>
+          ) : (
+            <View style={styles.captureControls}>
+              <Pressable onPress={() => void handlePickFromGallery()} style={styles.sideCtrlBtn}>
+                <ImagePlus size={22} color="#ffffff" />
+                <Text style={styles.sideCtrlText}>Galerie</Text>
+              </Pressable>
+
+              <Pressable
+                disabled={!hasPermission || busy}
+                onPress={() => void handleCapture()}
+                accessibilityLabel="Auslösen"
+                style={({ pressed }) => [
+                  styles.shutterOuter,
+                  { opacity: !hasPermission || busy ? 0.45 : pressed ? 0.8 : 1 },
+                ]}
+              >
+                <View style={styles.shutterInner} />
+              </Pressable>
+
+              <Pressable
+                disabled={!hasPermission}
+                onPress={() => setFacing((f) => (f === 'back' ? 'front' : 'back'))}
+                style={[styles.sideCtrlBtn, { opacity: hasPermission ? 1 : 0.45 }]}
+              >
+                <SwitchCamera size={22} color="#ffffff" />
+                <Text style={styles.sideCtrlText}>Drehen</Text>
+              </Pressable>
+            </View>
+          )}
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    </Modal>
   );
 }
+
+const styles = StyleSheet.create({
+  overlay: {
+    flex: 1,
+    backgroundColor: '#0b1220',
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    backgroundColor: 'rgba(11, 18, 32, 0.92)',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(255,255,255,0.12)',
+  },
+  headerBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.12)',
+  },
+  headerTitle: {
+    color: '#ffffff',
+    fontWeight: '700',
+  },
+  headerSub: {
+    color: '#94a3b8',
+  },
+  stage: {
+    flex: 1,
+    backgroundColor: '#000000',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  previewWrap: {
+    flex: 1,
+    width: '100%',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  previewImg: {
+    width: '100%',
+    height: '100%',
+  },
+  previewMetaBadge: {
+    position: 'absolute',
+    bottom: 12,
+    backgroundColor: 'rgba(0,0,0,0.68)',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 9999,
+    maxWidth: '90%',
+  },
+  previewMetaText: {
+    color: '#e2e8f0',
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  errorBox: {
+    padding: 24,
+    alignItems: 'center',
+    gap: 10,
+    maxWidth: 340,
+  },
+  errorTitle: {
+    color: '#ffffff',
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  errorText: {
+    color: '#cbd5e1',
+    textAlign: 'center',
+    lineHeight: 19,
+  },
+  errorActions: {
+    width: '100%',
+    gap: 10,
+    marginTop: 8,
+  },
+  primaryActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 12,
+    borderRadius: 12,
+  },
+  secondaryActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 12,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+  },
+  actionBtnText: {
+    color: '#ffffff',
+    fontWeight: '700',
+    fontSize: 13.5,
+  },
+  inlineErrorPill: {
+    position: 'absolute',
+    bottom: 14,
+    left: 16,
+    right: 16,
+    backgroundColor: 'rgba(127, 29, 29, 0.88)',
+    padding: 10,
+    borderRadius: 10,
+  },
+  captureControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+    paddingVertical: 18,
+    paddingHorizontal: 16,
+    backgroundColor: '#0b1220',
+  },
+  sideCtrlBtn: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    minWidth: 68,
+    paddingVertical: 8,
+  },
+  sideCtrlText: {
+    color: '#cbd5e1',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  shutterOuter: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    borderWidth: 4,
+    borderColor: '#ffffff',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  shutterInner: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    backgroundColor: '#ffffff',
+  },
+  previewControls: {
+    padding: 14,
+    gap: 10,
+    backgroundColor: '#0f172a',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: 'rgba(255,255,255,0.12)',
+  },
+  captionInput: {
+    backgroundColor: 'rgba(255,255,255,0.1)',
+    color: '#ffffff',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.18)',
+  },
+  previewActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  retakeBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+  },
+  retakeText: {
+    color: '#e2e8f0',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  discardBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    borderRadius: 10,
+    backgroundColor: 'rgba(227, 0, 57, 0.2)',
+  },
+  discardText: {
+    color: '#fca5a5',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  sendPhotoBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 11,
+    borderRadius: 10,
+  },
+  sendPhotoText: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+});

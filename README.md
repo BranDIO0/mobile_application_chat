@@ -1,58 +1,111 @@
-# HEy! Chat – Mobile Hochschul-Chat-App (React Native / Expo)
+# HEy! Chat – Mobile Hochschul-Chat-App (React Native & Expo)
 
-**HEy! Chat** ist die mobile Kurs- und Lerngruppen-Chat-App für Studierende und Dozierende der Hochschule Esslingen (Kurs *Mobile Applications & User Experience*).  
-Die Anwendung verbindet sich über die HTTP-REST-API mit dem Hochschul-Chat-Server (`https://www2.hs-esslingen.de/~chkohl/chat` bzw. dem Backup-Server `https://api.chat.throin.de`) und bietet zusätzlich einen vollwertigen lokalen Mockup-Modus für Offline-Tests und UX-Demonstrationen.
+**HEy! Chat** ist die mobile Kurs-, Modul- und Lerngruppen-Chat-App für Studierende und Dozierende der Hochschule Esslingen (Kurs *Mobile Applications & User Experience*).  
+Die App ist vollständig mit **React Native (Expo SDK 53)** und **TypeScript** umgesetzt und läuft sowohl nativ auf **iOS- und Android-Smartphones (über Expo Go)** als auch im mobilen Browser (`react-native-web`).
 
----
-
-## 1. Funktionsumfang & Aktuelle Erweiterungen
-
-- **Modulkatalog & Hierarchische Raumstruktur (`Hauptkanal` + Unterräume):**
-  - Übersichtliche Baumansicht pro Modul mit `# Hauptkanal` sowie spezialisierten Unterräumen für **Lerngruppen**, **Übungsblätter** und **Projekte** plus freie projektübergreifende Gruppen.
-- **Rollen- & Berechtigungssystem (`Admin`, `Dozent`, `Schüler / Studierender`):**
-  - Differenzierte Rechte für das Erstellen und Löschen von Modulen und Unterräumen, automatische `[Dozent]`-Kennzeichnung im Chat sowie **kaskadierender Löschschutz gegen tote Daten** (ein Modul kann nur gelöscht werden, wenn zuvor alle Unterräume erfolgreich entfernt wurden).
-  - Details siehe: [docs/PERMISSIONS_AND_ROLES.md](docs/PERMISSIONS_AND_ROLES.md)
-- **Wichtige Nachrichten & Pin-Leiste (Touch-Long-Press):**
-  - Nachrichten können beim Senden oder nachträglich per **Touch-Long-Press (Gedrückthalten)** im Chat als **„Wichtig“** markiert/entpinnt werden (`[PIN_TOGGLE::<id>::1|0]` Raum-Synchronisation) und erscheinen in einer ausklappbaren Pin-Leiste mit Sprungfunktion unter dem Chat-Header.
-- **Unterräume stummschalten & per Long-Press verwalten:**
-  - Ein längerer Touch-Druck auf einen Unterraum in der Raumübersicht erlaubt das direkte **Stummschalten / Entstummen** (inkl. durchgestrichenem Lautstärkesymbol) sowie das direkte Löschen von Unterräumen.
-- **Automatische & frei konfigurierbare Semester-Archivierung (`SSXX` / `WSXX`):**
-  - Standardmäßig startet Ende Februar (`28.02.`) das Sommersemester (`SSXX`) und Ende August (`31.08.`) das Wintersemester (`WSXX`) – der Zeitraum ist in den Einstellungen frei wählbar.
-  - Zu Beginn eines neuen Semesters werden alle Module + Unterräume vorheriger Semester automatisch in den Nur-Lese-Modus (`Archiv`) überführt und dort **gebündelt unter einer Semester-/Jahres-Überschrift** dargestellt.
-- **Kamera-Direktaufnahme & Raum-Medienübersicht (LRU / TTL Cache-Hygiene):**
-  - Direkte Fotoaufnahme mit Vorschau und Bildunterschrift, ein zentraler Medien-Screen pro Raum (*Fotos & PDFs*) sowie On-Demand-Nachladen (`getphoto`/`getfile`) mit automatischer **14-Tage-TTL / 25-Dateien / 15-MB-LRU-Bereinigung**.
-- **Zuverlässiges Polling, Exponential Backoff & Offline-Warteschleife (Outbox):**
-  - Sequenzielles, nicht-überlappendes Polling mit inkrementellem `fromid`, adaptiven Intervallen (`2,5 s` im offenen Chat, `10 s` in der Raumliste, pausiert im Hintergrund via `AppState`), Exponential Backoff bei Verbindungsfehlern und automatischem Nachsenden aus der Offline-Outbox.
+Als Backend nutzt die App die HTTP-REST-API des Hochschul-Chat-Servers (`https://www2.hs-esslingen.de/~chkohl/chat`) sowie den Backup-Server (`https://api.chat.throin.de`) und enthält zusätzlich einen vollwertigen lokalen **Mockup-Server** für Offline-Tests, Rollen-Tests und Semesterwechsel-Simulationen.
 
 ---
 
-## 2. Tech-Stack & Architektur-Entscheidungen
+## 1. Projekt lokal starten (Schritt-für-Schritt)
 
-| Technologie | Einsatzzweck | Referenz |
-|-------------|--------------|----------|
-| **React Native (mit Expo)** | Cross-Plattform Mobile UI für iOS, Android (via Expo Go) & Web (`react-native-web`) | [ADR-001](docs/ADR_001/ADR-001.md) |
-| **TypeScript** | Strikte Typsicherheit über API-, State-, Parser- und UI-Schichten | `tsconfig.json` |
-| **3-Tier State Management** | Strikte Trennung in lokalen UI-State, Screen-übergreifenden Client-State (`useUI`, `useAuthContext`) und Server-State (`useServerState` / `useChat`) | [ADR-002 v1](docs/ADR_002/ADR-002.md), [ADR-002 v2](docs/ADR_002/ADR-002-v2-state-management-concept.md) |
-| **Lucide Icons** | Einheitliche Vektor-Icons für Raumtypen, Zustellstatus, Rollen und Aktionen | `lucide-react-native` / `lucide-react` |
-| **Lokaler Storage & Cache** | Persistente Speicherung für Session-Token, Entwürfe (`[Entwurf]`), Offline-Outbox und Medien-Cache mit vollständigem Privacy-Wipe beim Logout | `src/utils/chatStorage.ts` |
+### Voraussetzungen
+- **[Node.js](https://nodejs.org) v20 oder neuer** (inkl. `npm`)
+- **Für echtes Smartphone-Testing (empfohlen):** Die kostenlose App **Expo Go** aus dem Apple App Store (iOS) bzw. Google Play Store (Android) – Smartphone und Laptop sollten im selben WLAN sein (oder per `--tunnel` verbinden).
 
-### Zentrale Designentscheidungen
+### Installation & Start
 
-1. **Framework-Wahl – React Native mit Expo ([ADR-001](docs/ADR_001/ADR-001.md)):**
-   - Für natives Look & Feel auf iOS und Android sowie unkompliziertes Testen auf eigenen Smartphones per QR-Code in **Expo Go** fiel die Wahl in ADR-001 auf **React Native mit Expo** (inkl. Web-Unterstützung für Entwicklung und Präsentation).
-2. **Dreischichtiges State-Management ([ADR-002 v2](docs/ADR_002/ADR-002-v2-state-management-concept.md)):**
-   - Nach dem Prinzip *„Klein anfangen, bei Bedarf wachsen“* ist der Zustand strikt getrennt:
-     1. **Lokaler UI-State (`useState` / `useRef` im Screen):** Formulareingaben, Suchfilter, lokale Dialoge und Popover.
-     2. **Screen-übergreifender Client- & UI-State (`useUI()` & `useAuthContext()`):** Navigations-Stack, aktiver Tab, eingeklappte Modulbäume, stummgeschaltete Räume, Barrierefreiheits-Settings (Hoher Kontrast WCAG AAA, Schriftgröße 100 % / 115 % / 130 %), Session-Token, aktive Rolle (`admin` / `dozent` / `student`) und Server-Modus (`live` / `backup` / `mock`).
-     3. **Server-State (`useServerState()` in `useChat.ts`):** Alle Backend-Daten, das adaptive Nachrichten-Polling (`getmessages` mit `fromid`), die Offline-Outbox-Warteschleife sowie sämtliche Server-Mutationen.
-3. **Server-kompatible 30-Zeichen-Raumnamenskonvention (`src/utils/roomParser.ts`):**
-   - Da der HSE-Server Raumnamen auf maximal **30 ASCII-Zeichen** begrenzt (Fehler `402` bei Sonderzeichen), kodiert die App Semester, Modul und Raumtyp deterministisch im Raumnamen:
-     - Modul-Hauptkanal: `<SEM>_MOD_<ModulSlug>_MAIN` (z. B. `WS26_MOD_Mathe_1_MAIN`)
-     - Modul-Unterraum: `<SEM>_MOD_<Kürzel>_<SUBS|SUBE|SUBP>_<Name>` (z. B. `WS26_MOD_M1_SUBS_Team_A`)
-     - Freie Gruppe: `CUSTOM_<Gruppenname>`
-   - Dadurch erkennt jeder Client automatisch Semesterzugehörigkeit, Archivstatus (`sem !== activeSemesterCode`), Modulkategorie und Raumtyp ohne separate Datenbank.
-4. **Übersichtliche Einstellungs-Hierarchie & Barrierefreiheit:**
-   - In den Einstellungen stehen **Konto & Profil** sowie **Usability & Barrierefreiheit** (Schriftgröße, Hoher Kontrast, Text-Labels, reduzierte Animationen) direkt oben im direkten Zugriff, während Simulations-Werkzeuge (**Rollen-Simulator**, **Semester-Zeitraum & Auto-Archivierung**, **Server-Endpunkt & Offline-Simulation**) gebündelt im unteren Bereich liegen.
+```bash
+# 1. Repository klonen und in den Projektordner wechseln
+git clone <repository-url>
+cd HEy_Chat
+
+# 2. Abhängigkeiten installieren
+npm install
+
+# 3a. Auf dem Smartphone starten (iOS & Android via Expo Go)
+npm start
+
+# 3b. Im Browser (Smartphone-/Tablet-Ansicht) starten
+npm run web
+```
+
+#### So testest du auf dem Smartphone (Expo Go)
+1. Führe `npm start` aus. Im Terminal erscheint ein **QR-Code**.
+2. **iOS:** Öffne die Standard-Kamera-App und scanne den QR-Code → Tippe auf *„In Expo Go öffnen“*.
+3. **Android:** Öffne die **Expo Go**-App und scanne den QR-Code direkt in der App.
+4. *(Falls das Hochschul-WLAN lokale Verbindungen blockiert, starte mit `npx expo start --tunnel`.)*
+
+> **Hinweis zur Browser-Ansicht (`npm run web`):**  
+> HEy! Chat wurde gezielt als native Smartphone-App ohne künstlichen Handy-Rahmen entwickelt. Wenn du die App im Desktop-Browser mit einer Breite von `> 920 px` öffnest, erscheint automatisch ein Hinweis, das Fenster in ein **Smartphone- oder Tablet-Format** (z. B. Chrome DevTools → `Strg + Umschalt + M`) zu verkleinern oder die App in **Expo Go** zu öffnen.
+
+#### Datenquelle & Anmeldung beim ersten Start
+Direkt auf dem Login-Screen (sowie jederzeit in den *Einstellungen → Datenquelle & Server-Verbindung*) kannst du zwischen drei Modi wählen:
+- **`HSE-Live`:** Echter Hochschul-Server (`www2.hs-esslingen.de/~chkohl/chat`). Erfordert den Kurs-`X-Access-Token` (wird nur lokal auf dem Gerät gespeichert – alternativ per `.env.local` als `EXPO_PUBLIC_ACCESS_TOKEN=...`). Auf **iOS/Android** funktioniert der Live-Server direkt ohne CORS-Probleme.
+- **`Backup-Server`:** Alternativer Live-Server (`api.chat.throin.de`, ohne Access-Token).
+- **`Mockup`:** Vollständiger lokaler In-Memory-Server mit vorgefertigten Modulen (`Mathe 1`, `Prog 1`, `DB Systeme`), Unterräumen, Archiv-Kurs (`SS 25`), Nachrichten und Anhängen – ideal zum sofortigen Ausprobieren aller Funktionen (Login mit beliebiger Kennung, Passwort optional).
+
+### Alle verfügbaren npm-Skripte
+
+| Befehl | Beschreibung |
+|--------|--------------|
+| `npm start` | Startet den Expo Metro Dev-Server mit QR-Code für **Expo Go** (iOS & Android) |
+| `npm run web` / `npm run dev` | Startet die App im Web-Modus (`react-native-web` via Metro Bundler) |
+| `npm run android` | Startet direkt auf einem verbundenen Android-Gerät oder Android-Emulator |
+| `npm run ios` | Startet direkt im iOS-Simulator (macOS) |
+| `npm run typecheck` | Führt die strikte TypeScript-Typprüfung aus (`tsc --noEmit`) |
+| `npm run lint` | Prüft den gesamten Code mit `oxlint` |
+| `npm run build` | Führt Typprüfung + Expo-Web-Production-Export (`dist/`) aus |
+
+---
+
+## 2. Technische Designentscheidungen
+
+Alle wesentlichen Architekturentscheidungen wurden bewusst getroffen und in ADRs sowie technischen Dokumenten festgehalten:
+
+### 2.1 Framework: React Native mit Expo ([ADR-001](docs/ADR_001/ADR-001.md))
+- **Entscheidung:** Natives Cross-Plattform-UI mit **React Native 0.79**, **Expo SDK 53**, **`react-native-safe-area-context`** und **`lucide-react-native`**, ergänzt um **`react-native-web`** für Web-Kompatibilität.
+- **Begründung:** Echtes natives Bediengefühl (Touch-Gesten, `KeyboardAvoidingView`, natives `Pressable onLongPress` + `expo-haptics`, direkter Hardwarezugriff über `expo-camera`, `expo-image-picker`, `expo-document-picker`, `expo-sharing`) sowie sofortiges Testen im Team per QR-Code über Expo Go – ohne native Xcode-/Android-Studio-Setup-Hürde. Auf Mobilgeräten entfällt zudem die Browser-CORS-Problematik beim Zugriff auf den HSE-Live-Server.
+
+### 2.2 Dreischichtiges State-Management ([ADR-002 v2](docs/ADR_002/ADR-002-v2-state-management-concept.md))
+Nach dem Prinzip **„Klein anfangen, bei Bedarf wachsen“** ist der gesamte App-State strikt in drei Schichten getrennt:
+
+| Schicht | Implementierung | Verantwortlichkeit |
+|---------|-----------------|--------------------|
+| **1. Lokaler UI-State** | `useState` / `useRef` im Screen | Formularfelder, Validierungsfehler, Suchbegriffe, geöffnete Kontextmenüs, lokale Bestätigungsdialoge (`ChatActionConfirm`). |
+| **2. Screen-übergreifender Client- & UI-State** | `useUI()` ([UIContext.ts](src/context/UIContext.ts)) & `useAuthContext()` ([useAuth.ts](src/hooks/useAuth.ts)) | Navigations-Stack, aktiver Chat-Tab, eingeklappte Modulbäume, stummgeschaltete Unterräume (`mutedChannelIds`), globale Modals, Toasts, Barrierefreiheits-Einstellungen (`settings`), Session-Token, aktive Nutzerrolle (`admin` / `dozent` / `student`) und Server-Modus. |
+| **3. Server-State & Synchronisation** | `useServerState()` in [useChat.ts](src/hooks/useChat.ts) | Alle Backend-Daten (`modules`, `channels`, `profiles`, `invitations`, `notifs`), das adaptive Polling, die Offline-Outbox-Warteschleife, Rollen-Guards, Kaskaden-Löschung und die Semester-Archivierung. Screens rufen niemals direkt `fetch` oder `chatApi` am Server-State vorbei auf. |
+
+### 2.3 Deterministische 30-Zeichen-Raumnamenskonvention ([roomParser.ts](src/utils/roomParser.ts))
+- **Problem:** Der HSE-Chat-Server bietet nur flache Chaträume ohne Modul-Hierarchie, ohne Unterraum-Typen und ohne Semester-Felder, und begrenzt Raumnamen auf **max. 30 ASCII-Zeichen** (Fehler `402` bei Sonderzeichen/Umlauten).
+- **Lösung:** Semester, Modul und Raumtyp werden kompakt und fehlertolerant im Raumnamen kodiert (`sanitizeServerToken` wandelt Umlaute um und kappt sauber auf `<= 30` Zeichen):
+  - **Modul-Hauptkanal:** `<SEM>_MOD_<ModulSlug>_MAIN` (z. B. `WS26_MOD_Mathe_1_MAIN`)
+  - **Modul-Unterraum:** `<SEM>_MOD_<Kürzel>_<SUBS|SUBE|SUBP>_<Name>` (`SUBS` = Lerngruppe, `SUBE` = Übungsblatt, `SUBP` = Projekt)
+  - **Freie Gruppe:** `CUSTOM_<Name>`
+- **Effekt:** Jeder Client rekonstruiert daraus deterministisch die vollständige Modul-Baumstruktur, das zugehörige Semester und den Archivstatus – ganz ohne eigene Datenbank.
+
+### 2.4 Sequenzielles, adaptives Polling, Exponential Backoff & Offline-Outbox ([useChat.ts](src/hooks/useChat.ts))
+- **Kein Request-Overlap:** Statt `setInterval` plant `useChat` den nächsten Poll erst im `finally`-Block per `setTimeout`, nachdem der vorherige Request abgeschlossen ist.
+- **Inkrementelles `fromid`:** Es wird immer die höchste bestätigte Server-Nachrichten-ID (`getHighestServerMessageId`) mitgesendet, sodass nur wirklich neue Nachrichten übertragen werden.
+- **Adaptive Intervalle & `AppState`:** `2,5 s` im offenen Chat, `10 s` in der Raumliste; sobald die App in den Hintergrund wechselt (`React Native AppState !== 'active'`) oder offline ist, pausiert das Polling akkuschonend.
+- **Resilienz & Zustellstatus:** Bei Verbindungsfehlern greift **Exponential Backoff** (bis `30 s`) inkl. `<ConnectionBanner />`. Offline verfasste Nachrichten landen in der lokalen **Outbox-Warteschleife** (`queued`) und werden bei Rückkehr der Verbindung automatisch in FIFO-Reihenfolge nachgesendet (`queued` → `sending` → `sent` → `synced` bzw. `failed` mit 1-Tap-Retry).
+
+### 2.5 Plattformübergreifender Storage & Medien-Cache-Hygiene ([platformStorage.ts](src/utils/platformStorage.ts), [chatStorage.ts](src/utils/chatStorage.ts))
+- **Hydratisierter Key-Value-Adapter:** Beim App-Start hydratisiert `hydratePlatformStorage()` alle Schlüssel aus `@react-native-async-storage/async-storage` in einen synchronen In-Memory-Cache, sodass Einstellungen, Entwürfe (`[Entwurf]`) und Session-Daten verzögerungsfrei auf iOS, Android und Web verfügbar sind.
+- **On-Demand-Medien & LRU/TTL-Bereinigung:** Anhänge (`photoid`/`fileid`) werden erst beim Öffnen über `getphoto`/`getfile` geladen und nativ in `expo-file-system` (`cacheDirectory`) abgelegt. Eine automatische Bereinigung begrenzt den Medien-Cache auf **max. 25 Dateien / 15 MB (LRU)** und entfernt Einträge älter als **14 Tage (TTL)**.
+- **Datenschutz beim Logout:** `wipeLocalCacheOnLogout()` löscht alle lokal zwischengespeicherten Chatverläufe, Outbox-Einträge, Entwürfe und gecachten Medien vollständig vom Gerät.
+
+### 2.6 Rollen- & Rechtesystem inkl. Kaskaden-Löschschutz ([docs/PERMISSIONS_AND_ROLES.md](docs/PERMISSIONS_AND_ROLES.md))
+- **3 Rollen (`admin` | `dozent` | `student`):** Standardmäßig `admin`; über den **Rollen-Simulator** in den Einstellungen live umschaltbar. Dozierende werden im Chat automatisch mit `[Dozent]` markiert und dürfen eigene Module/Räume verwalten; Studierende dürfen Unterräume und freie Gruppen erstellen sowie nur eigene Räume löschen.
+- **Schutz vor toten Daten:** Beim Löschen eines Moduls ermittelt `getModuleSubchannels()` alle zugehörigen Unterräume, zeigt sie im Bestätigungsdialog an und löscht **zuerst sequenziell jeden Unterraum**, bevor der Modul-Hauptkanal entfernt wird.
+
+### 2.7 Automatische & konfigurierbare Semester-Archivierung ([semesterConfig.ts](src/utils/semesterConfig.ts))
+- **Standard-Stichtage:** Ende Februar (`28.02.`) startet automatisch `SSXX`, Ende August (`31.08.`) startet automatisch `WSXX`. Beide Stichtage sind in den Einstellungen frei konfigurierbar (plus Semester-Simulator zum direkten Vorführen eines Semesterwechsels).
+- **Komplett-Archivierung & Semester-Bündelung:** Weicht das Semester-Präfix eines Raums vom aktiven Semester ab (`sem !== activeSemesterCode`), werden das Modul samt all seinen Unterräumen automatisch in den Nur-Lese-Modus (`archived: true`) überführt und im Tab **`Archiv`** unter gemeinsamen **Semester-/Jahres-Überschriften** (z. B. `WS 26/27 — Wintersemester 2026/27`, `SS 2025 — Sommersemester 2025`) gebündelt.
+
+### 2.8 Zentrales Theme-System & Barrierefreiheit ([src/theme/theme.ts](src/theme/theme.ts))
+- Alle HSE-Design-Tokens (`#002b49` Navy, `#e30039` Red, `#eaf1f7` Chat-Hintergrund), der **Hohe Kontrast (WCAG AAA)** und die dynamische **Schriftgrößen-Skalierung (100 % / 115 % / 130 %)** werden zentral über `useTheme()` berechnet und an sämtliche Screens verteilt.
+- In den Einstellungen stehen **Konto & Profil** sowie **Usability & Barrierefreiheit** direkt oben, während Simulations- und Entwickler-Optionen (Rollen-Simulator, Semester-Zeitraum, Server-Endpunkt, Offline-Simulation) gebündelt im unteren Bereich liegen.
 
 ---
 
@@ -60,6 +113,8 @@ Die Anwendung verbindet sich über die HTTP-REST-API mit dem Hochschul-Chat-Serv
 
 ```text
 .
+├── assets/
+│   └── hey-logo.png                             # App-Icon, Splash-Screen & Header-Logo
 ├── docs/
 │   ├── TECHNICAL_DOCUMENTATION.md               # Gesamte technische Architektur & API-Abläufe
 │   ├── PERMISSIONS_AND_ROLES.md                 # Technische Dokumentation der Rollen & Rechteverteilung
@@ -68,23 +123,23 @@ Die Anwendung verbindet sich über die HTTP-REST-API mit dem Hochschul-Chat-Serv
 │   └── ADR_002/
 │       ├── ADR-002.md                           # ADR 002 v1 (Initial State Management & Polling)
 │       └── ADR-002-v2-state-management-concept.md # ADR 002 v2 (Unified 3-Tier State Concept)
-├── public/                                      # Statische Assets (HEy!-Logo)
 ├── src/
-│   ├── api/          # Zustandslose HTTP-Kommunikation & Mock-Server (client.ts, chatApi.ts, mockServer.ts)
-│   ├── context/      # Screen-übergreifender UI-State (UIContext.ts) & Provider-Wiring (AppContext.tsx)
-│   ├── hooks/        # Auth- & Rollen-State (useAuth.ts) sowie Server-State & Polling (useChat.ts)
-│   ├── components/   # Wiederverwendbare UI-Bausteine (Layout.tsx, CameraModal.tsx)
-│   ├── screens/      # Alle 15 App-Screens (Auth.tsx, Chat.tsx, Groups.tsx, Account.tsx)
-│   ├── data/         # Modulkatalog & Domänentypen (catalog.ts)
-│   ├── utils/        # Raum-Parser (roomParser.ts), Semester-Engine (semesterConfig.ts), Storage (chatStorage.ts)
-│   ├── types.ts      # Server-API-Typen & Fehlercode-Tabelle
-│   └── App.tsx       # Root-Shell & Screen-Navigation
-└── package.json
+│   ├── api/          # HTTP-Client (client.ts), API-Kommandos (chatApi.ts) & Mock-Server (mockServer.ts)
+│   ├── components/   # Layout-Bausteine (Layout.tsx), Expo-Kamera (CameraModal.tsx), Picker (SelectField.tsx)
+│   ├── context/      # Cross-Screen UI-State (UIContext.ts) & Provider-Wiring (AppContext.tsx)
+│   ├── data/         # Initialer Modulkatalog & Domänentypen (catalog.ts)
+│   ├── hooks/        # Auth & Rollen (useAuth.ts) sowie Server-State, Polling & Outbox (useChat.ts)
+│   ├── screens/      # Alle 16 Screens (Auth.tsx, Chat.tsx, Groups.tsx, Account.tsx)
+│   ├── theme/        # HSE-Farb-Tokens, WCAG AAA Hoher Kontrast & Font-Scaling (theme.ts)
+│   ├── utils/        # Storage-Adapter (platformStorage.ts, chatStorage.ts), roomParser.ts, semesterConfig.ts
+│   ├── types.ts      # Server-API-Typen & Fehlercode-Referenz (ERROR_CODES)
+│   └── App.tsx       # Root-Shell (SafeAreaProvider, Desktop-Format-Hinweis, Screen-Router)
+├── app.json          # Expo-Konfiguration (Permissions für Kamera & Galerie, Icons)
+├── babel.config.js   # Babel-Preset für Expo
+├── index.ts          # React-Native-Einstiegspunkt (registerRootComponent)
+├── tsconfig.json     # TypeScript-Konfiguration (extends expo/tsconfig.base)
+└── package.json      # Expo / React Native Abhängigkeiten & Skripte
 ```
-
-Weiterführende Dokumentation:
-- [Technische Gesamtdokumentation (`docs/TECHNICAL_DOCUMENTATION.md`)](docs/TECHNICAL_DOCUMENTATION.md)
-- [Rollen- & Rechteverteilung (`docs/PERMISSIONS_AND_ROLES.md`)](docs/PERMISSIONS_AND_ROLES.md)
 
 ---
 
@@ -93,33 +148,16 @@ Weiterführende Dokumentation:
 Im Projekt verfolgen wir einen strikten, nachvollziehbaren Issue- und Commit-Workflow:
 
 - **Für jeden Commit existiert ein zugehöriges GitHub-Issue (1 Commit = 1 Issue / 1 abgrenzbares Arbeitspaket):**
-  - Jede funktionale Erweiterung, jedes UX-Refactoring und jeder Bugfix wird als eigenes Issue bzw. klar abgegrenztes Ticket-Arbeitspaket erfasst und in einem atomaren, in sich geschlossenen Commit nach dem *Conventional Commits*-Standard (`feat(...)`, `fix(...)`, `refactor(...)`, `docs(...)`) umgesetzt.
-  - Dadurch lässt sich jede Design- und Architekturentscheidung in der Git-Historie direkt auf das jeweilige Issue und die zugehörigen Akzeptanzkriterien zurückführen.
+  - Jede neue Funktion, jedes UX-Refactoring und jeder Bugfix wird als eigenes GitHub-Issue mit klaren Akzeptanzkriterien erfasst und in einem atomaren, in sich geschlossenen Commit nach *Conventional Commits* (`feat(...)`, `fix(...)`, `refactor(...)`, `docs(...)`) umgesetzt.
+  - Dadurch bleibt jede technische Designentscheidung in der Git-Historie direkt mit dem zugehörigen Issue verknüpft.
 
 ---
 
-## 5. Lokale Ausführung & Befehle
+## 5. Weiterführende Dokumentation & Links
 
-**Voraussetzungen:** [Node.js](https://nodejs.org) 20+ (inkl. `npm`) sowie für das Testen auf physischen Smartphones die App **Expo Go** (iOS / Android).
-
-```bash
-# 1. Abhängigkeiten installieren
-npm install
-
-# 2. Entwicklungsserver starten
-npm run dev
-```
-
-| Befehl | Beschreibung |
-|--------|--------------|
-| `npm run dev` | Startet den lokalen Entwicklungsserver (inkl. API-Proxy für Browser-Tests bzw. Expo Dev-Server) |
-| `npm run build` | Führt die TypeScript-Typprüfung und den Production-Build aus |
-| `npm run lint` | Prüft den gesamten Quellcode mit `oxlint` auf Code-Qualität und React-Regeln |
-
----
-
-## 6. Weiterführende Links
-
+- **Technische Gesamtdokumentation:** [docs/TECHNICAL_DOCUMENTATION.md](docs/TECHNICAL_DOCUMENTATION.md)
+- **Rollen- & Rechteverteilung:** [docs/PERMISSIONS_AND_ROLES.md](docs/PERMISSIONS_AND_ROLES.md)
+- **Architekturentscheidungen:** [ADR-001 (Framework)](docs/ADR_001/ADR-001.md) · [ADR-002 v2 (State Management)](docs/ADR_002/ADR-002-v2-state-management-concept.md)
 - **HSE Chat-Server API (Swagger):** https://www2.hs-esslingen.de/~chkohl/chat/docs/
 - **HSE Chat-Server Handbuch:** https://www2.hs-esslingen.de/~chkohl/chat/
 - **Backup Chat-Server:** https://api.chat.throin.de
