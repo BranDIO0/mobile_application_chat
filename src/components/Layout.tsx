@@ -453,6 +453,8 @@ export function ChatArea({ channel, dateLabel = 'Heute' }: { channel: Channel; d
   const ref = useRef<HTMLDivElement>(null);
   const longPressTimerRef = useRef<number | null>(null);
   const longPressTriggeredRef = useRef<boolean>(false);
+  const lastLongPressAtRef = useRef<number>(0);
+  const touchStartPosRef = useRef<{ x: number; y: number } | null>(null);
   const [actionMsgId, setActionMsgId] = useState<string | null>(null);
   const isTyping = typing === channel.id;
 
@@ -465,14 +467,25 @@ export function ChatArea({ channel, dateLabel = 'Heute' }: { channel: Channel; d
       window.clearTimeout(longPressTimerRef.current);
       longPressTimerRef.current = null;
     }
+    touchStartPosRef.current = null;
   };
 
   const startLongPress = (msgId: string) => {
     if (channel.archived) return;
-    clearLongPress();
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+    }
     longPressTriggeredRef.current = false;
     longPressTimerRef.current = window.setTimeout(() => {
       longPressTriggeredRef.current = true;
+      lastLongPressAtRef.current = Date.now();
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        try {
+          navigator.vibrate(15);
+        } catch {
+          // ignore vibration permission errors
+        }
+      }
       setActionMsgId((prev) => (prev === msgId ? null : msgId));
     }, LONG_PRESS_MS);
   };
@@ -488,6 +501,7 @@ export function ChatArea({ channel, dateLabel = 'Heute' }: { channel: Channel; d
       aria-label={`Nachrichten in ${channel.name}`}
       style={channel.archived ? { background: '#f9fafb' } : undefined}
       onClick={() => {
+        if (Date.now() - lastLongPressAtRef.current < 450) return;
         if (actionMsgId) setActionMsgId(null);
       }}
     >
@@ -513,14 +527,52 @@ export function ChatArea({ channel, dateLabel = 'Heute' }: { channel: Channel; d
             key={m.id}
             id={`msg-${m.id}`}
             className={`msg ${self ? 'self' : 'other'}${statusCls}${impCls}`}
-            onPointerDown={() => startLongPress(m.id)}
-            onPointerUp={clearLongPress}
-            onPointerLeave={clearLongPress}
-            onPointerCancel={clearLongPress}
+            onTouchStart={(e) => {
+              if (channel.archived) return;
+              const t = e.touches[0];
+              if (t) {
+                touchStartPosRef.current = { x: t.clientX, y: t.clientY };
+              }
+              startLongPress(m.id);
+            }}
+            onTouchMove={(e) => {
+              if (!touchStartPosRef.current) return;
+              const t = e.touches[0];
+              if (!t) return;
+              const dx = Math.abs(t.clientX - touchStartPosRef.current.x);
+              const dy = Math.abs(t.clientY - touchStartPosRef.current.y);
+              if (dx > 12 || dy > 12) {
+                clearLongPress();
+              }
+            }}
+            onTouchEnd={(e) => {
+              clearLongPress();
+              if (longPressTriggeredRef.current) {
+                e.preventDefault();
+              }
+            }}
+            onTouchCancel={clearLongPress}
+            onPointerDown={(e) => {
+              if (e.pointerType === 'touch') return;
+              startLongPress(m.id);
+            }}
+            onPointerUp={(e) => {
+              if (e.pointerType === 'touch') return;
+              clearLongPress();
+            }}
+            onPointerLeave={(e) => {
+              if (e.pointerType === 'touch') return;
+              clearLongPress();
+            }}
+            onPointerCancel={(e) => {
+              if (e.pointerType === 'touch') return;
+              clearLongPress();
+            }}
             onContextMenu={(e) => {
               if (channel.archived) return;
               e.preventDefault();
               clearLongPress();
+              if (Date.now() - lastLongPressAtRef.current < 500) return;
               setActionMsgId((prev) => (prev === m.id ? null : m.id));
             }}
             onClick={(e) => e.stopPropagation()}
