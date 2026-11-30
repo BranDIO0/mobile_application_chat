@@ -8,8 +8,11 @@ import {
   slugifyName,
   type Channel,
   type ChannelSubtype,
+  type FileAtt,
   type Invitation,
   type Module,
+  type Msg,
+  type MsgDeliveryStatus,
   type Notif,
   type ScreenId,
 } from '../data/catalog';
@@ -32,6 +35,66 @@ export type Member = { id: string; role: string; hash?: string };
 export type InviteState = { pending: string[]; members: Member[] };
 
 const POLL_INTERVAL_MS = 3000;
+
+function formatNowTime(): string {
+  const d = new Date();
+  return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function isSameMsgSignature(a: Msg, b: Msg): boolean {
+  if (a.from !== 'self' || b.from !== 'self') return false;
+  const textMatch = (a.text ?? '') === (b.text ?? '');
+  const fileMatch = (a.file?.name ?? '') === (b.file?.name ?? '');
+  return textMatch && fileMatch;
+}
+
+/**
+ * AC 5: Merges incoming server messages with existing room messages without duplicates,
+ * replacing optimistic local self-messages (`temp-...`) with their confirmed server message.
+ */
+export function mergeRoomMessages(existing: Msg[], incomingServerMsgs: Msg[]): Msg[] {
+  if (incomingServerMsgs.length === 0) return existing;
+
+  const remainingOptimistic = existing.filter((m) => Boolean(m.clientTempId));
+  const confirmedById = new Map<string, Msg>();
+
+  for (const m of existing) {
+    if (!m.clientTempId) {
+      confirmedById.set(m.id, m);
+    }
+  }
+
+  let changed = false;
+  for (const serverMsg of incomingServerMsgs) {
+    if (!confirmedById.has(serverMsg.id)) {
+      changed = true;
+    }
+    confirmedById.set(serverMsg.id, {
+      ...serverMsg,
+      deliveryStatus: serverMsg.from === 'self' ? 'synced' : undefined,
+    });
+
+    // If this incoming message is from 'self', check if it matches a pending optimistic message
+    if (serverMsg.from === 'self') {
+      const matchIdx = remainingOptimistic.findIndex(
+        (opt) =>
+          (opt.deliveryStatus === 'sending' || opt.deliveryStatus === 'sent') &&
+          isSameMsgSignature(opt, serverMsg),
+      );
+      if (matchIdx !== -1) {
+        remainingOptimistic.splice(matchIdx, 1);
+        changed = true;
+      }
+    }
+  }
+
+  if (!changed) return existing;
+
+  const sortedConfirmed = Array.from(confirmedById.values()).sort(
+    (a, b) => Number(a.id) - Number(b.id),
+  );
+  return [...sortedConfirmed, ...remainingOptimistic];
+}
 
 export const MOCK_ARCHIVED_INVITATIONS: Invitation[] = [
   {
@@ -402,10 +465,9 @@ export function useChat({
           setChannels((prev) =>
             prev.map((c) => {
               if (c.id !== targetIdStr) return c;
-              const knownIds = new Set(c.messages.map((x) => x.id));
-              const newItems = parsedMsgs.filter((x) => !knownIds.has(x.id));
-              if (newItems.length === 0) return c;
-              return { ...c, messages: [...c.messages, ...newItems] };
+              const merged = mergeRoomMessages(c.messages, parsedMsgs);
+              if (merged === c.messages) return c;
+              return { ...c, messages: merged };
             }),
           );
         }
@@ -442,17 +504,54 @@ export function useChat({
       .catch(() => {});
   }, [screen, token, isSessionReady, userId, archivedChatId]);
 
-  // ── Messages & Attachments (postmessage) ──
+  const updateOptimisticStatus = useCallback(
+    (chId: string, tempId: string, status: MsgDeliveryStatus) => {
+      setChannels((prev) =>
+        prev.map((c) => {
+          if (c.id !== chId) return c;
+          return {
+            ...c,
+            messages: c.messages.map((m) =>
+              m.clientTempId === tempId ? { ...m, deliveryStatus: status } : m,
+            ),
+          };
+        }),
+      );
+    },
+    [],
+  );
+
+  // ── Messages & Attachments (postmessage with Optimistic UI & Status Icons - AC 5) ──
   const sendMessage = async (chId: string, text: string) => {
     const target = channel(chId) ?? activeChannel;
-    if (!token || !text.trim() || target.archived) return;
+    const cleanText = text.trim();
+    if (!token || !cleanText || target.archived) return;
+
+    const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const optimisticMsg: Msg = {
+      id: tempId,
+      clientTempId: tempId,
+      from: 'self',
+      senderId: userId,
+      time: formatNowTime(),
+      text: cleanText,
+      deliveryStatus: 'sending',
+      rawPayload: { text: cleanText },
+    };
+
+    setChannels((prev) =>
+      prev.map((c) => (c.id === target.id ? { ...c, messages: [...c.messages, optimisticMsg] } : c)),
+    );
+
     try {
       await chatApi.postMessage(token, {
         chatid: target.chatid,
-        text: text.trim(),
+        text: cleanText,
       });
+      updateOptimisticStatus(target.id, tempId, 'sent');
       await pollMessagesNow.current();
     } catch (e) {
+      updateOptimisticStatus(target.id, tempId, 'failed');
       toast(formatError(e));
     }
   };
@@ -461,33 +560,82 @@ export function useChat({
     const target = channel(chId) ?? activeChannel;
     if (!token || target.archived) return;
 
+    const tempId = `temp-file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    let metaText = '';
+    let photoBase64: string | undefined;
+    let fileBase64: string | undefined;
+    let optimisticFile: FileAtt;
+
     try {
       if (selectedFile) {
         const base64 = await fileToBase64(selectedFile);
         const isImg = selectedFile.type.startsWith('image/');
         const sizeLabel = formatFileSize(selectedFile.size);
-        const metaText = `[ATTACHMENT::${selectedFile.name}::${sizeLabel}::${isImg ? 'img' : 'pdf'}]`;
-
-        await chatApi.postMessage(token, {
-          chatid: target.chatid,
-          text: metaText,
-          photo: isImg ? base64 : undefined,
-          file: !isImg ? base64 : undefined,
-        });
+        metaText = `[ATTACHMENT::${selectedFile.name}::${sizeLabel}::${isImg ? 'img' : 'pdf'}]`;
+        photoBase64 = isImg ? base64 : undefined;
+        fileBase64 = !isImg ? base64 : undefined;
+        optimisticFile = {
+          name: selectedFile.name,
+          size: sizeLabel,
+          kind: isImg ? 'img' : 'pdf',
+          url: base64,
+        };
       } else {
         const n = target.messages.filter((m) => m.file && m.from === 'self').length + 1;
         const fname = `Notizen_${n}.pdf`;
         const fsize = `${120 + n * 37} KB`;
-        const metaText = `[ATTACHMENT::${fname}::${fsize}::pdf]`;
-        await chatApi.postMessage(token, {
-          chatid: target.chatid,
-          text: metaText,
-          file: 'data:application/pdf;base64,JVBERi0xLjQKJcfs...',
-        });
+        metaText = `[ATTACHMENT::${fname}::${fsize}::pdf]`;
+        fileBase64 = 'data:application/pdf;base64,JVBERi0xLjQKJcfs...';
+        optimisticFile = { name: fname, size: fsize, kind: 'pdf' };
       }
+
+      const optimisticMsg: Msg = {
+        id: tempId,
+        clientTempId: tempId,
+        from: 'self',
+        senderId: userId,
+        time: formatNowTime(),
+        file: optimisticFile,
+        deliveryStatus: 'sending',
+        rawPayload: { text: metaText, photo: photoBase64, file: fileBase64 },
+      };
+
+      setChannels((prev) =>
+        prev.map((c) =>
+          c.id === target.id ? { ...c, messages: [...c.messages, optimisticMsg] } : c,
+        ),
+      );
+
+      await chatApi.postMessage(token, {
+        chatid: target.chatid,
+        text: metaText,
+        photo: photoBase64,
+        file: fileBase64,
+      });
+      updateOptimisticStatus(target.id, tempId, 'sent');
       await pollMessagesNow.current();
       toast('Datei hochgeladen');
     } catch (e) {
+      updateOptimisticStatus(target.id, tempId, 'failed');
+      toast(formatError(e));
+    }
+  };
+
+  const retryMessage = async (chId: string, msgId: string) => {
+    const target = channel(chId) ?? activeChannel;
+    const msg = target.messages.find((m) => m.id === msgId || m.clientTempId === msgId);
+    if (!token || !msg || !msg.clientTempId || !msg.rawPayload) return;
+
+    updateOptimisticStatus(target.id, msg.clientTempId, 'sending');
+    try {
+      await chatApi.postMessage(token, {
+        chatid: target.chatid,
+        ...msg.rawPayload,
+      });
+      updateOptimisticStatus(target.id, msg.clientTempId, 'sent');
+      await pollMessagesNow.current();
+    } catch (e) {
+      updateOptimisticStatus(target.id, msg.clientTempId, 'failed');
       toast(formatError(e));
     }
   };
@@ -1023,6 +1171,7 @@ export function useChat({
     joinRoomById,
     sendMessage,
     attachFile,
+    retryMessage,
     inviteState,
     sendInvite,
     withdrawInvite,

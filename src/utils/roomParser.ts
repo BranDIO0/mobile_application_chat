@@ -429,6 +429,7 @@ export function parseChatMessage(m: ChatMessage, currentUserId: string, token?: 
     text,
     file,
     important: Boolean(m.important),
+    deliveryStatus: isSelf ? 'synced' : undefined,
   };
 }
 

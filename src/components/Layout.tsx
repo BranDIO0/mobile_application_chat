@@ -1,19 +1,25 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
+  AlertCircle,
   BatteryFull,
   Bell,
+  Check,
+  CheckCheck,
   ChevronLeft,
+  Clock,
   FileText,
   Image,
   LibraryBig,
+  Loader2,
   Mail,
   MessagesCircle,
   Paperclip,
+  RotateCcw,
   SendHorizontal,
   Signal,
   Wifi,
 } from 'lucide-react';
-import type { Channel, ScreenId } from '../data/catalog';
+import type { Channel, Msg, ScreenId } from '../data/catalog';
 import { useAuthContext, useServerState, useUI } from '../context/AppContext';
 
 export const LOGO_SRC = '/assets/hey-logo.png';
@@ -150,8 +156,74 @@ export function TabBar({ active }: { active: ScreenId }) {
   );
 }
 
+function MessageStatusBadge({
+  msg,
+  channelId,
+  onRetry,
+}: {
+  msg: Msg;
+  channelId: string;
+  onRetry: (chId: string, msgId: string) => void;
+}) {
+  if (msg.from !== 'self') return null;
+  const status = msg.deliveryStatus ?? 'synced';
+
+  switch (status) {
+    case 'sending':
+      return (
+        <span className="msg-status sending" title="Wird gesendet…" aria-label="Wird gesendet">
+          <Loader2 size={13} strokeWidth={2.4} className="spin-icon" />
+          <span>Senden…</span>
+        </span>
+      );
+    case 'queued':
+      return (
+        <span
+          className="msg-status queued"
+          title="In der Warteschleife (wird gesendet, sobald Verbindung besteht)"
+          aria-label="In der Warteschleife"
+        >
+          <Clock size={13} strokeWidth={2.3} />
+          <span>In Schleife</span>
+        </span>
+      );
+    case 'sent':
+      return (
+        <span className="msg-status sent" title="Versendet (warte auf Synchronisation)" aria-label="Versendet">
+          <Check size={14} strokeWidth={2.5} />
+        </span>
+      );
+    case 'failed':
+      return (
+        <button
+          type="button"
+          className="msg-status failed"
+          title="Senden fehlgeschlagen – Tippen zum Wiederholen"
+          aria-label="Senden fehlgeschlagen, erneut senden"
+          onClick={() => onRetry(channelId, msg.id)}
+        >
+          <AlertCircle size={13} strokeWidth={2.4} />
+          <span>Fehler · Erneut</span>
+          <RotateCcw size={12} strokeWidth={2.4} />
+        </button>
+      );
+    case 'synced':
+    default:
+      return (
+        <span
+          className="msg-status synced"
+          title="Empfangen & vom Server bestätigt"
+          aria-label="Empfangen und bestätigt"
+        >
+          <CheckCheck size={14} strokeWidth={2.4} />
+        </span>
+      );
+  }
+}
+
 export function ChatArea({ channel, dateLabel = 'Heute' }: { channel: Channel; dateLabel?: string }) {
   const { openFile, typing } = useUI();
+  const { retryMessage } = useServerState();
   const ref = useRef<HTMLDivElement>(null);
   const isTyping = typing === channel.id;
 
@@ -181,11 +253,17 @@ export function ChatArea({ channel, dateLabel = 'Heute' }: { channel: Channel; d
       )}
       {channel.messages.map((m) => {
         const self = m.from === 'self';
+        const statusCls = self && m.deliveryStatus ? ` status-${m.deliveryStatus}` : '';
         return (
-          <div key={m.id} className={`msg ${self ? 'self' : 'other'}`}>
+          <div key={m.id} className={`msg ${self ? 'self' : 'other'}${statusCls}`}>
             <div className="msg-meta">
               {m.dozent && <span className="badge-dozent">Dozent</span>}
-              {self ? 'Du' : m.from} · {m.time}
+              <span>
+                {self ? 'Du' : m.from} · {m.time}
+              </span>
+              {self && (
+                <MessageStatusBadge msg={m} channelId={channel.id} onRetry={retryMessage} />
+              )}
             </div>
             {m.text && <div className="msg-bubble">{m.text}</div>}
             {m.file && (

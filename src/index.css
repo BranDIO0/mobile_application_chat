@@ -445,6 +445,60 @@ button:not(:disabled), [role='button'] { cursor: pointer; }
 .msg.other { align-self: flex-start; align-items: flex-start; }
 @keyframes msgIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .msg-meta { font-size: 11px; color: var(--chat-muted); display: flex; align-items: center; gap: 5px; }
+/* Messenger delivery status icons (Lucide) */
+.msg-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  transition: color 0.15s ease, opacity 0.15s ease;
+}
+.msg-status.sending {
+  color: var(--chat-muted);
+}
+.msg-status.queued {
+  color: var(--warn);
+  background: var(--warn-bg);
+  border: 1px solid rgba(180, 83, 9, 0.25);
+  padding: 1px 6px;
+  border-radius: 9999px;
+}
+.msg-status.sent {
+  color: var(--chat-muted);
+}
+.msg-status.synced {
+  color: var(--navy);
+}
+.msg-status.failed {
+  color: var(--red);
+  background: var(--red-10);
+  border: 1px solid rgba(227, 0, 57, 0.3);
+  padding: 2px 7px;
+  border-radius: 9999px;
+  cursor: pointer;
+  font-family: var(--font);
+}
+.msg-status.failed:hover {
+  background: var(--red);
+  color: #fff;
+}
+.msg.self.status-sending .msg-bubble,
+.msg.self.status-queued .msg-bubble {
+  opacity: 0.86;
+}
+.msg.self.status-failed .msg-bubble {
+  background: #4b1d2a;
+  border: 1.5px solid var(--red);
+}
+.spin-icon {
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
 /* Issue #21: dezenteres Dozent-Badge – helle Rot-Tönung statt Vollfläche, dünner Rand.
    Textfarbe #b8002e erreicht auf --red-10 ca. 5.8:1 Kontrast (WCAG AA). */
 .badge-dozent { background: var(--red-10); color: #b8002e; border: 1px solid rgba(227, 0, 57, 0.25); font-size: 9px; font-weight: 600; padding: 0 6px; border-radius: 9999px; text-transform: uppercase; letter-spacing: 0.3px; line-height: 14px; }

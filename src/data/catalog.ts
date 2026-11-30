@@ -24,6 +24,8 @@ export type FileAtt = {
   url?: string;
 };
 
+export type MsgDeliveryStatus = 'sending' | 'queued' | 'sent' | 'synced' | 'failed';
+
 export type Msg = {
   id: string;
   from: string; // 'self' or a user id / nickname
@@ -33,6 +35,13 @@ export type Msg = {
   text?: string;
   file?: FileAtt;
   important?: boolean;
+  deliveryStatus?: MsgDeliveryStatus;
+  clientTempId?: string;
+  rawPayload?: {
+    text?: string;
+    photo?: string;
+    file?: string;
+  };
 };
 
 export type ChannelSubtype = 'main' | 'study' | 'exercise' | 'project' | 'custom';
