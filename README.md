@@ -32,24 +32,39 @@ No other runtime dependencies.
 .
 ├── docs/
 │   ├── TECHNICAL_DOCUMENTATION.md   # architecture & how everything works
-│   └── adr/
-│       └── 001-framework.md         # Architecture Decision Record (React + Vite + TS)
-├── public/                          # static files (favicon)
+│   ├── ADR_001/
+│   │   └── ADR-001.md               # Architecture Decision Record 001 (Framework)
+│   └── ADR_002/
+│       ├── ADR-002.md               # ADR 002 v1 (Initial State Management & Polling)
+│       └── ADR-002-v2-state-management-concept.md # ADR 002 v2 (Unified 3-Tier State Concept across all screens)
+├── public/                          # static files (logo, assets)
 ├── src/
-│   ├── api/          # HTTP communication with the chat server
-│   ├── hooks/        # state & side effects (auth, chat polling)
-│   ├── components/   # UI building blocks (header, modal, test steps, chat parts)
-│   ├── pages/        # one page per tab (ApiTestPage, ChatPage)
-│   ├── utils/        # small helpers
-│   ├── types.ts      # shared types + error code table
-│   ├── App.tsx       # root component (tabs)
+│   ├── api/          # stateless HTTP communication & mock server (client.ts, chatApi.ts, mockServer.ts)
+│   ├── context/      # cross-screen UI state (UIContext.tsx) & context provider wiring (AppContext.tsx)
+│   ├── hooks/        # auth state (useAuth.ts) & server state / 3s polling (useChat.ts)
+│   ├── components/   # shared layout & UI building blocks (Layout.tsx)
+│   ├── screens/      # all 15 application screens (Auth.tsx, Chat.tsx, Groups.tsx, Account.tsx)
+│   ├── data/         # static module catalog & types (catalog.ts)
+│   ├── utils/        # room naming convention parser & file helpers (roomParser.ts, fileToBase64.ts)
+│   ├── types.ts      # shared server API types + error code table
+│   ├── App.tsx       # root PhoneShell component & screen router
 │   └── main.tsx      # entry point
 ├── index.html
-├── vite.config.ts    # Tailwind plugin + /api-proxy
+├── vite.config.ts    # Tailwind plugin + /api-proxy & /api-backup-proxy
 └── package.json
 ```
 
 Details: [docs/TECHNICAL_DOCUMENTATION.md](docs/TECHNICAL_DOCUMENTATION.md)
+
+## State-Management-Konzept (ADR-002)
+
+Wir verfolgen für die gesamte App einen einheitlichen Ansatz nach dem Prinzip **„Klein anfangen, bei Bedarf wachsen“** (siehe [ADR-002 v1](docs/ADR_002/ADR-002.md) und die erweiterte Spezifikation [ADR-002 v2](docs/ADR_002/ADR-002-v2-state-management-concept.md)):
+
+| State-Art | Umsetzung in der App | Verbindliche Regel (Was gehört hierhin?) |
+|-----------|----------------------|------------------------------------------|
+| **1. Lokaler UI-State** | `useState` / `useRef` direkt in der jeweiligen Screen- oder UI-Komponente | Zustände, die nur innerhalb eines einzelnen Screens/Modals relevant sind: Formularfelder, lokale Validierungsfehler (`err`, `busy`), Suchbegriffe (`q`), Dropdown-/Kontextmenüs (`menu`) und lokale Bestätigungsdialoge (`confirmation`). |
+| **2. Screen-übergreifender Client- & UI-State** | `useUI()` (`src/context/UIContext.tsx`) & `useAuthContext()` (`src/hooks/useAuth.ts`) | **UIContext (`useUI`):** Navigation-Stack (`screen`, `stack`, `navigate`, `back`), aktiver Kategorie-Tab (`activeChatTab`), Baum-Einklappstatus (`collapsed`), globale Modals (`subgroupModal`, `moduleModalOpen`), Toasts (`toastMsg`) und persistente Barrierefreiheits-Settings (`settings`).<br>**AuthContext (`useAuthContext`):** `userId`, `displayName`, `token`, `remember`, `serverMode` (`live`/`backup`/`mock`) und `accessToken`. *(Wachstumspfad: Zustand)* |
+| **3. Server-State (API-Daten & Polling)** | `useServerState()` gekapselt in `useChat` (`src/hooks/useChat.ts`) | Alle vom Backend geladenen, gepollten und synchronisierten Daten: `modules`, `channels`, `serverRooms`, `profiles`, `invitations`, `notifs`, das 3-Sekunden-Nachrichten-Polling (`getmessages`) sowie alle Server-Mutationen (`sendMessage`, `createModule`, `createSubgroup`, `joinModule`, `sendInvite`, `respondInvitation`). Kein Screen ruft `chatApi` direkt am Server-State vorbei auf. *(Wachstumspfad: TanStack Query)* |
 
 ## Run locally
 
