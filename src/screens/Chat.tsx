@@ -4,6 +4,7 @@ import {
   BellOff,
   ChevronDown,
   ChevronRight,
+  Clock,
   EllipsisVertical,
   FileText,
   FolderKanban,
@@ -107,16 +108,30 @@ function TreeGroup({
   muted?: boolean;
 }) {
   const { collapsed, toggleCollapsed } = useUI();
-  const { activeChannelId, openChannel, drafts } = useServerState();
+  const { activeChannelId, openChannel, drafts, outboxQueue } = useServerState();
   const closed = collapsed.includes(id);
 
-  const renderDraftPill = (c: Channel) => {
+  const renderChannelBadges = (c: Channel) => {
     const draftText = drafts[c.id]?.trim();
-    if (!draftText || c.archived) return null;
+    const queuedCount = outboxQueue.filter((q) => q.channelId === c.id).length;
+    if (c.archived || (!draftText && queuedCount === 0)) return null;
     return (
-      <span className="tree-draft-pill" title={`Entwurf: ${draftText}`}>
-        <PenLine size={10} strokeWidth={2.5} />
-        <span>Entwurf</span>
+      <span className="tree-badges-wrap">
+        {queuedCount > 0 && (
+          <span
+            className="tree-queue-pill"
+            title={`${queuedCount} Nachricht(en) in der Offline-Warteschleife`}
+          >
+            <Clock size={10} strokeWidth={2.5} />
+            <span>{queuedCount}</span>
+          </span>
+        )}
+        {draftText && (
+          <span className="tree-draft-pill" title={`Entwurf: ${draftText}`}>
+            <PenLine size={10} strokeWidth={2.5} />
+            <span>Entwurf</span>
+          </span>
+        )}
       </span>
     );
   };
@@ -175,7 +190,7 @@ function TreeGroup({
             >
               {renderChannelIcon(mainChannel)}
               <span className="channel-name">{mainChannel.name}</span>
-              {renderDraftPill(mainChannel)}
+              {renderChannelBadges(mainChannel)}
             </button>
             {subChannels.length > 0 && (
               <div className="tree-sub-list">
@@ -187,7 +202,7 @@ function TreeGroup({
                   >
                     {renderChannelIcon(c)}
                     <span className="channel-name">{c.name}</span>
-                    {renderDraftPill(c)}
+                    {renderChannelBadges(c)}
                   </button>
                 ))}
               </div>
@@ -202,7 +217,7 @@ function TreeGroup({
             >
               {renderChannelIcon(c)}
               <span className="channel-name">{c.name}</span>
-              {renderDraftPill(c)}
+              {renderChannelBadges(c)}
             </button>
           ))
         )}

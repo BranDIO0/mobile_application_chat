@@ -22,11 +22,15 @@ import {
   buildStorageScopeKey,
   loadCachedChatSnapshot,
   loadLastActiveChannelId,
+  loadOutboxQueue,
   loadStoredDrafts,
+  putOutboxItem,
+  removeOutboxItem,
   saveCachedChatSnapshot,
   saveLastActiveChannelId,
   saveStoredDrafts,
   wipeAllLocalChatStorage,
+  type QueuedOutboxItem,
 } from '../utils/chatStorage';
 import {
   buildCustomGroupRoomName,
@@ -68,6 +72,21 @@ function isSameMsgSignature(a: Msg, b: Msg): boolean {
   return textMatch && fileMatch;
 }
 
+function isNetworkOrOfflineError(err: unknown): boolean {
+  if (isSimulatedOffline() || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+    return true;
+  }
+  if (err instanceof Error) {
+    const msg = err.message.toLowerCase();
+    return (
+      msg.includes('failed to fetch') ||
+      msg.includes('networkerror') ||
+      msg.includes('offline')
+    );
+  }
+  return false;
+}
+
 /**
  * AC 5: Merges incoming server messages with existing room messages without duplicates,
  * replacing optimistic local self-messages (`temp-...`) with their confirmed server message.
@@ -98,7 +117,9 @@ export function mergeRoomMessages(existing: Msg[], incomingServerMsgs: Msg[]): M
     if (serverMsg.from === 'self') {
       const matchIdx = remainingOptimistic.findIndex(
         (opt) =>
-          (opt.deliveryStatus === 'sending' || opt.deliveryStatus === 'sent') &&
+          (opt.deliveryStatus === 'sending' ||
+            opt.deliveryStatus === 'sent' ||
+            opt.deliveryStatus === 'queued') &&
           isSameMsgSignature(opt, serverMsg),
       );
       if (matchIdx !== -1) {
@@ -291,6 +312,10 @@ export function useChat({
 
   // Key-Value room drafts (unsent message text per channelId)
   const [drafts, setDrafts] = useState<Record<string, string>>(() => loadStoredDrafts());
+  // IndexedDB Outbox Queue for offline messages (AP 6)
+  const [outboxQueue, setOutboxQueue] = useState<QueuedOutboxItem[]>([]);
+  const [flushingOutbox, setFlushingOutbox] = useState<boolean>(false);
+  const flushingOutboxRef = useRef<boolean>(false);
 
   const setDraft = useCallback((channelId: string, text: string) => {
     setDrafts((prev) => {
@@ -307,23 +332,50 @@ export function useChat({
 
   const getDraft = useCallback((channelId: string) => drafts[channelId] ?? '', [drafts]);
 
-  // Hydrate cached channels (message history) & modules from IndexedDB on startup / user switch
+  // Hydrate cached channels (message history), modules, and outbox queue from IndexedDB on startup / user switch
   useEffect(() => {
     if (!token) return;
     let cancelled = false;
-    loadCachedChatSnapshot(scopeKey)
-      .then((snapshot) => {
-        if (cancelled || !snapshot) return;
-        setChannels((prev) => (prev.length === 0 ? snapshot.channels : prev));
-        setModules((prev) =>
-          snapshot.modules.length > 0 && prev.every((m) => !m.joined) ? snapshot.modules : prev,
-        );
+    Promise.all([loadCachedChatSnapshot(scopeKey), loadOutboxQueue(scopeKey)])
+      .then(([snapshot, storedQueue]) => {
+        if (cancelled) return;
+        setOutboxQueue(storedQueue);
+        if (snapshot) {
+          setChannels((prev) => {
+            const base = prev.length === 0 ? snapshot.channels : prev;
+            if (storedQueue.length === 0) return base;
+            return base.map((ch) => {
+              const roomQueued = storedQueue.filter((q) => q.channelId === ch.id);
+              if (roomQueued.length === 0) return ch;
+              const existingTempIds = new Set(ch.messages.map((m) => m.clientTempId ?? m.id));
+              const missingMsgs: Msg[] = roomQueued
+                .filter((q) => !existingTempIds.has(q.tempId))
+                .map((q) => ({
+                  id: q.tempId,
+                  clientTempId: q.tempId,
+                  from: 'self',
+                  senderId: userId,
+                  time: q.timeLabel,
+                  text: q.text,
+                  file: q.file,
+                  deliveryStatus: 'queued' as const,
+                  rawPayload: q.payload,
+                }));
+              return missingMsgs.length > 0
+                ? { ...ch, messages: [...ch.messages, ...missingMsgs] }
+                : ch;
+            });
+          });
+          setModules((prev) =>
+            snapshot.modules.length > 0 && prev.every((m) => !m.joined) ? snapshot.modules : prev,
+          );
+        }
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [token, scopeKey]);
+  }, [token, scopeKey, userId]);
 
   // Persist channels (message history) & modules into IndexedDB whenever they update
   useEffect(() => {
@@ -450,6 +502,7 @@ export function useChat({
   /** Privacy requirement: wipes all cached chats, messages, drafts, and outbox items on logout. */
   const wipeLocalCacheOnLogout = useCallback(async () => {
     setDrafts({});
+    setOutboxQueue([]);
     resetServerStateForMode(serverMode);
     await wipeAllLocalChatStorage();
   }, [resetServerStateForMode, serverMode]);
@@ -788,27 +841,132 @@ export function useChat({
     [],
   );
 
-  // ── Messages & Attachments (postmessage with Optimistic UI & Status Icons - AC 5) ──
+  const enqueueOutboxMessage = useCallback(
+    async (item: QueuedOutboxItem) => {
+      await putOutboxItem(item);
+      setOutboxQueue((prev) =>
+        [...prev.filter((q) => q.tempId !== item.tempId), item].sort(
+          (a, b) => a.createdAt - b.createdAt,
+        ),
+      );
+    },
+    [],
+  );
+
+  const dequeueOutboxMessage = useCallback(async (tempId: string) => {
+    await removeOutboxItem(tempId);
+    setOutboxQueue((prev) => prev.filter((q) => q.tempId !== tempId));
+  }, []);
+
+  /**
+   * AP 6: Automatically flushes all queued offline messages in FIFO order
+   * once connection is restored, transitioning status icons:
+   * queued (Clock) -> sending (Loader2) -> sent (Check) -> synced (CheckCheck).
+   */
+  const flushOutboxQueue = useCallback(async () => {
+    if (!token || !isSessionReady || isOffline || flushingOutboxRef.current) return;
+    const pending = await loadOutboxQueue(scopeKey);
+    if (pending.length === 0) return;
+
+    flushingOutboxRef.current = true;
+    setFlushingOutbox(true);
+    let sentCount = 0;
+
+    try {
+      for (const item of pending) {
+        if (isSimulatedOffline() || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+          break;
+        }
+        updateOptimisticStatus(item.channelId, item.tempId, 'sending');
+        try {
+          await chatApi.postMessage(token, {
+            chatid: item.chatid,
+            ...item.payload,
+          });
+          await dequeueOutboxMessage(item.tempId);
+          updateOptimisticStatus(item.channelId, item.tempId, 'sent');
+          sentCount += 1;
+        } catch (err) {
+          if (isNetworkOrOfflineError(err)) {
+            updateOptimisticStatus(item.channelId, item.tempId, 'queued');
+            break;
+          } else {
+            await dequeueOutboxMessage(item.tempId);
+            updateOptimisticStatus(item.channelId, item.tempId, 'failed');
+          }
+        }
+      }
+      if (sentCount > 0) {
+        await pollMessagesNow.current();
+        toast(
+          sentCount === 1
+            ? '1 wartende Nachricht aus der Schleife gesendet'
+            : `${sentCount} wartende Nachrichten aus der Schleife gesendet`,
+        );
+      }
+    } finally {
+      flushingOutboxRef.current = false;
+      setFlushingOutbox(false);
+    }
+  }, [
+    token,
+    isSessionReady,
+    isOffline,
+    scopeKey,
+    updateOptimisticStatus,
+    dequeueOutboxMessage,
+    toast,
+  ]);
+
+  // Trigger automatic outbox flush as soon as the app comes back online
+  useEffect(() => {
+    if (isOffline || !token || !isSessionReady || outboxQueue.length === 0) return;
+    const timer = window.setTimeout(() => {
+      void flushOutboxQueue();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [isOffline, token, isSessionReady, outboxQueue.length, flushOutboxQueue]);
+
+  // ── Messages & Attachments (postmessage with Optimistic UI, Offline Queue & Status Icons - AC 5 & AP 6) ──
   const sendMessage = async (chId: string, text: string) => {
     const target = channel(chId) ?? activeChannel;
     const cleanText = text.trim();
     if (!token || !cleanText || target.archived) return;
 
     const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const timeLabel = formatNowTime();
+    const initialStatus: MsgDeliveryStatus = isOffline ? 'queued' : 'sending';
+
     const optimisticMsg: Msg = {
       id: tempId,
       clientTempId: tempId,
       from: 'self',
       senderId: userId,
-      time: formatNowTime(),
+      time: timeLabel,
       text: cleanText,
-      deliveryStatus: 'sending',
+      deliveryStatus: initialStatus,
       rawPayload: { text: cleanText },
     };
 
     setChannels((prev) =>
       prev.map((c) => (c.id === target.id ? { ...c, messages: [...c.messages, optimisticMsg] } : c)),
     );
+
+    const queueItem: QueuedOutboxItem = {
+      tempId,
+      scopeKey,
+      channelId: target.id,
+      chatid: target.chatid,
+      createdAt: Date.now(),
+      timeLabel,
+      text: cleanText,
+      payload: { text: cleanText },
+    };
+
+    if (isOffline) {
+      await enqueueOutboxMessage(queueItem);
+      return;
+    }
 
     try {
       await chatApi.postMessage(token, {
@@ -818,8 +976,13 @@ export function useChat({
       updateOptimisticStatus(target.id, tempId, 'sent');
       await pollMessagesNow.current();
     } catch (e) {
-      updateOptimisticStatus(target.id, tempId, 'failed');
-      toast(formatError(e));
+      if (isNetworkOrOfflineError(e)) {
+        updateOptimisticStatus(target.id, tempId, 'queued');
+        await enqueueOutboxMessage(queueItem);
+      } else {
+        updateOptimisticStatus(target.id, tempId, 'failed');
+        toast(formatError(e));
+      }
     }
   };
 
@@ -828,6 +991,7 @@ export function useChat({
     if (!token || target.archived) return;
 
     const tempId = `temp-file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const timeLabel = formatNowTime();
     let metaText = '';
     let photoBase64: string | undefined;
     let fileBase64: string | undefined;
@@ -856,15 +1020,17 @@ export function useChat({
         optimisticFile = { name: fname, size: fsize, kind: 'pdf' };
       }
 
+      const initialStatus: MsgDeliveryStatus = isOffline ? 'queued' : 'sending';
+      const payload = { text: metaText, photo: photoBase64, file: fileBase64 };
       const optimisticMsg: Msg = {
         id: tempId,
         clientTempId: tempId,
         from: 'self',
         senderId: userId,
-        time: formatNowTime(),
+        time: timeLabel,
         file: optimisticFile,
-        deliveryStatus: 'sending',
-        rawPayload: { text: metaText, photo: photoBase64, file: fileBase64 },
+        deliveryStatus: initialStatus,
+        rawPayload: payload,
       };
 
       setChannels((prev) =>
@@ -873,18 +1039,47 @@ export function useChat({
         ),
       );
 
+      const queueItem: QueuedOutboxItem = {
+        tempId,
+        scopeKey,
+        channelId: target.id,
+        chatid: target.chatid,
+        createdAt: Date.now(),
+        timeLabel,
+        file: optimisticFile,
+        payload,
+      };
+
+      if (isOffline) {
+        await enqueueOutboxMessage(queueItem);
+        toast('Offline: Datei in Warteschleife gelegt');
+        return;
+      }
+
       await chatApi.postMessage(token, {
         chatid: target.chatid,
-        text: metaText,
-        photo: photoBase64,
-        file: fileBase64,
+        ...payload,
       });
       updateOptimisticStatus(target.id, tempId, 'sent');
       await pollMessagesNow.current();
       toast('Datei hochgeladen');
     } catch (e) {
-      updateOptimisticStatus(target.id, tempId, 'failed');
-      toast(formatError(e));
+      if (isNetworkOrOfflineError(e) && metaText) {
+        updateOptimisticStatus(target.id, tempId, 'queued');
+        await enqueueOutboxMessage({
+          tempId,
+          scopeKey,
+          channelId: target.id,
+          chatid: target.chatid,
+          createdAt: Date.now(),
+          timeLabel,
+          file: optimisticFile!,
+          payload: { text: metaText, photo: photoBase64, file: fileBase64 },
+        });
+      } else {
+        updateOptimisticStatus(target.id, tempId, 'failed');
+        toast(formatError(e));
+      }
     }
   };
 
@@ -893,17 +1088,38 @@ export function useChat({
     const msg = target.messages.find((m) => m.id === msgId || m.clientTempId === msgId);
     if (!token || !msg || !msg.clientTempId || !msg.rawPayload) return;
 
+    if (isOffline) {
+      updateOptimisticStatus(target.id, msg.clientTempId, 'queued');
+      await enqueueOutboxMessage({
+        tempId: msg.clientTempId,
+        scopeKey,
+        channelId: target.id,
+        chatid: target.chatid,
+        createdAt: Date.now(),
+        timeLabel: msg.time,
+        text: msg.text,
+        file: msg.file,
+        payload: msg.rawPayload,
+      });
+      return;
+    }
+
     updateOptimisticStatus(target.id, msg.clientTempId, 'sending');
     try {
       await chatApi.postMessage(token, {
         chatid: target.chatid,
         ...msg.rawPayload,
       });
+      await dequeueOutboxMessage(msg.clientTempId);
       updateOptimisticStatus(target.id, msg.clientTempId, 'sent');
       await pollMessagesNow.current();
     } catch (e) {
-      updateOptimisticStatus(target.id, msg.clientTempId, 'failed');
-      toast(formatError(e));
+      if (isNetworkOrOfflineError(e)) {
+        updateOptimisticStatus(target.id, msg.clientTempId, 'queued');
+      } else {
+        updateOptimisticStatus(target.id, msg.clientTempId, 'failed');
+        toast(formatError(e));
+      }
     }
   };
 
@@ -1443,6 +1659,9 @@ export function useChat({
     sendMessage,
     attachFile,
     retryMessage,
+    outboxQueue,
+    flushingOutbox,
+    flushOutboxQueue,
     inviteState,
     sendInvite,
     withdrawInvite,

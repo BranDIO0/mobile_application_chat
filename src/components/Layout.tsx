@@ -59,7 +59,7 @@ export function StatusBar({ chat = false }: { chat?: boolean } = {}) {
   );
 }
 
-/** AC 4: Visible outage & backoff banner when polling fails repeatedly or connection is offline. */
+/** AC 4 & AP 6: Visible outage, backoff & outbox queue banner. */
 export function ConnectionBanner() {
   const { token } = useAuthContext();
   const {
@@ -70,10 +70,32 @@ export function ConnectionBanner() {
     nextRetryDelayMs,
     retryConnectionNow,
     isSyncing,
+    outboxQueue,
+    flushingOutbox,
   } = useServerState();
 
-  if (!token || !hasConnectionOutage) return null;
+  if (!token) return null;
+
+  const queuedCount = outboxQueue.length;
+  if (!hasConnectionOutage && !flushingOutbox && queuedCount === 0) return null;
+
   const retrySec = Math.round(nextRetryDelayMs / 1000);
+
+  if (!hasConnectionOutage && (flushingOutbox || queuedCount > 0)) {
+    return (
+      <div className="connection-banner syncing" role="status" aria-live="polite">
+        <Loader2 size={16} strokeWidth={2.4} className="spin-icon" style={{ flexShrink: 0 }} />
+        <div className="connection-banner-text">
+          <strong>Verbindung wiederhergestellt · Synchronisiere…</strong>
+          <span>
+            {queuedCount === 1
+              ? '1 Nachricht aus der Warteschleife wird gesendet'
+              : `${queuedCount} Nachrichten aus der Warteschleife werden gesendet`}
+          </span>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="connection-banner" role="alert" aria-live="assertive">
@@ -84,7 +106,9 @@ export function ConnectionBanner() {
         </strong>
         <span>
           {isOffline
-            ? 'Nachrichten werden beim Wiederverbinden synchronisiert.'
+            ? queuedCount > 0
+              ? `${queuedCount} Nachricht(en) in Schleife · Versand folgt automatisch bei Verbindung`
+              : 'Du kannst weiter Nachrichten schreiben (werden in Schleife gespeichert).'
             : `${consecutivePollErrors}× fehlgeschlagen · Nächster Versuch in ${retrySec}s (Backoff)`}
         </span>
       </div>

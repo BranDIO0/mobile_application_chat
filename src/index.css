@@ -143,6 +143,11 @@ button:not(:disabled), [role='button'] { cursor: pointer; }
   flex-shrink: 0;
   animation: enterFade 0.2s ease-out;
 }
+.connection-banner.syncing {
+  background: var(--success-bg);
+  color: var(--success);
+  border-bottom-color: rgba(5, 150, 105, 0.28);
+}
 .connection-banner-text {
   flex: 1;
   min-width: 0;
@@ -411,6 +416,25 @@ button:not(:disabled), [role='button'] { cursor: pointer; }
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.tree-badges-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.tree-queue-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.26);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  padding: 1px 6px;
+  border-radius: 9999px;
+  flex-shrink: 0;
 }
 .tree-draft-pill {
   display: inline-flex;
