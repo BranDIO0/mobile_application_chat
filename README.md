@@ -1,7 +1,7 @@
 # HEy! Chat – Mobile Hochschul-Chat-App (React Native & Expo)
 
 **HEy! Chat** ist die mobile Kurs-, Modul- und Lerngruppen-Chat-App für Studierende und Dozierende der Hochschule Esslingen (Kurs *Mobile Applications & User Experience*).  
-Die App ist vollständig mit **React Native (Expo SDK 53)** und **TypeScript** umgesetzt und läuft sowohl nativ auf **iOS- und Android-Smartphones (über Expo Go)** als auch im mobilen Browser (`react-native-web`).
+Die App ist vollständig mit **React Native (Expo SDK 58)** und **TypeScript** umgesetzt und läuft sowohl nativ auf **iOS- und Android-Smartphones (über Expo Go)** als auch im mobilen Browser (`react-native-web`).
 
 Als Backend nutzt die App die HTTP-REST-API des Hochschul-Chat-Servers (`https://www2.hs-esslingen.de/~chkohl/chat`) sowie den Backup-Server (`https://api.chat.throin.de`) und enthält zusätzlich einen vollwertigen lokalen **Mockup-Server** für Offline-Tests, Rollen-Tests und Semesterwechsel-Simulationen.
 
@@ -31,10 +31,10 @@ npm run web
 ```
 
 #### So testest du auf dem Smartphone (Expo Go)
-1. Führe `npm start` aus. Im Terminal erscheint ein **QR-Code**.
+1. Führe `npm start` aus. Das Start-Skript ([scripts/start-expo.mjs](scripts/start-expo.mjs)) erkennt automatisch deine echte WLAN-/LAN-IP (und ignoriert virtuelle VirtualBox-, VMware- oder VPN-Adapter) und zeigt im Terminal den **QR-Code** an.
 2. **iOS:** Öffne die Standard-Kamera-App und scanne den QR-Code → Tippe auf *„In Expo Go öffnen“*.
 3. **Android:** Öffne die **Expo Go**-App und scanne den QR-Code direkt in der App.
-4. *(Falls das Hochschul-WLAN lokale Verbindungen blockiert, starte mit `npx expo start --tunnel`.)*
+4. *(Falls die Windows-Firewall oder das Hochschul-WLAN Port `8081` blockiert, starte alternativ per Tunnel: `npm run start:tunnel`.)*
 
 > **Hinweis zur Browser-Ansicht (`npm run web`):**  
 > HEy! Chat wurde gezielt als native Smartphone-App ohne künstlichen Handy-Rahmen entwickelt. Wenn du die App im Desktop-Browser mit einer Breite von `> 920 px` öffnest, erscheint automatisch ein Hinweis, das Fenster in ein **Smartphone- oder Tablet-Format** (z. B. Chrome DevTools → `Strg + Umschalt + M`) zu verkleinern oder die App in **Expo Go** zu öffnen.
@@ -64,7 +64,7 @@ Direkt auf dem Login-Screen (sowie jederzeit in den *Einstellungen → Datenquel
 Alle wesentlichen Architekturentscheidungen wurden bewusst getroffen und in ADRs sowie technischen Dokumenten festgehalten:
 
 ### 2.1 Framework: React Native mit Expo ([ADR-001](docs/ADR_001/ADR-001.md))
-- **Entscheidung:** Natives Cross-Plattform-UI mit **React Native 0.79**, **Expo SDK 53**, **`react-native-safe-area-context`** und **`lucide-react-native`**, ergänzt um **`react-native-web`** für Web-Kompatibilität.
+- **Entscheidung:** Natives Cross-Plattform-UI mit **React Native 0.88**, **Expo SDK 58**, **`react-native-safe-area-context`** und **`lucide-react-native`**, ergänzt um **`react-native-web`** für Web-Kompatibilität.
 - **Begründung:** Echtes natives Bediengefühl (Touch-Gesten, `KeyboardAvoidingView`, natives `Pressable onLongPress` + `expo-haptics`, direkter Hardwarezugriff über `expo-camera`, `expo-image-picker`, `expo-document-picker`, `expo-sharing`) sowie sofortiges Testen im Team per QR-Code über Expo Go – ohne native Xcode-/Android-Studio-Setup-Hürde. Auf Mobilgeräten entfällt zudem die Browser-CORS-Problematik beim Zugriff auf den HSE-Live-Server.
 
 ### 2.2 Dreischichtiges State-Management ([ADR-002 v2](docs/ADR_002/ADR-002-v2-state-management-concept.md))
@@ -124,16 +124,41 @@ Nach dem Prinzip **„Klein anfangen, bei Bedarf wachsen“** ist der gesamte Ap
 │       ├── ADR-002.md                           # ADR 002 v1 (Initial State Management & Polling)
 │       └── ADR-002-v2-state-management-concept.md # ADR 002 v2 (Unified 3-Tier State Concept)
 ├── src/
-│   ├── api/          # HTTP-Client (client.ts), API-Kommandos (chatApi.ts) & Mock-Server (mockServer.ts)
-│   ├── components/   # Layout-Bausteine (Layout.tsx), Expo-Kamera (CameraModal.tsx), Picker (SelectField.tsx)
-│   ├── context/      # Cross-Screen UI-State (UIContext.ts) & Provider-Wiring (AppContext.tsx)
-│   ├── data/         # Initialer Modulkatalog & Domänentypen (catalog.ts)
-│   ├── hooks/        # Auth & Rollen (useAuth.ts) sowie Server-State, Polling & Outbox (useChat.ts)
-│   ├── screens/      # Alle 16 Screens (Auth.tsx, Chat.tsx, Groups.tsx, Account.tsx)
-│   ├── theme/        # HSE-Farb-Tokens, WCAG AAA Hoher Kontrast & Font-Scaling (theme.ts)
-│   ├── utils/        # Storage-Adapter (platformStorage.ts, chatStorage.ts), roomParser.ts, semesterConfig.ts
-│   ├── types.ts      # Server-API-Typen & Fehlercode-Referenz (ERROR_CODES)
-│   └── App.tsx       # Root-Shell (SafeAreaProvider, Desktop-Format-Hinweis, Screen-Router)
+│   ├── api/
+│   │   ├── mock/           # Mock-Seed-Daten (mockSeed.ts) & In-Memory-Store (mockStore.ts)
+│   │   ├── client.ts       # HTTP-Client, Token-Header & Offline-Simulation
+│   │   ├── chatApi.ts      # Typisierte Server-API-Kommandos
+│   │   └── mockServer.ts   # Lokaler Mock-Request-Dispatcher
+│   ├── components/
+│   │   ├── camera/         # Foto-Vorschau & Caption-Eingabe (CameraPreview.tsx)
+│   │   ├── chat/           # ChatArea, InputBar, PinnedMessagesBar, MessageStatusBadge
+│   │   ├── common/         # Wiederverwendbare Bausteine (ConfirmDialog, ServerModeSelector, AccessTokenInput)
+│   │   ├── layout/         # Headers (mit HEy!-Logo), TabBar & ConnectionBanner
+│   │   ├── CameraModal.tsx # Expo-Kamera-Viewfinder & Galerie-Picker
+│   │   ├── Layout.tsx      # Barrel-Re-Export für Layout- & Chat-Chrome
+│   │   └── SelectField.tsx # Plattformübergreifender Dropdown-/Modal-Picker
+│   ├── context/            # Cross-Screen UI-State (UIContext.ts) & Provider-Wiring (AppContext.tsx)
+│   ├── data/               # Initialer Modulkatalog & Domänentypen (catalog.ts)
+│   ├── hooks/
+│   │   ├── chat/           # Domänen-Hooks (Polling, MessageActions, RoomActions, RoomPermissions, RoomSync, InviteActions, MediaCache, ConnectionState)
+│   │   ├── useAuth.ts      # Auth-Flow, Session-Hydration & Rollen-State
+│   │   └── useChat.ts      # Schlanker Server-State-Orchestrator
+│   ├── screens/
+│   │   ├── account/        # ProfileScreen, SettingsScreen, RoleSimulatorSection, SemesterSettingsSection, NotificationsScreen, LogoutButton
+│   │   ├── auth/           # SplashScreen, LoginScreen, RegisterScreen, OnboardingScreen
+│   │   ├── chat/           # ChatsScreen, ChatViewScreen, ArchiveScreen, TreeGroup, SubroomActionSheet, ModuleModal, SubgroupModal
+│   │   ├── groups/         # CatalogScreen, FreeGroupScreen, InviteScreen, InvitationsScreen, FileViewScreen, RoomMediaScreen
+│   │   └── *.tsx           # Schlanke Barrel-Re-Exports (Auth.tsx, Account.tsx, Chat.tsx, Groups.tsx)
+│   ├── theme/              # HSE-Farb-Tokens, WCAG AAA Hoher Kontrast & Font-Scaling (theme.ts)
+│   ├── utils/
+│   │   ├── room/           # Deterministische Raumnamen (roomNameBuilder.ts) & Nachrichten-Parser (messageParser.ts)
+│   │   ├── chatStorage.ts  # Chat-Snapshot-, Entwurfs- & Outbox-Persistenz
+│   │   ├── mediaCache.ts   # LRU-/TTL-Medien-Cache (max. 25 Dateien / 15 MB / 14 Tage)
+│   │   ├── platformStorage.ts # Hydratisierter AsyncStorage-/Web-Storage-Adapter
+│   │   ├── roomParser.ts   # Raum-Parsing-Orchestrator & Semester-Zuordnung
+│   │   └── semesterConfig.ts  # Automatische & konfigurierbare Semester-Stichtage
+│   ├── types.ts            # Server-API-Typen & Fehlercode-Referenz (ERROR_CODES)
+│   └── App.tsx             # Root-Shell (SafeAreaProvider, Desktop-Format-Hinweis, Screen-Router)
 ├── app.json          # Expo-Konfiguration (Permissions für Kamera & Galerie, Icons)
 ├── babel.config.js   # Babel-Preset für Expo
 ├── index.ts          # React-Native-Einstiegspunkt (registerRootComponent)

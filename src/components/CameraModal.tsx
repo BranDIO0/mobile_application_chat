@@ -1,38 +1,15 @@
 import { useCallback, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  Image,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { CameraView, useCameraPermissions, type CameraType } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import {
-  Camera,
-  CameraOff,
-  ImagePlus,
-  RotateCcw,
-  SendHorizontal,
-  SwitchCamera,
-  Trash2,
-  X,
-} from 'lucide-react-native';
+import { Camera, CameraOff, ImagePlus, SwitchCamera, X } from 'lucide-react-native';
 import { formatFileSize } from '../utils/roomParser';
 import { uriToBase64DataUrl, type SelectedAttachment } from '../utils/fileToBase64';
 import { useTheme } from '../theme/theme';
+import { CameraPreview, type CapturedPhoto } from './camera/CameraPreview';
 
-export interface CapturedPhoto {
-  attachment: SelectedAttachment;
-  previewUri: string;
-  sizeLabel: string;
-}
+export type { CapturedPhoto } from './camera/CameraPreview';
 
 interface CameraModalProps {
   visible: boolean;
@@ -45,7 +22,7 @@ interface CameraModalProps {
  * React Native direct camera capture modal using `expo-camera` + `expo-image-picker`:
  * - Live camera viewfinder with front/rear camera toggle
  * - Permission request flow & clear error fallback to gallery
- * - Photo preview before sending with optional caption text, retake/discard, and send
+ * - Delegates photo preview, caption input, and send/retake/discard controls to `CameraPreview`
  */
 export function CameraModal({
   visible,
@@ -184,130 +161,91 @@ export function CameraModal({
             )}
           </View>
 
-          {/* Main Stage */}
-          <View style={styles.stage}>
-            {captured ? (
-              <View style={styles.previewWrap}>
-                <Image
-                  source={{ uri: captured.previewUri }}
-                  style={styles.previewImg}
-                  resizeMode="contain"
-                />
-                <View style={styles.previewMetaBadge}>
-                  <Text style={styles.previewMetaText} numberOfLines={1}>
-                    {captured.attachment.name} · {captured.sizeLabel}
-                  </Text>
-                </View>
-              </View>
-            ) : !hasPermission ? (
-              <View style={styles.errorBox}>
-                <CameraOff size={42} color="#f87171" />
-                <Text style={[styles.errorTitle, { fontSize: fs(16) }]}>
-                  Kamerazugriff benötigt
-                </Text>
-                <Text style={[styles.errorText, { fontSize: fs(13) }]}>
-                  {errorMsg ??
-                    'Bitte erlaube den Kamerazugriff, um Fotos direkt im Chat aufzunehmen, oder wähle alternativ ein Bild aus deiner Galerie.'}
-                </Text>
-                <View style={styles.errorActions}>
-                  <Pressable
-                    onPress={() => void requestPermission()}
-                    style={[styles.primaryActionBtn, { backgroundColor: colors.red }]}
-                  >
-                    <Camera size={17} color="#ffffff" />
-                    <Text style={styles.actionBtnText}>Kamera erlauben</Text>
-                  </Pressable>
-                  <Pressable onPress={() => void handlePickFromGallery()} style={styles.secondaryActionBtn}>
-                    <ImagePlus size={17} color="#ffffff" />
-                    <Text style={styles.actionBtnText}>Aus Galerie wählen</Text>
-                  </Pressable>
-                </View>
-              </View>
-            ) : (
-              <View style={{ flex: 1, width: '100%' }}>
-                <CameraView ref={cameraRef} style={{ flex: 1 }} facing={facing} />
-                {errorMsg ? (
-                  <View style={styles.inlineErrorPill}>
-                    <Text style={{ color: '#fecaca', fontSize: 12, textAlign: 'center' }}>
-                      {errorMsg}
-                    </Text>
-                  </View>
-                ) : null}
-              </View>
-            )}
-          </View>
-
-          {/* Controls */}
           {captured ? (
-            <View style={styles.previewControls}>
-              <TextInput
-                value={caption}
-                onChangeText={setCaption}
-                placeholder="Bildunterschrift hinzufügen (optional)…"
-                placeholderTextColor="#94a3b8"
-                editable={!busy}
-                style={[styles.captionInput, { fontSize: fs(14) }]}
-              />
-              <View style={styles.previewActionRow}>
-                <Pressable
-                  disabled={busy}
-                  onPress={() => {
-                    setCaptured(null);
-                    setCaption('');
-                  }}
-                  style={styles.retakeBtn}
-                >
-                  <RotateCcw size={16} color="#e2e8f0" />
-                  <Text style={styles.retakeText}>Neu</Text>
+            <CameraPreview
+              captured={captured}
+              caption={caption}
+              busy={busy}
+              onCaptionChange={setCaption}
+              onRetake={() => {
+                setCaptured(null);
+                setCaption('');
+              }}
+              onDiscard={resetAndClose}
+              onSend={() => void handleSend()}
+            />
+          ) : (
+            <>
+              <View style={styles.stage}>
+                {!hasPermission ? (
+                  <View style={styles.errorBox}>
+                    <CameraOff size={42} color="#f87171" />
+                    <Text style={[styles.errorTitle, { fontSize: fs(16) }]}>
+                      Kamerazugriff benötigt
+                    </Text>
+                    <Text style={[styles.errorText, { fontSize: fs(13) }]}>
+                      {errorMsg ??
+                        'Bitte erlaube den Kamerazugriff, um Fotos direkt im Chat aufzunehmen, oder wähle alternativ ein Bild aus deiner Galerie.'}
+                    </Text>
+                    <View style={styles.errorActions}>
+                      <Pressable
+                        onPress={() => void requestPermission()}
+                        style={[styles.primaryActionBtn, { backgroundColor: colors.red }]}
+                      >
+                        <Camera size={17} color="#ffffff" />
+                        <Text style={styles.actionBtnText}>Kamera erlauben</Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={() => void handlePickFromGallery()}
+                        style={styles.secondaryActionBtn}
+                      >
+                        <ImagePlus size={17} color="#ffffff" />
+                        <Text style={styles.actionBtnText}>Aus Galerie wählen</Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                ) : (
+                  <View style={{ flex: 1, width: '100%' }}>
+                    <CameraView ref={cameraRef} style={{ flex: 1 }} facing={facing} />
+                    {errorMsg ? (
+                      <View style={styles.inlineErrorPill}>
+                        <Text style={{ color: '#fecaca', fontSize: 12, textAlign: 'center' }}>
+                          {errorMsg}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+                )}
+              </View>
+
+              <View style={styles.captureControls}>
+                <Pressable onPress={() => void handlePickFromGallery()} style={styles.sideCtrlBtn}>
+                  <ImagePlus size={22} color="#ffffff" />
+                  <Text style={styles.sideCtrlText}>Galerie</Text>
                 </Pressable>
-                <Pressable disabled={busy} onPress={resetAndClose} style={styles.discardBtn}>
-                  <Trash2 size={16} color="#fca5a5" />
-                  <Text style={styles.discardText}>Verwerfen</Text>
-                </Pressable>
+
                 <Pressable
-                  disabled={busy}
-                  onPress={() => void handleSend()}
-                  style={[styles.sendPhotoBtn, { backgroundColor: colors.red }]}
+                  disabled={!hasPermission || busy}
+                  onPress={() => void handleCapture()}
+                  accessibilityLabel="Auslösen"
+                  style={({ pressed }) => [
+                    styles.shutterOuter,
+                    { opacity: !hasPermission || busy ? 0.45 : pressed ? 0.8 : 1 },
+                  ]}
                 >
-                  {busy ? (
-                    <ActivityIndicator size="small" color="#ffffff" />
-                  ) : (
-                    <>
-                      <SendHorizontal size={17} color="#ffffff" />
-                      <Text style={styles.sendPhotoText}>Senden</Text>
-                    </>
-                  )}
+                  <View style={styles.shutterInner} />
+                </Pressable>
+
+                <Pressable
+                  disabled={!hasPermission}
+                  onPress={() => setFacing((f) => (f === 'back' ? 'front' : 'back'))}
+                  style={[styles.sideCtrlBtn, { opacity: hasPermission ? 1 : 0.45 }]}
+                >
+                  <SwitchCamera size={22} color="#ffffff" />
+                  <Text style={styles.sideCtrlText}>Drehen</Text>
                 </Pressable>
               </View>
-            </View>
-          ) : (
-            <View style={styles.captureControls}>
-              <Pressable onPress={() => void handlePickFromGallery()} style={styles.sideCtrlBtn}>
-                <ImagePlus size={22} color="#ffffff" />
-                <Text style={styles.sideCtrlText}>Galerie</Text>
-              </Pressable>
-
-              <Pressable
-                disabled={!hasPermission || busy}
-                onPress={() => void handleCapture()}
-                accessibilityLabel="Auslösen"
-                style={({ pressed }) => [
-                  styles.shutterOuter,
-                  { opacity: !hasPermission || busy ? 0.45 : pressed ? 0.8 : 1 },
-                ]}
-              >
-                <View style={styles.shutterInner} />
-              </Pressable>
-
-              <Pressable
-                disabled={!hasPermission}
-                onPress={() => setFacing((f) => (f === 'back' ? 'front' : 'back'))}
-                style={[styles.sideCtrlBtn, { opacity: hasPermission ? 1 : 0.45 }]}
-              >
-                <SwitchCamera size={22} color="#ffffff" />
-                <Text style={styles.sideCtrlText}>Drehen</Text>
-              </Pressable>
-            </View>
+            </>
           )}
         </KeyboardAvoidingView>
       </SafeAreaView>
@@ -350,30 +288,6 @@ const styles = StyleSheet.create({
     backgroundColor: '#000000',
     justifyContent: 'center',
     alignItems: 'center',
-  },
-  previewWrap: {
-    flex: 1,
-    width: '100%',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  previewImg: {
-    width: '100%',
-    height: '100%',
-  },
-  previewMetaBadge: {
-    position: 'absolute',
-    bottom: 12,
-    backgroundColor: 'rgba(0,0,0,0.68)',
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    borderRadius: 9999,
-    maxWidth: '90%',
-  },
-  previewMetaText: {
-    color: '#e2e8f0',
-    fontSize: 11.5,
-    fontWeight: '600',
   },
   errorBox: {
     padding: 24,
@@ -461,68 +375,5 @@ const styles = StyleSheet.create({
     height: 54,
     borderRadius: 27,
     backgroundColor: '#ffffff',
-  },
-  previewControls: {
-    padding: 14,
-    gap: 10,
-    backgroundColor: '#0f172a',
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: 'rgba(255,255,255,0.12)',
-  },
-  captionInput: {
-    backgroundColor: 'rgba(255,255,255,0.1)',
-    color: '#ffffff',
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.18)',
-  },
-  previewActionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  retakeBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 12,
-    paddingVertical: 11,
-    borderRadius: 10,
-    backgroundColor: 'rgba(255,255,255,0.12)',
-  },
-  retakeText: {
-    color: '#e2e8f0',
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  discardBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 12,
-    paddingVertical: 11,
-    borderRadius: 10,
-    backgroundColor: 'rgba(227, 0, 57, 0.2)',
-  },
-  discardText: {
-    color: '#fca5a5',
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  sendPhotoBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 11,
-    borderRadius: 10,
-  },
-  sendPhotoText: {
-    color: '#ffffff',
-    fontSize: 14,
-    fontWeight: '700',
   },
 });
