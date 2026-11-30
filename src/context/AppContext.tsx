@@ -25,6 +25,7 @@ function useAppState() {
     token: auth.token,
     isSessionReady: auth.isSessionReady,
     userId: auth.userId,
+    userRole: auth.userRole,
     displayName: auth.displayName,
     setDisplayName: auth.setDisplayName,
     serverMode: auth.serverMode,

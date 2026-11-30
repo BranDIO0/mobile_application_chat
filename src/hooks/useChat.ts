@@ -17,6 +17,7 @@ import {
   type ScreenId,
 } from '../data/catalog';
 import type { ChatRoom, UserProfile } from '../types';
+import type { UserRole } from './useAuth';
 import { fileToBase64 } from '../utils/fileToBase64';
 import {
   buildStorageScopeKey,
@@ -294,6 +295,7 @@ export interface UseChatOptions {
   token: string | null;
   isSessionReady: boolean;
   userId: string;
+  userRole: UserRole;
   displayName: string;
   setDisplayName: (name: string) => void;
   serverMode: ServerMode;
@@ -319,6 +321,7 @@ export function useChat({
   token,
   isSessionReady,
   userId,
+  userRole,
   displayName,
   setDisplayName,
   serverMode,
@@ -684,14 +687,21 @@ export function useChat({
 
       setChannels((prev) => {
         const msgMap = new Map(prev.map((c) => [c.id, c.messages]));
+        const ownerMap = new Map(prev.map((c) => [c.id, c.isOwner]));
         const joinedRooms = rawRooms.filter(
           (r) =>
             isRoomJoinedByUser(r, userId) ||
             localChannelsRef.current.has(String(r.chatid)),
         );
-        const parsed = joinedRooms.map((r) =>
-          parseChatRoom(r, msgMap.get(String(r.chatid)) ?? [], syncedMods),
-        );
+        const parsed: Channel[] = joinedRooms.map((r) => {
+          const idStr = String(r.chatid);
+          const localCh = localChannelsRef.current.get(idStr);
+          const ch = parseChatRoom(r, msgMap.get(idStr) ?? [], syncedMods, userId);
+          return {
+            ...ch,
+            isOwner: Boolean(ch.isOwner || localCh?.isOwner || ownerMap.get(idStr)),
+          };
+        });
         // Preserve locally created/joined channels even if the server's getchats response is delayed
         for (const [localId, localCh] of localChannelsRef.current.entries()) {
           if (!parsed.some((c) => c.id === localId)) {
@@ -1317,6 +1327,72 @@ export function useChat({
     [channels, navigate, setActiveChannelId, setCollapsed],
   );
 
+  // ── Role Permissions & Cascading Module Deletion (AC 1, AC 3, AC 4, AC 5) ──
+  const canCreateModule = userRole === 'admin' || userRole === 'dozent';
+
+  const isChannelOwnedByUser = useCallback(
+    (c?: Channel): boolean => {
+      if (!c || c.chatid === 0) return false;
+      if (c.isOwner || localChannelsRef.current.get(c.id)?.isOwner) return true;
+      if (c.moduleId) {
+        const mod = modules.find((m) => m.id === c.moduleId) ?? localModulesRef.current.get(c.moduleId);
+        if (mod?.isOwner) return true;
+      }
+      // In Mockup mode, rooms 2 and 6 act as user-created rooms for demo purposes
+      if (isMockModeEnabled() && (c.chatid === 2 || c.chatid === 6)) return true;
+      if (isMockModeEnabled() && userRole === 'dozent' && c.moduleId === 'mathe1') return true;
+      return false;
+    },
+    [modules, userRole],
+  );
+
+  const canDeleteChannel = useCallback(
+    (c?: Channel): boolean => {
+      if (!c || c.chatid === 0) return false;
+      // Admin can delete all rooms and modules
+      if (userRole === 'admin') return true;
+      const isMainModuleRoom =
+        Boolean(c.moduleId) &&
+        (c.subtype === 'main' ||
+          c.name.toLowerCase() === 'hauptkanal' ||
+          /[:_]MAIN$/i.test(c.rawName));
+
+      if (userRole === 'dozent') {
+        // Dozent can delete own modules and own rooms
+        return isChannelOwnedByUser(c);
+      }
+      // Student ('student') can never delete module main channels, only their own created rooms
+      if (isMainModuleRoom) return false;
+      return isChannelOwnedByUser(c);
+    },
+    [userRole, isChannelOwnedByUser],
+  );
+
+  /**
+   * AC 5: Finds all subrooms (both joined channels and server rooms) belonging to a module
+   * so deleting a module never leaves orphaned subrooms ("dead data") behind.
+   */
+  const getModuleSubchannels = useCallback(
+    (moduleId?: string): Array<{ id: string; chatid: number; name: string }> => {
+      if (!moduleId) return [];
+      const byId = new Map<number, { id: string; chatid: number; name: string }>();
+
+      for (const c of channels) {
+        if (c.moduleId === moduleId && c.subtype !== 'main') {
+          byId.set(c.chatid, { id: c.id, chatid: c.chatid, name: c.name });
+        }
+      }
+      for (const r of serverRooms) {
+        const parsed = parseChatRoom(r, [], modules, userId);
+        if (parsed.moduleId === moduleId && parsed.subtype !== 'main' && !byId.has(parsed.chatid)) {
+          byId.set(parsed.chatid, { id: parsed.id, chatid: parsed.chatid, name: parsed.name });
+        }
+      }
+      return Array.from(byId.values());
+    },
+    [channels, serverRooms, modules, userId],
+  );
+
   const leaveChannel = async (chId: string) => {
     const target = channel(chId);
     if (!target || !token) return;
@@ -1335,19 +1411,62 @@ export function useChat({
     }
   };
 
+  /**
+   * AC 4 & AC 5: Deletes a room or an entire module.
+   * When deleting a module's main channel, all associated subrooms are deleted FIRST
+   * to prevent orphaned subrooms ("tote Daten") on the server.
+   */
   const deleteChannel = async (chId: string) => {
     const target = channel(chId);
     if (!target || !token) return;
+    if (!canDeleteChannel(target)) {
+      toast('Keine Berechtigung zum Löschen dieses Raums');
+      return;
+    }
+
+    const isMainModuleRoom =
+      Boolean(target.moduleId) &&
+      (target.subtype === 'main' ||
+        target.name.toLowerCase() === 'hauptkanal' ||
+        /[:_]MAIN$/i.test(target.rawName));
+
     try {
-      await chatApi.deleteChat(token, target.chatid);
-      localChannelsRef.current.delete(chId);
-      if (target.moduleId && target.subtype === 'main') {
-        localModulesRef.current.delete(target.moduleId);
+      if (isMainModuleRoom && target.moduleId) {
+        const modId = target.moduleId;
+        const modObj = modules.find((m) => m.id === modId);
+        const subrooms = getModuleSubchannels(modId);
+
+        // AC 5: Delete all subrooms first; abort if any subroom cannot be deleted
+        for (const sub of subrooms) {
+          if (sub.chatid === target.chatid) continue;
+          await chatApi.deleteChat(token, sub.chatid);
+          localChannelsRef.current.delete(sub.id);
+        }
+
+        // Now delete the module's main room
+        await chatApi.deleteChat(token, target.chatid);
+        localChannelsRef.current.delete(chId);
+        localModulesRef.current.delete(modId);
+
+        const deletedIds = new Set([chId, ...subrooms.map((s) => s.id)]);
+        setChannels((cs) => cs.filter((c) => !deletedIds.has(c.id) && c.moduleId !== modId));
+        setModules((ms) =>
+          ms.map((m) => (m.id === modId ? { ...m, joined: false, participants: 0 } : m)),
+        );
+
+        toast(
+          subrooms.length > 0
+            ? `Modul „${modObj?.short ?? target.name}“ inkl. ${subrooms.length} Unterraum/Unterräumen gelöscht`
+            : `Modul „${modObj?.short ?? target.name}“ gelöscht`,
+        );
+      } else {
+        await chatApi.deleteChat(token, target.chatid);
+        localChannelsRef.current.delete(chId);
+        setChannels((cs) => cs.filter((c) => c.id !== chId));
+        toast(`${target.name} gelöscht`);
       }
-      setChannels((cs) => cs.filter((c) => c.id !== chId));
-      toast(`${target.name} gelöscht`);
       back();
-      reloadRooms();
+      void reloadRooms();
     } catch (e) {
       toast(formatError(e));
     }
@@ -1381,6 +1500,7 @@ export function useChat({
       participants: 1,
       category: category || CATEGORIES[0]!,
       joined: true,
+      isOwner: true,
     };
 
     const rawName = buildModuleMainRoomName(newMod);
@@ -1415,6 +1535,7 @@ export function useChat({
         subtype: 'main',
         members: 1,
         visibility: 'public',
+        isOwner: true,
         messages: [],
       };
       localChannelsRef.current.set(newId, mainChannel);
@@ -1456,6 +1577,7 @@ export function useChat({
         subtype,
         members: 1,
         visibility: 'public',
+        isOwner: true,
         messages: [],
       };
       localChannelsRef.current.set(newId, optimistic);
@@ -1489,6 +1611,7 @@ export function useChat({
         icon,
         members: 1,
         visibility: 'public',
+        isOwner: true,
         messages: [],
       };
       localChannelsRef.current.set(newId, optimistic);
@@ -1831,6 +1954,10 @@ export function useChat({
     openChannel,
     leaveChannel,
     deleteChannel,
+    canCreateModule,
+    canDeleteChannel,
+    isChannelOwnedByUser,
+    getModuleSubchannels,
     createModule,
     createSubgroup,
     createCustomGroup,

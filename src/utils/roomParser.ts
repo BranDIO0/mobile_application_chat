@@ -133,6 +133,16 @@ export function createDynamicModuleFromToken(modToken: string, joined = true): M
   };
 }
 
+export function isRoomOwnedByUser(r: ChatRoom, currentUserId?: string): boolean {
+  if (Number(r.chatid) === 0) return false;
+  if (r.role && r.role.toLowerCase() === 'owner') return true;
+  const uid = currentUserId?.trim().toLowerCase();
+  if (uid && r.owner && !Array.isArray(r.owner)) {
+    return r.owner.userid?.toLowerCase() === uid;
+  }
+  return false;
+}
+
 export function isRoomJoinedByUser(r: ChatRoom, currentUserId?: string): boolean {
   if (Number(r.chatid) === 0) return true;
   if (typeof r.joined === 'boolean') return r.joined;
@@ -222,11 +232,13 @@ export function parseChatRoom(
   room: ChatRoom,
   existingMessages: Channel['messages'] = [],
   modules: Module[] = INITIAL_MODULES,
+  currentUserId?: string,
 ): Channel {
   const rawName = String(room.chatname ?? `Chat #${room.chatid}`).trim();
   const chatid = Number(room.chatid);
   const id = String(chatid);
   const participantCount = Array.isArray(room.participants) ? room.participants.length : undefined;
+  const isOwner = isRoomOwnedByUser(room, currentUserId);
 
   const modMatch = rawName.match(MOD_REGEX);
   if (modMatch && modMatch.groups) {
@@ -283,6 +295,7 @@ export function parseChatRoom(
       members,
       archived,
       visibility: room.visibility,
+      isOwner,
       messages: existingMessages,
     };
   }
@@ -304,6 +317,7 @@ export function parseChatRoom(
       members: participantCount ?? 1,
       archived,
       visibility: room.visibility,
+      isOwner,
       messages: existingMessages,
     };
   }
@@ -318,6 +332,7 @@ export function parseChatRoom(
     members: participantCount ?? 1,
     archived: false,
     visibility: room.visibility,
+    isOwner,
     messages: existingMessages,
   };
 }

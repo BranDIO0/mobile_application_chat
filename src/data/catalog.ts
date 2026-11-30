@@ -62,6 +62,7 @@ export type Channel = {
   members: number;
   archived?: boolean;
   visibility?: 'public' | 'private';
+  isOwner?: boolean;
   messages: Msg[];
 };
 
@@ -76,6 +77,7 @@ export type Module = {
   category: string;
   joined: boolean;
   slug: string;
+  isOwner?: boolean;
 };
 
 export type Invitation = {
