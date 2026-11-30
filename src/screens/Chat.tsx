@@ -9,7 +9,10 @@ import {
   FolderKanban,
   Hash,
   LogOut,
+  PauseCircle,
   Plus,
+  Radio,
+  RefreshCw,
   Trash2,
   UserPlus,
   Users,
@@ -455,7 +458,15 @@ function ChatActionConfirm({ action, channelName, onConfirm, onClose }: {
 export function ChatView() {
   const { navigate, setSubgroupModal, toast } = useUI();
   const { mockMode } = useAuthContext();
-  const { activeChannel: ch, moduleOf, leaveChannel, deleteChannel } = useServerState();
+  const {
+    activeChannel: ch,
+    moduleOf,
+    leaveChannel,
+    deleteChannel,
+    pollingMode,
+    isSyncing,
+    lastSyncedAt,
+  } = useServerState();
   const mod = moduleOf(ch);
   const [menu, setMenu] = useState(false);
   const [confirmation, setConfirmation] = useState<{ action: 'leave' | 'delete'; id: string; name: string } | null>(null);
@@ -479,12 +490,43 @@ export function ChatView() {
     </button>
   );
 
+  const syncTitle =
+    pollingMode === 'paused'
+      ? 'Polling pausiert (Tab im Hintergrund)'
+      : `Live-Polling aktiv (2,5s)${lastSyncedAt ? ` · Zuletzt ${lastSyncedAt}` : ''}`;
+
   return (
     <>
       <SubHeader
         tone="chat"
         title={ch.name}
-        sub={`${mod ? `${mod.short} · WS26` : 'Eigene Gruppe'} · #${ch.chatid} · ${ch.members} Teiln.`}
+        sub={
+          <span className="chat-sub-row">
+            <span>{`${mod ? `${mod.short} · WS26` : 'Eigene Gruppe'} · #${ch.chatid} · ${ch.members} Teiln.`}</span>
+            <span
+              className={`sync-pill ${pollingMode === 'paused' ? 'paused' : 'live'}`}
+              title={syncTitle}
+              aria-label={syncTitle}
+            >
+              {pollingMode === 'paused' ? (
+                <>
+                  <PauseCircle size={11} strokeWidth={2.5} />
+                  <span>Pausiert</span>
+                </>
+              ) : isSyncing ? (
+                <>
+                  <RefreshCw size={11} strokeWidth={2.5} className="spin-icon" />
+                  <span>Live</span>
+                </>
+              ) : (
+                <>
+                  <Radio size={11} strokeWidth={2.5} />
+                  <span>Live</span>
+                </>
+              )}
+            </span>
+          </span>
+        }
       >
         <button className="icon-btn" aria-label="Mitglieder" onClick={() => navigate('invite')}>
           <UserPlus size={22} />

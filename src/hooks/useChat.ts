@@ -33,8 +33,11 @@ import {
 
 export type Member = { id: string; role: string; hash?: string };
 export type InviteState = { pending: string[]; members: Member[] };
+export type PollingMode = 'chat-fast' | 'list-slow' | 'paused';
 
-const POLL_INTERVAL_MS = 3000;
+/** AC 2: Adaptive polling intervals (fast in open chat, slower in general chat list). */
+export const CHAT_POLL_INTERVAL_MS = 2500;
+export const LIST_POLL_INTERVAL_MS = 10000;
 
 function formatNowTime(): string {
   const d = new Date();
@@ -272,6 +275,31 @@ export function useChat({
     isMockModeEnabled() ? MOCK_INITIAL_NOTIFS : [],
   );
 
+  // AC 2: Track foreground visibility & adaptive polling status
+  const [isForeground, setIsForeground] = useState<boolean>(() =>
+    typeof document !== 'undefined' ? !document.hidden : true,
+  );
+  const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      setIsForeground(!document.hidden);
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, []);
+
+  const currentPollIntervalMs =
+    screen === 'chat' ? CHAT_POLL_INTERVAL_MS : LIST_POLL_INTERVAL_MS;
+  const pollingMode: PollingMode = !isForeground
+    ? 'paused'
+    : screen === 'chat'
+      ? 'chat-fast'
+      : 'list-slow';
+
   /** Resets cached server state when switching between Live, Backup, and Mock server modes. */
   const resetServerStateForMode = useCallback((mode: ServerMode) => {
     const useMock = mode === 'mock';
@@ -469,17 +497,23 @@ export function useChat({
     }
   }, [channels]);
 
-  // ── Load & Poll Messages (getmessages) sequentially without overlapping (AC 1 & AC 3) ──
+  // ── Load & Poll Messages (getmessages) sequentially without overlapping (AC 1, AC 2, AC 3) ──
   const pollMessagesNow = useRef<() => Promise<void>>(async () => {});
   const activeChatId = activeChannel.chatid;
+  const isChatScreenOpen = screen === 'chat';
 
   useEffect(() => {
     if (!token || !isSessionReady) return;
+    // AC 2: Pause polling automatically when the app/tab is in the background
+    if (!isForeground) return;
+
     const targetChatId = activeChatId;
     const targetIdStr = String(targetChatId);
+    const intervalMs = isChatScreenOpen ? CHAT_POLL_INTERVAL_MS : LIST_POLL_INTERVAL_MS;
     let cancelled = false;
     let inFlight = false;
     let timerId: number | null = null;
+    let listTickCounter = 0;
 
     const clearScheduledTimer = () => {
       if (timerId !== null) {
@@ -489,18 +523,19 @@ export function useChat({
     };
 
     const scheduleNext = () => {
-      if (cancelled) return;
+      if (cancelled || document.hidden) return;
       clearScheduledTimer();
       timerId = window.setTimeout(() => {
         void poll();
-      }, POLL_INTERVAL_MS);
+      }, intervalMs);
     };
 
     const poll = async () => {
-      if (cancelled || !token || !isSessionReady) return;
+      if (cancelled || !token || !isSessionReady || document.hidden) return;
       // AC 3: Prevent overlapping requests if a poll or manual refresh is already in flight
       if (inFlight) return;
       inFlight = true;
+      setIsSyncing(true);
       clearScheduledTimer();
 
       try {
@@ -524,10 +559,23 @@ export function useChat({
             }),
           );
         }
+
+        // AC 2: When on the general chat list / invitations screen, also keep rooms & invites updated
+        if (!isChatScreenOpen) {
+          listTickCounter += 1;
+          if (listTickCounter % 2 === 1) {
+            await reloadRooms();
+          }
+        }
+
+        setLastSyncedAt(formatNowTime());
       } catch {
         // Error backoff will be expanded in AP 4
       } finally {
         inFlight = false;
+        if (!cancelled) {
+          setIsSyncing(false);
+        }
         // AC 3: Schedule the next poll ONLY after the current request has completed
         scheduleNext();
       }
@@ -540,7 +588,7 @@ export function useChat({
       cancelled = true;
       clearScheduledTimer();
     };
-  }, [token, isSessionReady, userId, activeChatId]);
+  }, [token, isSessionReady, userId, activeChatId, isForeground, isChatScreenOpen, reloadRooms]);
 
   const archivedChatId = channels.find((c) => c.archived)?.chatid;
 
@@ -1245,5 +1293,11 @@ export function useChat({
     setNotifs,
     markAllRead,
     openNotif,
+    // Adaptive polling state (AC 2)
+    isForeground,
+    isSyncing,
+    lastSyncedAt,
+    pollingMode,
+    currentPollIntervalMs,
   };
 }

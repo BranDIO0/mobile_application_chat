@@ -136,6 +136,33 @@ button:not(:disabled), [role='button'] { cursor: pointer; }
 .sub-header.chat-header { border-bottom-color: var(--navy-line); }
 .chat-header .title, .chat-header .icon-btn { color: #fff; }
 .chat-header .sub { color: #c8d9e7; }
+.chat-sub-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+.sync-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 9999px;
+  line-height: 1.3;
+  flex-shrink: 0;
+}
+.sync-pill.live {
+  background: rgba(16, 185, 129, 0.22);
+  color: #6ee7b7;
+  border: 1px solid rgba(52, 211, 153, 0.35);
+}
+.sync-pill.paused {
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--g300);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+}
 .chat-header .icon-btn:hover { background: rgba(255, 255, 255, 0.12); }
 .chat-header .icon-btn:focus-visible { outline-color: #fff; }
 .text-btn { border: none; background: none; font-size: 14px; font-weight: 600; color: var(--navy); padding: 6px 6px; flex-shrink: 0; }
