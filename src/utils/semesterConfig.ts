@@ -140,3 +140,31 @@ export function formatSemesterLabel(semCode: string, short = false): string {
   }
   return short ? `SS ${yyStr}` : `SS 20${yyStr}`;
 }
+
+/**
+ * Formats a full section heading for the Archive tab bundling all archived chats of a semester/year,
+ * e.g. 'WS26' -> 'WS 26/27 — Wintersemester 2026/27' and 'SS25' -> 'SS 2025 — Sommersemester 2025'.
+ */
+export function formatSemesterHeading(semCode: string): string {
+  const clean = semCode.trim().toUpperCase();
+  const match = clean.match(/^(?<kind>SS|WS)(?<yy>\d{2})$/);
+  if (!match || !match.groups) return `Archiv ${clean}`;
+  const kind = match.groups.kind;
+  const yy = Number(match.groups.yy);
+  const yyStr = String(yy).padStart(2, '0');
+  if (kind === 'WS') {
+    const nextYy = String((yy + 1) % 100).padStart(2, '0');
+    return `WS ${yyStr}/${nextYy} — Wintersemester 20${yyStr}/${nextYy}`;
+  }
+  return `SS 20${yyStr} — Sommersemester 20${yyStr}`;
+}
+
+/** Numeric sort key so newer semesters appear above older ones (e.g. WS26 > SS26 > WS25 > SS25). */
+export function getSemesterSortKey(semCode: string): number {
+  const clean = semCode.trim().toUpperCase();
+  const match = clean.match(/^(?<kind>SS|WS)(?<yy>\d{2})$/);
+  if (!match || !match.groups) return 0;
+  const yy = Number(match.groups.yy);
+  const termOrder = match.groups.kind === 'WS' ? 2 : 1;
+  return yy * 10 + termOrder;
+}

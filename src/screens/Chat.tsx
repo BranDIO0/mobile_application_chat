@@ -30,7 +30,11 @@ import type { Channel } from '../data/catalog';
 import { CATEGORIES, slugifyName } from '../data/catalog';
 import { useAuthContext, useServerState, useUI } from '../context/AppContext';
 import { buildModuleMainRoomName, buildSubgroupRoomName } from '../utils/roomParser';
-import { formatSemesterLabel } from '../utils/semesterConfig';
+import {
+  formatSemesterHeading,
+  formatSemesterLabel,
+  getSemesterSortKey,
+} from '../utils/semesterConfig';
 
 function renderChannelIcon(c: Channel) {
   if (c.archived) {
@@ -256,21 +260,52 @@ export function Chats() {
   const custom = channels.filter((c) => !c.moduleId && !c.archived);
   const archived = channels.filter((c) => c.archived);
 
-  // AC 3 & AC 4: Group archived channels by their original module + semester (e.g. "Mathe 1 (SS 25)" or "Mathe 1 (WS 26/27)")
-  const archivedGroupsMap = new Map<string, { id: string; title: string; items: Channel[] }>();
+  // Bundle all archived channels first by Semester/Year (e.g. "WS 26/27 — Wintersemester 2026/27", "SS 2025 — Sommersemester 2025")
+  // and beneath each semester heading group by module (Main Channel + nested subrooms)
+  const semesterBucketsMap = new Map<
+    string,
+    {
+      semCode: string;
+      heading: string;
+      sortKey: number;
+      totalRooms: number;
+      modulesMap: Map<string, { id: string; title: string; items: Channel[] }>;
+    }
+  >();
+
   for (const ch of archived) {
-    const grpId = ch.archivedModuleId ?? `arch_${ch.semesterCode ?? 'OLD'}_${ch.id}`;
-    const grpTitle =
-      ch.archivedModuleTitle ??
-      `${ch.name} (${formatSemesterLabel(ch.semesterCode ?? 'SS25')})`;
-    const existing = archivedGroupsMap.get(grpId);
-    if (existing) {
-      existing.items.push(ch);
+    const semCode = (ch.semesterCode ?? 'SS25').toUpperCase();
+    let bucket = semesterBucketsMap.get(semCode);
+    if (!bucket) {
+      bucket = {
+        semCode,
+        heading: formatSemesterHeading(semCode),
+        sortKey: getSemesterSortKey(semCode),
+        totalRooms: 0,
+        modulesMap: new Map(),
+      };
+      semesterBucketsMap.set(semCode, bucket);
+    }
+    bucket.totalRooms += 1;
+
+    const grpId = ch.archivedModuleId ?? `arch_${semCode}_${ch.id}`;
+    const rawModTitle = (ch.archivedModuleTitle ?? ch.name).replace(/\s*\((?:WS|SS)[^)]+\)\s*$/i, '');
+    const existingMod = bucket.modulesMap.get(grpId);
+    if (existingMod) {
+      existingMod.items.push(ch);
     } else {
-      archivedGroupsMap.set(grpId, { id: grpId, title: grpTitle, items: [ch] });
+      bucket.modulesMap.set(grpId, { id: grpId, title: rawModTitle, items: [ch] });
     }
   }
-  const archivedGroups = Array.from(archivedGroupsMap.values());
+
+  const archivedSemesterSections = Array.from(semesterBucketsMap.values())
+    .sort((a, b) => b.sortKey - a.sortKey)
+    .map((b) => ({
+      semCode: b.semCode,
+      heading: b.heading,
+      totalRooms: b.totalRooms,
+      groups: Array.from(b.modulesMap.values()),
+    }));
 
   const ws26Count = joined.length;
   const customCount = custom.length;
@@ -452,9 +487,20 @@ export function Chats() {
 
         {tab === 'archive' && (
           <>
-            {archivedGroups.length > 0 ? (
-              archivedGroups.map((grp) => (
-                <TreeGroup key={grp.id} id={grp.id} title={grp.title} items={grp.items} muted />
+            {archivedSemesterSections.length > 0 ? (
+              archivedSemesterSections.map((sec) => (
+                <div key={sec.semCode} className="archive-semester-section">
+                  <div className="archive-semester-heading">
+                    <span className="archive-semester-title">{sec.heading}</span>
+                    <span className="archive-semester-badge">
+                      {sec.groups.length} {sec.groups.length === 1 ? 'Modul' : 'Module'} · {sec.totalRooms}{' '}
+                      {sec.totalRooms === 1 ? 'Chat' : 'Chats'}
+                    </span>
+                  </div>
+                  {sec.groups.map((grp) => (
+                    <TreeGroup key={grp.id} id={grp.id} title={grp.title} items={grp.items} muted />
+                  ))}
+                </div>
               ))
             ) : (
               <div className="tree-empty-state">

@@ -13,7 +13,7 @@ import {
   type Msg,
 } from '../data/catalog';
 import type { ChatInvite, ChatMessage, ChatRoom } from '../types';
-import { formatSemesterLabel, getActiveSemesterCode } from './semesterConfig';
+import { getActiveSemesterCode } from './semesterConfig';
 
 export const CURRENT_SEMESTER = 'WS26';
 export const MAX_CHATNAME_LENGTH = 30;
@@ -259,7 +259,6 @@ export function parseChatRoom(
     const archived = sem !== activeSem;
     const isMain = kind === 'MAIN' || !subRaw;
     const modDisplayName = matchedMod.short;
-    const semLabel = formatSemesterLabel(sem, true);
 
     const name = isMain ? 'Hauptkanal' : unslugifyName(subRaw);
 
@@ -294,7 +293,7 @@ export function parseChatRoom(
       icon: archived ? '📦' : '💬',
       moduleId: archived ? undefined : matchedMod.id,
       archivedModuleId: archived ? `arch_${sem}_${matchedMod.id}` : undefined,
-      archivedModuleTitle: archived ? `${modDisplayName} (${semLabel})` : undefined,
+      archivedModuleTitle: archived ? modDisplayName : undefined,
       semesterCode: sem,
       subtype,
       members,
@@ -312,7 +311,6 @@ export function parseChatRoom(
     const name = unslugifyName(customMatch.groups.name ?? rawName);
     const lower = name.toLowerCase();
     const subtype: ChannelSubtype = /projekt|project|proj/.test(lower) ? 'project' : 'custom';
-    const semLabel = sem ? formatSemesterLabel(sem, true) : '';
     return {
       id,
       chatid,
@@ -324,7 +322,7 @@ export function parseChatRoom(
       archived,
       semesterCode: sem ?? activeSem,
       archivedModuleId: archived ? `arch_${sem}_custom` : undefined,
-      archivedModuleTitle: archived ? `Eigene Gruppen (${semLabel})` : undefined,
+      archivedModuleTitle: archived ? 'Eigene Gruppen' : undefined,
       visibility: room.visibility,
       isOwner,
       messages: existingMessages,

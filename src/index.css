@@ -309,6 +309,41 @@ button:not(:disabled), [role='button'] { cursor: pointer; }
 .archive-info-pill {
   display: inline-flex; align-items: center; gap: 6px; color: var(--g400); font-size: 12px; font-weight: 500; padding: 4px 0;
 }
+.archive-semester-section {
+  margin-bottom: 6px;
+}
+.archive-semester-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 16px 6px 18px;
+  background: rgba(0, 0, 0, 0.24);
+  border-top: 1px solid var(--navy-line);
+  border-bottom: 1px solid var(--navy-line);
+  color: #cbd5e1;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+}
+.archive-semester-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.archive-semester-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--g300);
+  text-transform: none;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
 
 .tree { flex: 1; overflow-y: auto; background: var(--navy); padding: 4px 0 10px; }
 .tree::-webkit-scrollbar { width: 0; }
