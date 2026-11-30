@@ -56,35 +56,20 @@ interface UseRoomActionsParams {
  * Handles role permission guards (`canCreateModule`, `canDeleteChannel`),
  * cascading module deletion (preventing orphaned subrooms), and room/module CRUD mutations.
  */
-export function useRoomActions({
-  token,
-  userId,
-  userRole,
-  displayName,
-  screen,
-  activeSemesterCode,
-  modules,
-  setModules,
-  channels,
-  setChannels,
-  serverRooms,
-  setServerRooms,
-  setProfiles,
-  setInviteMap,
-  localChannelsRef,
-  localModulesRef,
-  channel,
-  setActiveChannelId,
-  setCollapsed,
-  setSubgroupModal,
-  setModuleModalOpen,
-  navigate,
-  replace,
-  back,
-  markOb,
-  toast,
-  reloadRooms,
-}: UseRoomActionsParams) {
+function isMainRoom(c: Channel): boolean {
+  return (
+    c.subtype === 'main' || c.name.toLowerCase() === 'hauptkanal' || /[:_]MAIN$/i.test(c.rawName)
+  );
+}
+
+export function useRoomActions(params: UseRoomActionsParams) {
+  const {
+    token, userId, userRole, displayName, screen, activeSemesterCode,
+    modules, setModules, channels, setChannels, serverRooms, setServerRooms,
+    setProfiles, setInviteMap, localChannelsRef, localModulesRef, channel,
+    setActiveChannelId, setCollapsed, setSubgroupModal, setModuleModalOpen,
+    navigate, replace, back, markOb, toast, reloadRooms,
+  } = params;
   const openChannel = useCallback(
     (chId: string, push = true) => {
       setActiveChannelId(chId);
@@ -135,11 +120,7 @@ export function useRoomActions({
       return;
     }
 
-    const isMainModuleRoom =
-      Boolean(target.moduleId) &&
-      (target.subtype === 'main' ||
-        target.name.toLowerCase() === 'hauptkanal' ||
-        /[:_]MAIN$/i.test(target.rawName));
+    const isMainModuleRoom = Boolean(target.moduleId) && isMainRoom(target);
 
     try {
       if (isMainModuleRoom && target.moduleId) {
@@ -451,14 +432,7 @@ export function useRoomActions({
 
   const openModuleMain = (moduleId: string) => {
     setCollapsed((prev) => prev.filter((id) => id !== moduleId));
-    const mainCh = channels.find(
-      (c) =>
-        !c.archived &&
-        c.moduleId === moduleId &&
-        (c.subtype === 'main' ||
-          c.name.toLowerCase() === 'hauptkanal' ||
-          /[:_]MAIN$/i.test(c.rawName)),
-    );
+    const mainCh = channels.find((c) => !c.archived && c.moduleId === moduleId && isMainRoom(c));
     if (mainCh) {
       setActiveChannelId(mainCh.id);
       navigate('chat');

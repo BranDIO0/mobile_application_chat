@@ -66,10 +66,6 @@ export async function hydratePlatformStorage(): Promise<void> {
   hydrated = true;
 }
 
-export function isPlatformStorageHydrated(): boolean {
-  return hydrated;
-}
-
 export function getItemSync(key: string): string | null {
   if (memoryStore.has(key)) {
     return memoryStore.get(key) ?? null;
@@ -123,17 +119,6 @@ export function getAllKeysSync(): string[] {
     }
   }
   return Array.from(keys);
-}
-
-export async function getItemAsync(key: string): Promise<string | null> {
-  if (memoryStore.has(key)) return memoryStore.get(key) ?? null;
-  try {
-    const val = await AsyncStorage.getItem(key);
-    if (val !== null) memoryStore.set(key, val);
-    return val;
-  } catch {
-    return null;
-  }
 }
 
 export async function setItemAsync(key: string, value: string): Promise<void> {

@@ -7,10 +7,6 @@ import { emitAppEvent, getItemSync, removeItemSync, setItemSync } from '../utils
 export const DIRECT_LIVE_URL = 'https://www2.hs-esslingen.de/~chkohl/chat';
 export const DIRECT_BACKUP_URL = 'https://api.chat.throin.de';
 
-export const LIVE_BASE_URL = DIRECT_LIVE_URL;
-export const BACKUP_BASE_URL = DIRECT_BACKUP_URL;
-export const BASE_URL = LIVE_BASE_URL;
-
 const ACCESS_TOKEN_KEY = 'hse_chat_access_token';
 const SIMULATE_OFFLINE_KEY = 'hse_chat_simulate_offline';
 

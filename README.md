@@ -124,16 +124,41 @@ Nach dem Prinzip **„Klein anfangen, bei Bedarf wachsen“** ist der gesamte Ap
 │       ├── ADR-002.md                           # ADR 002 v1 (Initial State Management & Polling)
 │       └── ADR-002-v2-state-management-concept.md # ADR 002 v2 (Unified 3-Tier State Concept)
 ├── src/
-│   ├── api/          # HTTP-Client (client.ts), API-Kommandos (chatApi.ts) & Mock-Server (mockServer.ts)
-│   ├── components/   # Layout-Bausteine (Layout.tsx), Expo-Kamera (CameraModal.tsx), Picker (SelectField.tsx)
-│   ├── context/      # Cross-Screen UI-State (UIContext.ts) & Provider-Wiring (AppContext.tsx)
-│   ├── data/         # Initialer Modulkatalog & Domänentypen (catalog.ts)
-│   ├── hooks/        # Auth & Rollen (useAuth.ts) sowie Server-State, Polling & Outbox (useChat.ts)
-│   ├── screens/      # Alle 16 Screens (Auth.tsx, Chat.tsx, Groups.tsx, Account.tsx)
-│   ├── theme/        # HSE-Farb-Tokens, WCAG AAA Hoher Kontrast & Font-Scaling (theme.ts)
-│   ├── utils/        # Storage-Adapter (platformStorage.ts, chatStorage.ts), roomParser.ts, semesterConfig.ts
-│   ├── types.ts      # Server-API-Typen & Fehlercode-Referenz (ERROR_CODES)
-│   └── App.tsx       # Root-Shell (SafeAreaProvider, Desktop-Format-Hinweis, Screen-Router)
+│   ├── api/
+│   │   ├── mock/           # Mock-Seed-Daten (mockSeed.ts) & In-Memory-Store (mockStore.ts)
+│   │   ├── client.ts       # HTTP-Client, Token-Header & Offline-Simulation
+│   │   ├── chatApi.ts      # Typisierte Server-API-Kommandos
+│   │   └── mockServer.ts   # Lokaler Mock-Request-Dispatcher
+│   ├── components/
+│   │   ├── camera/         # Foto-Vorschau & Caption-Eingabe (CameraPreview.tsx)
+│   │   ├── chat/           # ChatArea, InputBar, PinnedMessagesBar, MessageStatusBadge
+│   │   ├── common/         # Wiederverwendbare Bausteine (ConfirmDialog, ServerModeSelector, AccessTokenInput)
+│   │   ├── layout/         # Headers (mit HEy!-Logo), TabBar & ConnectionBanner
+│   │   ├── CameraModal.tsx # Expo-Kamera-Viewfinder & Galerie-Picker
+│   │   ├── Layout.tsx      # Barrel-Re-Export für Layout- & Chat-Chrome
+│   │   └── SelectField.tsx # Plattformübergreifender Dropdown-/Modal-Picker
+│   ├── context/            # Cross-Screen UI-State (UIContext.ts) & Provider-Wiring (AppContext.tsx)
+│   ├── data/               # Initialer Modulkatalog & Domänentypen (catalog.ts)
+│   ├── hooks/
+│   │   ├── chat/           # Domänen-Hooks (Polling, MessageActions, RoomActions, RoomPermissions, RoomSync, InviteActions, MediaCache, ConnectionState)
+│   │   ├── useAuth.ts      # Auth-Flow, Session-Hydration & Rollen-State
+│   │   └── useChat.ts      # Schlanker Server-State-Orchestrator
+│   ├── screens/
+│   │   ├── account/        # ProfileScreen, SettingsScreen, RoleSimulatorSection, SemesterSettingsSection, NotificationsScreen, LogoutButton
+│   │   ├── auth/           # SplashScreen, LoginScreen, RegisterScreen, OnboardingScreen
+│   │   ├── chat/           # ChatsScreen, ChatViewScreen, ArchiveScreen, TreeGroup, SubroomActionSheet, ModuleModal, SubgroupModal
+│   │   ├── groups/         # CatalogScreen, FreeGroupScreen, InviteScreen, InvitationsScreen, FileViewScreen, RoomMediaScreen
+│   │   └── *.tsx           # Schlanke Barrel-Re-Exports (Auth.tsx, Account.tsx, Chat.tsx, Groups.tsx)
+│   ├── theme/              # HSE-Farb-Tokens, WCAG AAA Hoher Kontrast & Font-Scaling (theme.ts)
+│   ├── utils/
+│   │   ├── room/           # Deterministische Raumnamen (roomNameBuilder.ts) & Nachrichten-Parser (messageParser.ts)
+│   │   ├── chatStorage.ts  # Chat-Snapshot-, Entwurfs- & Outbox-Persistenz
+│   │   ├── mediaCache.ts   # LRU-/TTL-Medien-Cache (max. 25 Dateien / 15 MB / 14 Tage)
+│   │   ├── platformStorage.ts # Hydratisierter AsyncStorage-/Web-Storage-Adapter
+│   │   ├── roomParser.ts   # Raum-Parsing-Orchestrator & Semester-Zuordnung
+│   │   └── semesterConfig.ts  # Automatische & konfigurierbare Semester-Stichtage
+│   ├── types.ts            # Server-API-Typen & Fehlercode-Referenz (ERROR_CODES)
+│   └── App.tsx             # Root-Shell (SafeAreaProvider, Desktop-Format-Hinweis, Screen-Router)
 ├── app.json          # Expo-Konfiguration (Permissions für Kamera & Galerie, Icons)
 ├── babel.config.js   # Babel-Preset für Expo
 ├── index.ts          # React-Native-Einstiegspunkt (registerRootComponent)
