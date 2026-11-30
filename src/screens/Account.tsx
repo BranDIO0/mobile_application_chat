@@ -1,9 +1,72 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ChevronRight, Eye, EyeOff, LogOut, Settings as SettingsIcon } from 'lucide-react';
 import { formatError, getAccessToken, setAccessToken } from '../api/client';
 import { chatApi } from '../api/chatApi';
 import { MainHeader, SubHeader, TabBar, clickable } from '../components/Layout';
 import { useApp } from '../context/AppContext';
+
+function LogoutButton({ className, showIcon = false }: { className: string; showIcon?: boolean }) {
+  const p = useApp();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const element = dialog.current;
+    if (open) element?.showModal();
+    return () => element?.close();
+  }, [open]);
+
+  return (
+    <>
+      <button type="button" className={className} onClick={() => setOpen(true)}>
+        {showIcon && <LogOut size={18} />} Abmelden
+      </button>
+      {open && (
+        <dialog
+          ref={dialog}
+          className="chat-action-alert"
+          aria-labelledby="logout-title"
+          aria-describedby="logout-description"
+          aria-busy={busy}
+          onCancel={(event) => {
+            event.preventDefault();
+            if (!submitting.current) setOpen(false);
+          }}
+        >
+          <div className="chat-action-alert-body">
+            <LogOut size={30} />
+            <h2 id="logout-title">Abmelden?</h2>
+            <p id="logout-description">Möchtest du dich wirklich abmelden?</p>
+          </div>
+          <button
+            type="button"
+            className="chat-action-alert-btn danger"
+            disabled={busy}
+            onClick={async () => {
+              if (submitting.current) return;
+              submitting.current = true;
+              setBusy(true);
+              try {
+                await p.logout();
+              } finally {
+                submitting.current = false;
+                setBusy(false);
+                setOpen(false);
+              }
+            }}
+          >
+            Abmelden
+          </button>
+          <button type="button" className="chat-action-alert-btn" disabled={busy} onClick={() => setOpen(false)} autoFocus>
+            Abbrechen
+          </button>
+        </dialog>
+      )}
+    </>
+  );
+}
 
 export function Profile() {
   const p = useApp();
@@ -138,9 +201,7 @@ export function Profile() {
           </span>
         </div>
         <div style={{ padding: 18 }}>
-          <button className="btn-danger" onClick={p.logout}>
-            <LogOut size={18} /> Abmelden
-          </button>
+          <LogoutButton className="btn-danger" showIcon />
         </div>
       </div>
     </>
@@ -403,9 +464,7 @@ export function Settings() {
         </div>
 
         <div style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <button className="btn-secondary" onClick={p.logout}>
-            Abmelden
-          </button>
+          <LogoutButton className="btn-secondary" />
           <button className="btn-danger" onClick={handleDeleteAccount} disabled={deleting}>
             {deleting ? 'Lösche Konto…' : 'Konto löschen'}
           </button>
