@@ -1,0 +1,88 @@
+import { useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Archive as ArchiveIcon, FolderOpen } from 'lucide-react-native';
+import { ChatArea, InputBar, PinnedMessagesBar, SubHeader } from '../../components/Layout';
+import { useServerState, useUI } from '../../context/AppContext';
+import { useTheme } from '../../theme/theme';
+import { formatSemesterLabel } from '../../utils/semesterConfig';
+
+export function Archive() {
+  const { navigate } = useUI();
+  const { activeChannel, channels } = useServerState();
+  const { colors, fs } = useTheme();
+  const [jumpState, setJumpState] = useState<{ msgId: string | null; nonce: number }>({
+    msgId: null,
+    nonce: 0,
+  });
+
+  const ch = activeChannel.archived
+    ? activeChannel
+    : (channels.find((c) => c.archived) ?? activeChannel);
+  const semCode = ch.semesterCode ?? 'SS25';
+  const semLabel = formatSemesterLabel(semCode);
+  const headerTitle = ch.archivedModuleTitle ? `${ch.name} (${ch.archivedModuleTitle})` : ch.name;
+
+  return (
+    <View style={[styles.flex1, { backgroundColor: '#f9fafb' }]}>
+      <SubHeader tone="chat" title={headerTitle} sub={`${semCode} · Archiviert`}>
+        <Pressable
+          onPress={() => navigate('media')}
+          accessibilityLabel="Dateien & Medien im Raum"
+          style={styles.headerIconBtn}
+        >
+          <FolderOpen size={20} color="#ffffff" />
+        </Pressable>
+      </SubHeader>
+      <View
+        style={[
+          styles.archiveBanner,
+          { backgroundColor: colors.warnBg, borderBottomColor: 'rgba(180, 83, 9, 0.25)' },
+        ]}
+      >
+        <ArchiveIcon size={18} color={colors.warn} />
+        <View style={{ flex: 1 }}>
+          <Text style={{ fontSize: fs(12.5), fontWeight: '700', color: colors.warn }}>
+            Archivierter Kurs — {semLabel}
+          </Text>
+          <Text style={{ fontSize: fs(11.5), color: colors.g700 }}>
+            Nur-Lese-Modus. Nachrichten und Dateien sind weiterhin abrufbar.
+          </Text>
+        </View>
+      </View>
+      <PinnedMessagesBar
+        channel={ch}
+        onJumpToMessage={(msgId) => {
+          setJumpState((prev) => ({ msgId, nonce: prev.nonce + 1 }));
+        }}
+      />
+      <ChatArea
+        channel={ch}
+        dateLabel={`Archiv (${semLabel})`}
+        highlightedMsgId={jumpState.msgId}
+        jumpNonce={jumpState.nonce}
+      />
+      <InputBar channel={ch} />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  flex1: {
+    flex: 1,
+  },
+  headerIconBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  archiveBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+  },
+});
