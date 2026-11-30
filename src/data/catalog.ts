@@ -22,6 +22,9 @@ export type FileAtt = {
   size: string;
   kind: 'pdf' | 'img';
   url?: string;
+  photoid?: string;
+  fileid?: string;
+  timestamp?: string;
 };
 
 export type MsgDeliveryStatus = 'sending' | 'queued' | 'sent' | 'synced' | 'failed';

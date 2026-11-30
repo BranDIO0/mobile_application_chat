@@ -20,16 +20,23 @@ import type { ChatRoom, UserProfile } from '../types';
 import { fileToBase64 } from '../utils/fileToBase64';
 import {
   buildStorageScopeKey,
+  getCachedMediaBlob,
+  getMediaCacheKey,
+  getMediaCacheStats,
+  listCachedMediaKeys,
   loadCachedChatSnapshot,
   loadLastActiveChannelId,
   loadOutboxQueue,
   loadStoredDrafts,
+  pruneOldMediaCache,
+  putCachedMediaBlob,
   putOutboxItem,
   removeOutboxItem,
   saveCachedChatSnapshot,
   saveLastActiveChannelId,
   saveStoredDrafts,
   wipeAllLocalChatStorage,
+  type MediaCacheStats,
   type QueuedOutboxItem,
 } from '../utils/chatStorage';
 import {
@@ -316,6 +323,70 @@ export function useChat({
   const [outboxQueue, setOutboxQueue] = useState<QueuedOutboxItem[]>([]);
   const [flushingOutbox, setFlushingOutbox] = useState<boolean>(false);
   const flushingOutboxRef = useRef<boolean>(false);
+
+  // On-demand media cache stats & keys (AC 4 + LRU/TTL hygiene)
+  const [mediaCacheStats, setMediaCacheStats] = useState<MediaCacheStats>({
+    count: 0,
+    totalBytes: 0,
+    maxItems: 25,
+    maxBytes: 15 * 1024 * 1024,
+  });
+  const [cachedMediaKeys, setCachedMediaKeys] = useState<Set<string>>(() => new Set());
+
+  const refreshMediaCacheInfo = useCallback(async () => {
+    const [stats, keys] = await Promise.all([getMediaCacheStats(), listCachedMediaKeys()]);
+    setMediaCacheStats(stats);
+    setCachedMediaKeys(keys);
+  }, []);
+
+  // Automatically prune expired (>14d) or excess (>25 items / >15MB) media blobs on startup
+  useEffect(() => {
+    void pruneOldMediaCache().then(() => refreshMediaCacheInfo());
+  }, [refreshMediaCacheInfo]);
+
+  const cacheMediaOnDemand = useCallback(
+    async (file: FileAtt, channelId: string, dataUrl: string) => {
+      const key = getMediaCacheKey(file, channelId);
+      await putCachedMediaBlob(key, file.name, file.kind, dataUrl);
+      await refreshMediaCacheInfo();
+    },
+    [refreshMediaCacheInfo],
+  );
+
+  const loadMediaFromCache = useCallback(
+    async (file: FileAtt, channelId: string): Promise<string | null> => {
+      const key = getMediaCacheKey(file, channelId);
+      const entry = await getCachedMediaBlob(key);
+      if (entry) {
+        await refreshMediaCacheInfo();
+        return entry.dataUrl;
+      }
+      return null;
+    },
+    [refreshMediaCacheInfo],
+  );
+
+  const isMediaCachedLocally = useCallback(
+    (file: FileAtt, channelId: string): boolean => {
+      const key = getMediaCacheKey(file, channelId);
+      return cachedMediaKeys.has(key);
+    },
+    [cachedMediaKeys],
+  );
+
+  const clearOldMediaCache = useCallback(
+    async (keepMaxItems = 0) => {
+      const evicted = await pruneOldMediaCache(keepMaxItems);
+      await refreshMediaCacheInfo();
+      toast(
+        evicted > 0
+          ? `${evicted} ältere Mediendatei(en) aus lokalem Speicher entfernt`
+          : 'Lokaler Medien-Speicher ist bereits aufgeräumt',
+      );
+      return evicted;
+    },
+    [refreshMediaCacheInfo, toast],
+  );
 
   const setDraft = useCallback((channelId: string, text: string) => {
     setDrafts((prev) => {
@@ -1662,6 +1733,13 @@ export function useChat({
     outboxQueue,
     flushingOutbox,
     flushOutboxQueue,
+    mediaCacheStats,
+    cachedMediaKeys,
+    cacheMediaOnDemand,
+    loadMediaFromCache,
+    isMediaCachedLocally,
+    clearOldMediaCache,
+    refreshMediaCacheInfo,
     inviteState,
     sendInvite,
     withdrawInvite,

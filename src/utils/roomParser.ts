@@ -383,40 +383,49 @@ export function parseChatMessage(m: ChatMessage, currentUserId: string, token?: 
 
   let text: string | undefined = (m.text ?? '').trim() || undefined;
   let file: FileAtt | undefined;
+  const photoid = m.photoid ?? undefined;
+  const fileid = m.fileid ?? undefined;
 
   if (text) {
     const attMatch = text.match(ATTACHMENT_REGEX);
     if (attMatch && attMatch.groups) {
       const kind = attMatch.groups.kind === 'img' ? 'img' : 'pdf';
       const url =
-        kind === 'img' && m.photoid
-          ? chatApi.photoUrl(m.photoid, token)
-          : m.fileid
-            ? chatApi.fileUrl(m.fileid, token)
+        kind === 'img' && photoid
+          ? chatApi.photoUrl(photoid, token)
+          : fileid
+            ? chatApi.fileUrl(fileid, token)
             : undefined;
       file = {
         name: attMatch.groups.name,
         size: attMatch.groups.size,
         kind,
         url,
+        photoid,
+        fileid,
+        timestamp: m.time,
       };
       text = attMatch.groups.rest?.trim() || undefined;
     }
   }
 
-  if (!file && m.photoid) {
+  if (!file && photoid) {
     file = {
       name: `Foto_${m.id}.jpg`,
       size: '420 KB',
       kind: 'img',
-      url: chatApi.photoUrl(m.photoid, token),
+      url: chatApi.photoUrl(photoid, token),
+      photoid,
+      timestamp: m.time,
     };
-  } else if (!file && m.fileid) {
+  } else if (!file && fileid) {
     file = {
       name: `Dokument_${m.id}.pdf`,
       size: '240 KB',
       kind: 'pdf',
-      url: chatApi.fileUrl(m.fileid, token),
+      url: chatApi.fileUrl(fileid, token),
+      fileid,
+      timestamp: m.time,
     };
   }
 
