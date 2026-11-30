@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ApiError } from '../api/client';
+import { ApiError, getAccessToken, setAccessToken as persistAccessToken } from '../api/client';
 import { chatApi } from '../api/chatApi';
-import { getServerMode, type ServerMode } from '../api/mockServer';
+import {
+  getServerMode,
+  isMockModeEnabled,
+  setServerModeStore,
+  type ServerMode,
+} from '../api/mockServer';
 
 function getTokenStorageKey(mode: ServerMode): string {
   if (mode === 'mock') return 'token_mock';
@@ -33,9 +38,23 @@ function readStoredToken(mode: ServerMode): string | null {
   return null;
 }
 
-/** Holds user id + token, persists both in localStorage (when remember is true), and verifies stored tokens on startup. */
+/**
+ * Manages authentication & connection client state:
+ * - userId, session token, remember flag, displayName
+ * - serverMode ('live' | 'backup' | 'mock') and X-Access-Token (for HSE-Live)
+ * - automatic token validation on startup via `validatetoken`
+ */
 export function useAuth() {
+  const [serverMode, setServerModeState] = useState<ServerMode>(() => getServerMode());
+  const mockMode = serverMode === 'mock';
+  const [accessToken, setAccessTokenState] = useState<string>(() => getAccessToken());
+
   const [userId, setUserId] = useState(() => localStorage.getItem('userId') ?? 'asesit00');
+  const [displayName, setDisplayName] = useState(
+    () =>
+      localStorage.getItem('displayName') ??
+      (isMockModeEnabled() ? 'Max Mustermann' : localStorage.getItem('userId') || 'Studierender'),
+  );
   const [remember, setRememberState] = useState(() => localStorage.getItem('remember') !== 'false');
   const [token, setTokenState] = useState<string | null>(() => readStoredToken(getServerMode()));
   const [validatedToken, setValidatedToken] = useState<string | null>(null);
@@ -43,6 +62,10 @@ export function useAuth() {
   const [sessionError, setSessionError] = useState<string | null>(null);
 
   useEffect(() => localStorage.setItem('userId', userId), [userId]);
+
+  useEffect(() => {
+    localStorage.setItem('displayName', displayName);
+  }, [displayName]);
 
   useEffect(() => {
     const key = getTokenStorageKey(getServerMode());
@@ -53,6 +76,11 @@ export function useAuth() {
       localStorage.setItem(key, token);
     }
   }, [remember, token]);
+
+  const setAccessToken = useCallback((nextAccessToken: string) => {
+    setAccessTokenState(nextAccessToken);
+    persistAccessToken(nextAccessToken);
+  }, []);
 
   // Validate stored token automatically via validatetoken
   useEffect(() => {
@@ -97,23 +125,26 @@ export function useAuth() {
     };
   }, [token, validatedToken]);
 
-  const setToken = (nextToken: string | null, keepSession?: boolean) => {
-    setSessionError(null);
-    const keep = keepSession !== undefined ? keepSession : remember;
-    if (keepSession !== undefined) {
-      setRememberState(keepSession);
-    }
-    const key = getTokenStorageKey(getServerMode());
-    if (nextToken && keep) {
-      localStorage.setItem(key, nextToken);
-    } else if (!nextToken) {
-      localStorage.removeItem(key);
-      localStorage.removeItem('token');
-    }
-    if (nextToken) setValidatedToken(nextToken);
-    else setValidatedToken(null);
-    setTokenState(nextToken);
-  };
+  const setToken = useCallback(
+    (nextToken: string | null, keepSession?: boolean) => {
+      setSessionError(null);
+      const keep = keepSession !== undefined ? keepSession : remember;
+      if (keepSession !== undefined) {
+        setRememberState(keepSession);
+      }
+      const key = getTokenStorageKey(getServerMode());
+      if (nextToken && keep) {
+        localStorage.setItem(key, nextToken);
+      } else if (!nextToken) {
+        localStorage.removeItem(key);
+        localStorage.removeItem('token');
+      }
+      if (nextToken) setValidatedToken(nextToken);
+      else setValidatedToken(null);
+      setTokenState(nextToken);
+    },
+    [remember],
+  );
 
   /** Switches the active token when the user toggles between HSE-Live, Backup-Server, and Mockup-Daten. */
   const syncModeToken = useCallback((mode: ServerMode) => {
@@ -123,7 +154,23 @@ export function useAuth() {
     setTokenState(stored);
   }, []);
 
-  const logout = async () => {
+  const setServerMode = useCallback(
+    (mode: ServerMode) => {
+      setServerModeStore(mode);
+      setServerModeState(mode);
+      syncModeToken(mode);
+    },
+    [syncModeToken],
+  );
+
+  const setMockMode = useCallback(
+    (useMock: boolean) => {
+      setServerMode(useMock ? 'mock' : 'live');
+    },
+    [setServerMode],
+  );
+
+  const logout = useCallback(async () => {
     setLoggingOut(true);
     const key = getTokenStorageKey(getServerMode());
     try {
@@ -135,9 +182,9 @@ export function useAuth() {
       setValidatedToken(null);
       setLoggingOut(false);
     }
-  };
+  }, [token]);
 
-  const deleteAccount = async () => {
+  const deleteAccount = useCallback(async () => {
     if (!token) return;
     const key = getTokenStorageKey(getServerMode());
     await chatApi.deregister(token);
@@ -145,14 +192,22 @@ export function useAuth() {
     localStorage.removeItem('token');
     setTokenState(null);
     setValidatedToken(null);
-  };
+  }, [token]);
 
   const validatingSession = Boolean(token && validatedToken !== token);
   const isSessionReady = Boolean(token && validatedToken === token);
 
   return {
+    serverMode,
+    setServerMode,
+    mockMode,
+    setMockMode,
+    accessToken,
+    setAccessToken,
     userId,
     setUserId,
+    displayName,
+    setDisplayName,
     remember,
     setRemember: setRememberState,
     token,
