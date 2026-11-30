@@ -6,6 +6,7 @@ import {
   Download,
   FileText,
   FolderOpen,
+  GraduationCap,
   HardDrive,
   Image,
   Loader2,
@@ -24,7 +25,7 @@ import { initials, useAuthContext, useServerState, useUI } from '../context/AppC
 import { buildCustomGroupRoomName, formatFileSize } from '../utils/roomParser';
 
 export function Catalog() {
-  const { modules, joinModule, openModuleMain } = useServerState();
+  const { modules, joinModule, openModuleMain, canCreateModule } = useServerState();
   const { setModuleModalOpen, setSubgroupModal } = useUI();
   const { mockMode } = useAuthContext();
   const [q, setQ] = useState('');
@@ -48,14 +49,24 @@ export function Catalog() {
             aria-label="Fach suchen"
           />
         </div>
-        <button
-          type="button"
-          className="btn-primary md"
-          style={{ height: 40, fontSize: 14 }}
-          onClick={() => setModuleModalOpen(true)}
-        >
-          <Plus size={18} /> Neues Modul (Kurs) erstellen
-        </button>
+        {canCreateModule ? (
+          <button
+            type="button"
+            className="btn-primary md"
+            style={{ height: 40, fontSize: 14 }}
+            onClick={() => setModuleModalOpen(true)}
+          >
+            <Plus size={18} /> Neues Modul (Kurs) erstellen
+          </button>
+        ) : (
+          <div className="role-student-hint">
+            <GraduationCap size={15} strokeWidth={2.2} style={{ flexShrink: 0 }} />
+            <span>
+              Studierenden-Ansicht: Du kannst Kursen beitreten &amp; eigene Lerngruppen erstellen
+              (Module werden von Dozierenden angelegt).
+            </span>
+          </div>
+        )}
       </div>
       <div className="scrollable">
         {CATEGORIES.map((cat) => {

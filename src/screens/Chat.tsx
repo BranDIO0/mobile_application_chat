@@ -246,8 +246,8 @@ export function Chats() {
     setSubgroupModal,
     navigate,
   } = useUI();
-  const { mockMode } = useAuthContext();
-  const { modules, channels, activeChannel } = useServerState();
+  const { mockMode, userRole } = useAuthContext();
+  const { modules, channels, activeChannel, canCreateModule } = useServerState();
 
   const joined = modules.filter((m) => m.joined);
   const custom = channels.filter((c) => !c.moduleId && !c.archived);
@@ -329,16 +329,32 @@ export function Chats() {
               className="toolbar-action-btn"
               onClick={() => {
                 if (joined.length === 0) {
-                  setModuleModalOpen(true);
+                  if (canCreateModule) {
+                    setModuleModalOpen(true);
+                  } else {
+                    navigate('catalog');
+                  }
                   return;
                 }
                 const targetModId = activeChannel?.moduleId ?? joined[0]?.id ?? '';
                 setSubgroupModal(targetModId);
               }}
-              title="Neue Gruppe oder Untergruppe anlegen"
+              title={
+                joined.length === 0
+                  ? canCreateModule
+                    ? 'Neues Modul anlegen'
+                    : 'Kurs im Modulkatalog beitreten'
+                  : 'Neue Gruppe oder Untergruppe anlegen'
+              }
             >
               <Plus size={16} strokeWidth={2.4} />
-              <span>{joined.length === 0 ? 'Modul anlegen' : 'Gruppe / Untergruppe'}</span>
+              <span>
+                {joined.length === 0
+                  ? canCreateModule
+                    ? 'Modul anlegen'
+                    : `Kurs beitreten (${userRole === 'student' ? 'Stud.' : ''})`
+                  : 'Gruppe / Untergruppe'}
+              </span>
             </button>
           </>
         )}
@@ -432,16 +448,33 @@ export function Chats() {
   );
 }
 
-function ChatActionConfirm({ action, channelName, onConfirm, onClose }: {
+function ChatActionConfirm({
+  action,
+  channelName,
+  isModuleMain,
+  subrooms,
+  onConfirm,
+  onClose,
+}: {
   action: 'leave' | 'delete';
   channelName: string;
+  isModuleMain?: boolean;
+  subrooms?: Array<{ id: string; chatid: number; name: string }>;
   onConfirm: () => Promise<void>;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const submitting = useRef(false);
   const [busy, setBusy] = useState(false);
-  const label = action === 'leave' ? 'Gruppe verlassen' : 'Raum löschen';
+  const subCount = subrooms?.length ?? 0;
+  const label =
+    action === 'leave'
+      ? 'Gruppe verlassen'
+      : isModuleMain
+        ? subCount > 0
+          ? `Modul + ${subCount} Unterräume löschen`
+          : 'Modul löschen'
+        : 'Raum löschen';
 
   useEffect(() => {
     const element = dialog.current;
@@ -467,8 +500,26 @@ function ChatActionConfirm({ action, channelName, onConfirm, onClose }: {
         <p id="chat-action-description">
           {action === 'leave'
             ? `Möchtest du die Gruppe „${channelName}“ wirklich verlassen?`
-            : `Möchtest du den Raum „${channelName}“ wirklich löschen?`}
+            : isModuleMain
+              ? `Möchtest du das Modul „${channelName}“ wirklich vollständig löschen?`
+              : `Möchtest du den Raum „${channelName}“ wirklich löschen?`}
         </p>
+        {action === 'delete' && isModuleMain && subCount > 0 && (
+          <div className="cascade-delete-warning">
+            <strong>Schutz vor toten Daten ({subCount} Unterräume):</strong>
+            <span>
+              Das Modul kann nur zusammen mit allen zugehörigen Unterräumen gelöscht werden.
+              Folgende Unterräume werden automatisch zuerst entfernt:
+            </span>
+            <ul>
+              {subrooms!.map((sr) => (
+                <li key={sr.id}>
+                  • {sr.name} (#{sr.chatid})
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
       <button
         type="button"
@@ -485,7 +536,7 @@ function ChatActionConfirm({ action, channelName, onConfirm, onClose }: {
           }
         }}
       >
-        {label}
+        {busy ? 'Lösche…' : label}
       </button>
       <button type="button" className="chat-action-alert-btn" disabled={busy} onClick={onClose} autoFocus>
         Abbrechen
@@ -496,12 +547,15 @@ function ChatActionConfirm({ action, channelName, onConfirm, onClose }: {
 
 export function ChatView() {
   const { navigate, setSubgroupModal, toast } = useUI();
-  const { mockMode } = useAuthContext();
+  const { mockMode, userRole } = useAuthContext();
   const {
     activeChannel: ch,
     moduleOf,
     leaveChannel,
     deleteChannel,
+    canDeleteChannel,
+    isChannelOwnedByUser,
+    getModuleSubchannels,
     pollingMode,
     isSyncing,
     lastSyncedAt,
@@ -509,12 +563,34 @@ export function ChatView() {
   } = useServerState();
   const mod = moduleOf(ch);
   const [menu, setMenu] = useState(false);
-  const [confirmation, setConfirmation] = useState<{ action: 'leave' | 'delete'; id: string; name: string } | null>(null);
+  const [confirmation, setConfirmation] = useState<{
+    action: 'leave' | 'delete';
+    id: string;
+    name: string;
+    isModuleMain?: boolean;
+    subrooms?: Array<{ id: string; chatid: number; name: string }>;
+  } | null>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
   const closeConfirmation = () => {
     setConfirmation(null);
     moreButton.current?.focus();
   };
+
+  const isMainModuleRoom =
+    Boolean(ch.moduleId) &&
+    (ch.subtype === 'main' ||
+      ch.name.toLowerCase() === 'hauptkanal' ||
+      /[:_]MAIN$/i.test(ch.rawName));
+  const allowedToDelete = canDeleteChannel(ch);
+  const isOwnRoom = isChannelOwnedByUser(ch);
+  const moduleSubrooms = isMainModuleRoom ? getModuleSubchannels(ch.moduleId) : [];
+  const deleteMenuLabel = isMainModuleRoom
+    ? moduleSubrooms.length > 0
+      ? `Modul + ${moduleSubrooms.length} Unterräume löschen`
+      : 'Gesamtes Modul löschen'
+    : !isOwnRoom && userRole === 'admin'
+      ? 'Raum löschen (Admin)'
+      : 'Raum löschen';
 
   const item = (icon: ReactNode, label: string, fn: () => void, danger = false) => (
     <button
@@ -617,11 +693,32 @@ export function ChatView() {
               )}
             {ch.chatid !== 0 && <div className="menu-divider" role="separator" />}
             {ch.chatid !== 0 &&
-              item(<LogOut size={18} />, 'Gruppe verlassen', () =>
-                setConfirmation({ action: 'leave', id: ch.id, name: ch.name }), true)}
+              item(
+                <LogOut size={18} />,
+                'Gruppe verlassen',
+                () =>
+                  setConfirmation({
+                    action: 'leave',
+                    id: ch.id,
+                    name: isMainModuleRoom && mod ? mod.short : ch.name,
+                  }),
+                true,
+              )}
             {ch.chatid !== 0 &&
-              item(<Trash2 size={18} />, 'Raum löschen', () =>
-                setConfirmation({ action: 'delete', id: ch.id, name: ch.name }), true)}
+              allowedToDelete &&
+              item(
+                <Trash2 size={18} />,
+                deleteMenuLabel,
+                () =>
+                  setConfirmation({
+                    action: 'delete',
+                    id: ch.id,
+                    name: isMainModuleRoom && mod ? mod.short : ch.name,
+                    isModuleMain: isMainModuleRoom,
+                    subrooms: moduleSubrooms,
+                  }),
+                true,
+              )}
           </div>
         </>
       )}
@@ -629,9 +726,13 @@ export function ChatView() {
         <ChatActionConfirm
           action={confirmation.action}
           channelName={confirmation.name}
-          onConfirm={() => confirmation.action === 'leave'
-            ? leaveChannel(confirmation.id)
-            : deleteChannel(confirmation.id)}
+          isModuleMain={confirmation.isModuleMain}
+          subrooms={confirmation.subrooms}
+          onConfirm={() =>
+            confirmation.action === 'leave'
+              ? leaveChannel(confirmation.id)
+              : deleteChannel(confirmation.id)
+          }
           onClose={closeConfirmation}
         />
       )}
