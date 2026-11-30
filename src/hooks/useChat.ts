@@ -1484,7 +1484,7 @@ export function useChat({
    * When deleting a module's main channel, all associated subrooms are deleted FIRST
    * to prevent orphaned subrooms ("tote Daten") on the server.
    */
-  const deleteChannel = async (chId: string) => {
+  const deleteChannel = async (chId: string, navigateBack = true) => {
     const target = channel(chId);
     if (!target || !token) return;
     if (!canDeleteChannel(target)) {
@@ -1533,7 +1533,9 @@ export function useChat({
         setChannels((cs) => cs.filter((c) => c.id !== chId));
         toast(`${target.name} gelöscht`);
       }
-      back();
+      if (navigateBack && screen === 'chat') {
+        back();
+      }
       void reloadRooms();
     } catch (e) {
       toast(formatError(e));

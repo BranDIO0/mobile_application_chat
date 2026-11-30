@@ -102,6 +102,17 @@ function sortChannelsByType(channels: Channel[]): Channel[] {
   });
 }
 
+const SUBROOM_LONG_PRESS_MS = 450;
+
+function isSubroomChannel(c: Channel): boolean {
+  if (c.archived || c.chatid === 0) return false;
+  const isMain =
+    c.subtype === 'main' ||
+    c.name.toLowerCase() === 'hauptkanal' ||
+    /[:_]MAIN$/i.test(c.rawName);
+  return !isMain;
+}
+
 function TreeGroup({
   id,
   title,
@@ -109,6 +120,7 @@ function TreeGroup({
   addLabel,
   onAdd,
   muted,
+  onLongPressSubroom,
 }: {
   id: string;
   title: string;
@@ -116,10 +128,107 @@ function TreeGroup({
   addLabel?: string;
   onAdd?: () => void;
   muted?: boolean;
+  onLongPressSubroom?: (c: Channel) => void;
 }) {
   const { collapsed, toggleCollapsed } = useUI();
   const { activeChannelId, openChannel, drafts, outboxQueue } = useServerState();
   const closed = collapsed.includes(id);
+  const lpTimerRef = useRef<number | null>(null);
+  const lpTriggeredRef = useRef<boolean>(false);
+  const lpLastAtRef = useRef<number>(0);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  const clearLp = () => {
+    if (lpTimerRef.current !== null) {
+      window.clearTimeout(lpTimerRef.current);
+      lpTimerRef.current = null;
+    }
+    touchStartRef.current = null;
+  };
+
+  const startLp = (c: Channel) => {
+    if (!onLongPressSubroom || !isSubroomChannel(c)) return;
+    clearLp();
+    lpTriggeredRef.current = false;
+    lpTimerRef.current = window.setTimeout(() => {
+      lpTriggeredRef.current = true;
+      lpLastAtRef.current = Date.now();
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        try {
+          navigator.vibrate(15);
+        } catch {
+          // ignore vibration permission errors
+        }
+      }
+      onLongPressSubroom(c);
+    }, SUBROOM_LONG_PRESS_MS);
+  };
+
+  useEffect(() => () => clearLp(), []);
+
+  const buildSubroomTouchProps = (c: Channel) => {
+    if (!onLongPressSubroom || !isSubroomChannel(c)) {
+      return {
+        onClick: () => openChannel(c.id),
+      };
+    }
+    return {
+      onTouchStart: (e: React.TouchEvent<HTMLButtonElement>) => {
+        const t = e.touches[0];
+        if (t) {
+          touchStartRef.current = { x: t.clientX, y: t.clientY };
+        }
+        startLp(c);
+      },
+      onTouchMove: (e: React.TouchEvent<HTMLButtonElement>) => {
+        if (!touchStartRef.current) return;
+        const t = e.touches[0];
+        if (!t) return;
+        const dx = Math.abs(t.clientX - touchStartRef.current.x);
+        const dy = Math.abs(t.clientY - touchStartRef.current.y);
+        if (dx > 12 || dy > 12) {
+          clearLp();
+        }
+      },
+      onTouchEnd: (e: React.TouchEvent<HTMLButtonElement>) => {
+        clearLp();
+        if (lpTriggeredRef.current) {
+          e.preventDefault();
+        }
+      },
+      onTouchCancel: clearLp,
+      onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
+        if (e.pointerType === 'touch') return;
+        startLp(c);
+      },
+      onPointerUp: (e: React.PointerEvent<HTMLButtonElement>) => {
+        if (e.pointerType === 'touch') return;
+        clearLp();
+      },
+      onPointerLeave: (e: React.PointerEvent<HTMLButtonElement>) => {
+        if (e.pointerType === 'touch') return;
+        clearLp();
+      },
+      onPointerCancel: (e: React.PointerEvent<HTMLButtonElement>) => {
+        if (e.pointerType === 'touch') return;
+        clearLp();
+      },
+      onContextMenu: (e: React.MouseEvent<HTMLButtonElement>) => {
+        e.preventDefault();
+        clearLp();
+        if (Date.now() - lpLastAtRef.current < 450) return;
+        onLongPressSubroom(c);
+      },
+      onClick: (e: React.MouseEvent<HTMLButtonElement>) => {
+        if (lpTriggeredRef.current || Date.now() - lpLastAtRef.current < 450) {
+          e.preventDefault();
+          lpTriggeredRef.current = false;
+          return;
+        }
+        openChannel(c.id);
+      },
+    };
+  };
 
   const renderChannelBadges = (c: Channel) => {
     const draftText = drafts[c.id]?.trim();
@@ -206,8 +315,9 @@ function TreeGroup({
                 {subChannels.map((c) => (
                   <button
                     key={c.id}
+                    type="button"
                     className={`tree-item tree-item-sub${c.id === activeChannelId && !c.archived ? ' active' : ''}${muted ? ' muted' : ''}`}
-                    onClick={() => openChannel(c.id)}
+                    {...buildSubroomTouchProps(c)}
                   >
                     {renderChannelIcon(c)}
                     <span className="channel-name">{c.name}</span>
@@ -221,8 +331,9 @@ function TreeGroup({
           subChannels.map((c) => (
             <button
               key={c.id}
+              type="button"
               className={`tree-item${c.id === activeChannelId && !c.archived ? ' active' : ''}${muted ? ' muted' : ''}`}
-              onClick={() => openChannel(c.id)}
+              {...buildSubroomTouchProps(c)}
             >
               {renderChannelIcon(c)}
               <span className="channel-name">{c.name}</span>
@@ -252,9 +363,14 @@ export function Chats() {
     modules,
     channels,
     activeChannel,
+    openChannel,
+    deleteChannel,
     canCreateModule,
+    canDeleteChannel,
     activeSemesterLabel,
   } = useServerState();
+  const [longPressedSubroom, setLongPressedSubroom] = useState<Channel | null>(null);
+  const [confirmDeleteSubroom, setConfirmDeleteSubroom] = useState<Channel | null>(null);
 
   const joined = modules.filter((m) => m.joined);
   const custom = channels.filter((c) => !c.moduleId && !c.archived);
@@ -443,6 +559,7 @@ export function Chats() {
                 items={channels.filter((c) => !c.archived && c.moduleId === m.id)}
                 addLabel="Untergruppe"
                 onAdd={() => setSubgroupModal(m.id)}
+                onLongPressSubroom={(c) => setLongPressedSubroom(c)}
               />
             ))}
             {joined.length === 0 && (
@@ -469,6 +586,7 @@ export function Chats() {
                 items={custom}
                 addLabel="Neue Gruppe"
                 onAdd={() => navigate('freegroup')}
+                onLongPressSubroom={(c) => setLongPressedSubroom(c)}
               />
             ) : (
               <div className="tree-empty-state">
@@ -511,6 +629,86 @@ export function Chats() {
         )}
       </div>
       <TabBar active="chats" />
+
+      {longPressedSubroom && (
+        <div
+          className="modal-overlay"
+          onClick={() => setLongPressedSubroom(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Aktionen für Unterraum ${longPressedSubroom.name}`}
+        >
+          <div className="modal-sheet subroom-action-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-handle" aria-hidden />
+            <h2 className="modal-title" style={{ marginBottom: 2 }}>
+              {longPressedSubroom.name}
+            </h2>
+            <div className="modal-sub" style={{ marginBottom: 14 }}>
+              Unterraum #{longPressedSubroom.chatid} · {longPressedSubroom.members} Teiln.
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => {
+                  const targetId = longPressedSubroom.id;
+                  setLongPressedSubroom(null);
+                  openChannel(targetId);
+                }}
+              >
+                Unterraum öffnen
+              </button>
+
+              {canDeleteChannel(longPressedSubroom) ? (
+                <button
+                  type="button"
+                  className="btn-danger"
+                  onClick={() => {
+                    const target = longPressedSubroom;
+                    setLongPressedSubroom(null);
+                    setConfirmDeleteSubroom(target);
+                  }}
+                >
+                  <Trash2 size={17} />
+                  <span>Unterraum löschen</span>
+                </button>
+              ) : (
+                <div
+                  style={{
+                    fontSize: 12,
+                    color: 'var(--g500)',
+                    textAlign: 'center',
+                    padding: '6px 8px',
+                    background: 'var(--input)',
+                    borderRadius: 'var(--r-md)',
+                  }}
+                >
+                  Nur eigene Unterräume (oder als Admin) können gelöscht werden.
+                </div>
+              )}
+
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setLongPressedSubroom(null)}
+              >
+                Abbrechen
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirmDeleteSubroom && (
+        <ChatActionConfirm
+          action="delete"
+          channelName={confirmDeleteSubroom.name}
+          isModuleMain={false}
+          onConfirm={() => deleteChannel(confirmDeleteSubroom.id, false)}
+          onClose={() => setConfirmDeleteSubroom(null)}
+        />
+      )}
     </>
   );
 }
