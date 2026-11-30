@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronRight, Eye, EyeOff, LogOut, Settings as SettingsIcon } from 'lucide-react';
-import { formatError, getAccessToken, setAccessToken } from '../api/client';
-import { chatApi } from '../api/chatApi';
+import { formatError } from '../api/client';
 import { MainHeader, SubHeader, TabBar, clickable } from '../components/Layout';
-import { useApp } from '../context/AppContext';
+import { useAuthContext, useServerState, useUI } from '../context/AppContext';
 
 function LogoutButton({ className, showIcon = false }: { className: string; showIcon?: boolean }) {
-  const p = useApp();
+  const { logout } = useAuthContext();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
@@ -49,7 +48,7 @@ function LogoutButton({ className, showIcon = false }: { className: string; show
               submitting.current = true;
               setBusy(true);
               try {
-                await p.logout();
+                await logout();
               } finally {
                 submitting.current = false;
                 setBusy(false);
@@ -69,33 +68,11 @@ function LogoutButton({ className, showIcon = false }: { className: string; show
 }
 
 export function Profile() {
-  const p = useApp();
-  const { modules, channels, displayName, userId, token, mockMode } = p;
+  const { displayName, setDisplayName, userId, mockMode } = useAuthContext();
+  const { modules, channels, openChannel } = useServerState();
+  const { navigate, toast } = useUI();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(displayName);
-
-  useEffect(() => {
-    if (!token) return;
-    let cancelled = false;
-    chatApi
-      .getProfiles(token)
-      .then((res) => {
-        if (cancelled) return;
-        const me = res.profiles?.find((u) => u.userid.toLowerCase() === userId.toLowerCase());
-        if (me?.fullname) {
-          p.setDisplayName(me.fullname);
-          setDraft(me.fullname);
-        } else if (me?.nickname) {
-          p.setDisplayName(me.nickname);
-          setDraft(me.nickname);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token, userId]);
 
   const joined = modules.filter((m) => m.joined);
   const subs = channels.filter((c) => !c.archived && (c.moduleId ? c.name !== 'Hauptkanal' : true));
@@ -106,9 +83,9 @@ export function Profile() {
   const sent = mockMode ? 142 + realSent : realSent;
 
   const save = () => {
-    if (draft.trim()) p.setDisplayName(draft.trim());
+    if (draft.trim()) setDisplayName(draft.trim());
     setEditing(false);
-    p.toast('Profil gespeichert');
+    toast('Profil gespeichert');
   };
 
   return (
@@ -172,7 +149,7 @@ export function Profile() {
             <div
               key={m.id}
               className="list-item"
-              {...clickable(() => main && p.openChannel(main.id))}
+              {...clickable(() => main && openChannel(main.id))}
             >
               <div className="avatar sm navy" style={{ fontSize: 11, fontWeight: 700 }}>
                 {m.abbr}
@@ -191,7 +168,7 @@ export function Profile() {
           );
         })}
         <div className="sec">Konto</div>
-        <div className="list-item" {...clickable(() => p.navigate('settings'))}>
+        <div className="list-item" {...clickable(() => navigate('settings'))}>
           <SettingsIcon size={20} color="var(--g600)" />
           <div className="list-info">
             <span className="name">Einstellungen</span>
@@ -231,14 +208,21 @@ function Toggle({
 const Chev = () => <ChevronRight size={16} />;
 
 export function Settings() {
-  const p = useApp();
-  const { settings: s, setSettings, serverMode, setServerMode } = p;
+  const { settings: s, setSettings, navigate, reset, toast } = useUI();
+  const {
+    serverMode,
+    setServerMode,
+    accessToken,
+    setAccessToken,
+    displayName,
+    userId,
+    deleteAccount,
+  } = useAuthContext();
   const [deleting, setDeleting] = useState(false);
-  const [tokenInput, setTokenInput] = useState(() => getAccessToken());
   const [tokenVisible, setTokenVisible] = useState(false);
 
   const set = (k: keyof typeof s) => (v: boolean) => setSettings({ ...s, [k]: v });
-  const shortName = p.displayName
+  const shortName = displayName
     .split(' ')
     .map((w, i) => (i === 0 ? w : `${w[0]}.`))
     .join(' ');
@@ -252,7 +236,7 @@ export function Settings() {
       backup: 'Server: Backup (api.chat.throin.de)',
       mock: 'Server: Mockup-Daten (Lokal)',
     };
-    p.toast(labels[next]);
+    toast(labels[next]);
   };
 
   const serverModeLabel =
@@ -266,11 +250,11 @@ export function Settings() {
     if (deleting) return;
     setDeleting(true);
     try {
-      await p.deleteAccount();
-      p.reset('login', 'pop');
-      p.toast(`Konto ${p.userId} gelöscht`);
+      await deleteAccount();
+      reset('login', 'pop');
+      toast(`Konto ${userId} gelöscht`);
     } catch (e) {
-      p.toast(formatError(e));
+      toast(formatError(e));
     } finally {
       setDeleting(false);
     }
@@ -307,7 +291,7 @@ export function Settings() {
                   type="button"
                   onClick={() => {
                     setServerMode(opt.id);
-                    p.toast(opt.msg);
+                    toast(opt.msg);
                   }}
                   style={{
                     padding: '6px 6px',
@@ -342,8 +326,8 @@ export function Settings() {
               <label htmlFor="s-access-token" className="s-label">
                 X-Access-Token (HSE-Live)
               </label>
-              <span style={{ fontSize: 11, color: tokenInput.trim() ? 'var(--navy)' : 'var(--g500)', fontWeight: 600 }}>
-                {tokenInput.trim() ? 'Gespeichert' : 'Fehlt'}
+              <span style={{ fontSize: 11, color: accessToken.trim() ? 'var(--navy)' : 'var(--g500)', fontWeight: 600 }}>
+                {accessToken.trim() ? 'Gespeichert' : 'Fehlt'}
               </span>
             </div>
             <div style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -351,12 +335,8 @@ export function Settings() {
                 id="s-access-token"
                 type={tokenVisible ? 'text' : 'password'}
                 placeholder="Token eingeben (z. B. a71d…)"
-                value={tokenInput}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setTokenInput(val);
-                  setAccessToken(val);
-                }}
+                value={accessToken}
+                onChange={(e) => setAccessToken(e.target.value)}
                 autoComplete="off"
                 spellCheck={false}
                 style={{
@@ -395,9 +375,9 @@ export function Settings() {
         <div className="sec">Konto</div>
         <div className="setting-row">
           <span className="s-label">Hochschulkürzel</span>
-          <span className="s-val">{p.userId}</span>
+          <span className="s-val">{userId}</span>
         </div>
-        <div className="setting-row" {...clickable(() => p.navigate('profile'))}>
+        <div className="setting-row" {...clickable(() => navigate('profile'))}>
           <span className="s-label">Anzeigename</span>
           <span className="s-val">
             {shortName} <Chev />
@@ -478,7 +458,7 @@ export function Settings() {
 }
 
 export function Notifications() {
-  const { notifs, markAllRead, openNotif } = useApp();
+  const { notifs, markAllRead, openNotif } = useServerState();
   const fresh = notifs.filter((n) => n.unread);
   const old = notifs.filter((n) => !n.unread);
   const item = (n: (typeof notifs)[number]) => (

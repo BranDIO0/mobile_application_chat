@@ -1,316 +1,1037 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { createElement, Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { formatError } from '../api/client';
 import { chatApi } from '../api/chatApi';
-import type { ChatInvite, ChatMessage, ChatRoom, NewMessage } from '../types';
+import { isMockModeEnabled, type ServerMode } from '../api/mockServer';
+import {
+  CATEGORIES,
+  INITIAL_MODULES,
+  slugifyName,
+  type Channel,
+  type ChannelSubtype,
+  type Invitation,
+  type Module,
+  type Notif,
+  type ScreenId,
+} from '../data/catalog';
+import type { ChatRoom, UserProfile } from '../types';
+import { fileToBase64 } from '../utils/fileToBase64';
+import {
+  buildCustomGroupRoomName,
+  buildModuleMainRoomName,
+  buildSubgroupRoomName,
+  formatFileSize,
+  isRoomJoinedByUser,
+  parseChatInvite,
+  parseChatMessage,
+  parseChatRoom,
+  sanitizeServerToken,
+  syncModulesWithServerRooms,
+} from '../utils/roomParser';
+
+export type Member = { id: string; role: string; hash?: string };
+export type InviteState = { pending: string[]; members: Member[] };
 
 const POLL_INTERVAL_MS = 3000;
 
-function normalizeRoom(r: ChatRoom): ChatRoom {
-  return {
-    ...r,
-    chatid: Number(r.chatid),
-    chatname: String(r.chatname ?? `Chat #${r.chatid}`),
-    visibility: r.visibility === 'private' ? 'private' : 'public',
-  };
+export const MOCK_ARCHIVED_INVITATIONS: Invitation[] = [
+  {
+    id: 'arch-1',
+    chatid: 3,
+    room: 'Übungsblatt 3 — Mathe 1',
+    icon: '💬',
+    from: 'abcdit09',
+    when: '3 Tage her',
+    status: 'accepted',
+    channelName: 'Übungsblatt 3',
+  },
+  {
+    id: 'arch-2',
+    chatid: 99,
+    room: 'Gaming-Gruppe',
+    icon: '🎮',
+    from: 'abcdit77',
+    when: '1 Woche her',
+    status: 'rejected',
+    channelName: 'Gaming-Gruppe',
+  },
+];
+
+const boldText = (parts: Array<string | { bold: string }>) =>
+  createElement(
+    Fragment,
+    null,
+    ...parts.map((part, idx) =>
+      typeof part === 'string' ? part : createElement('strong', { key: idx }, part.bold),
+    ),
+  );
+
+export const MOCK_INITIAL_NOTIFS: Notif[] = [
+  {
+    id: 'n1',
+    unread: true,
+    time: 'vor 2 Stunden',
+    target: { type: 'invitations' },
+    html: boldText([{ bold: 'abcdit44' }, ' hat dich zur ', { bold: 'Lerngruppe B' }, ' eingeladen.']),
+  },
+  {
+    id: 'n2',
+    unread: true,
+    time: 'vor 3 Stunden',
+    target: { type: 'channel', channelId: '1' },
+    html: boldText([
+      { bold: '[Dozent]' },
+      ' prof.mueller hat eine neue Nachricht in ',
+      { bold: 'Mathe 1' },
+      ' gepostet.',
+    ]),
+  },
+  {
+    id: 'n3',
+    unread: true,
+    time: 'vor 4 Stunden',
+    target: { type: 'channel', channelId: '2' },
+    html: boldText([{ bold: 'abcdit09' }, ' hat eine Datei in ', { bold: 'Lerngruppe A' }, ' geteilt.']),
+  },
+  {
+    id: 'n4',
+    unread: false,
+    time: 'gestern',
+    target: { type: 'channel', channelId: '4' },
+    html: boldText(['Du bist ', { bold: 'Programmierung 1' }, ' beigetreten.']),
+  },
+  {
+    id: 'n5',
+    unread: false,
+    time: 'vor 2 Tagen',
+    target: { type: 'channel', channelId: '3' },
+    html: boldText([
+      { bold: 'abcdit09' },
+      ' hat deine Einladung zu ',
+      { bold: 'Übungsblatt 3' },
+      ' angenommen.',
+    ]),
+  },
+  {
+    id: 'n6',
+    unread: false,
+    time: 'vor 1 Monat',
+    target: { type: 'archive' },
+    html: boldText(['Kurs ', { bold: 'Mathe 1 (SS25)' }, ' wurde archiviert. Nur-Lese-Modus aktiv.']),
+  },
+];
+
+export interface UseChatOptions {
+  token: string | null;
+  isSessionReady: boolean;
+  userId: string;
+  displayName: string;
+  setDisplayName: (name: string) => void;
+  serverMode: ServerMode;
+  screen: ScreenId;
+  navigate: (id: ScreenId) => void;
+  replace: (id: ScreenId) => void;
+  back: () => void;
+  toast: (text: string) => void;
+  markOb: (step: number) => void;
+  setCollapsed: React.Dispatch<React.SetStateAction<string[]>>;
+  setSubgroupModal: (modId: string | null) => void;
+  setModuleModalOpen: (open: boolean) => void;
 }
 
-function normalizeMessage(m: ChatMessage): ChatMessage {
-  const rawImportant = m.important as unknown;
-  return {
-    ...m,
-    id: Number(m.id),
-    chatid: Number(m.chatid),
-    important: Boolean(rawImportant && rawImportant !== '0' && rawImportant !== 'false'),
-    text: m.text ?? '',
-  };
-}
+/**
+ * Manages all Server-State (API data, 3s polling, synchronization, and server mutations):
+ * - Modules & Channels (`getchats`, `createchat`, `joinchat`, `leavechat`, `deletechat`)
+ * - Active room messages & automatic 3s polling (`getmessages`, `postmessage`)
+ * - User profiles (`getprofiles`)
+ * - Invitations & Notifications (`getinvites`, `invite`, `rejectinvite`)
+ */
+export function useChat({
+  token,
+  isSessionReady,
+  userId,
+  displayName,
+  setDisplayName,
+  serverMode,
+  screen,
+  navigate,
+  replace,
+  back,
+  toast,
+  markOb,
+  setCollapsed,
+  setSubgroupModal,
+  setModuleModalOpen,
+}: UseChatOptions) {
+  const [modules, setModules] = useState<Module[]>(() =>
+    INITIAL_MODULES.map((m) => ({
+      ...m,
+      participants: isMockModeEnabled() ? m.participants : 0,
+      joined: isMockModeEnabled() ? m.joined : false,
+    })),
+  );
+  const [channels, setChannels] = useState<Channel[]>([]);
+  const [serverRooms, setServerRooms] = useState<ChatRoom[]>([]);
+  const [profiles, setProfiles] = useState<UserProfile[]>([]);
+  const [loadingRooms, setLoadingRooms] = useState(false);
 
-/** Loads rooms (getchats) and messages of the selected room (getmessages) with loading and error states. */
-export function useChat(token: string, chatId: number) {
-  // Chat list state (getchats)
-  const [roomsState, setRoomsState] = useState<{
-    token: string;
-    list: ChatRoom[];
-    initialLoaded: boolean;
-    error: string | null;
-  }>({
-    token: '',
-    list: [],
-    initialLoaded: false,
-    error: null,
-  });
-  const [invites, setInvites] = useState<ChatInvite[]>([]);
-  const [refreshingRooms, setRefreshingRooms] = useState(false);
+  const [activeChannelId, setActiveChannelIdState] = useState<string>('0');
+  const activeChannelIdRef = useRef<string>('0');
+  const setActiveChannelId = useCallback((id: string) => {
+    activeChannelIdRef.current = id;
+    setActiveChannelIdState(id);
+  }, []);
 
-  // Messages state (getmessages)
-  const [messagesState, setMessagesState] = useState<{
-    token: string;
-    byRoom: Record<number, ChatMessage[]>;
-    loadedRooms: Record<number, boolean>;
-    errorsByRoom: Record<number, string | null>;
-  }>({
-    token: '',
-    byRoom: {},
-    loadedRooms: {},
-    errorsByRoom: {},
-  });
-  const [refreshingMessages, setRefreshingMessages] = useState(false);
-  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const localChannelsRef = useRef<Map<string, Channel>>(new Map());
+  const localModulesRef = useRef<Map<string, Module>>(new Map());
 
-  // Action / Mutation states
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [inviteMap, setInviteMap] = useState<Record<string, InviteState>>({});
+  const [invitations, setInvitations] = useState<Invitation[]>(() =>
+    isMockModeEnabled() ? MOCK_ARCHIVED_INVITATIONS : [],
+  );
+  const [notifs, setNotifs] = useState<Notif[]>(() =>
+    isMockModeEnabled() ? MOCK_INITIAL_NOTIFS : [],
+  );
 
-  const pollNow = useRef<() => Promise<void>>(async () => {});
+  /** Resets cached server state when switching between Live, Backup, and Mock server modes. */
+  const resetServerStateForMode = useCallback((mode: ServerMode) => {
+    const useMock = mode === 'mock';
+    localChannelsRef.current.clear();
+    localModulesRef.current.clear();
+    setChannels([]);
+    setServerRooms([]);
+    setInviteMap({});
+    setInvitations(useMock ? MOCK_ARCHIVED_INVITATIONS : []);
+    setNotifs(useMock ? MOCK_INITIAL_NOTIFS : []);
+    setModules(
+      INITIAL_MODULES.map((m) => ({
+        ...m,
+        participants: useMock ? m.participants : 0,
+        joined: useMock ? m.joined : false,
+      })),
+    );
+  }, []);
 
-  // Load chat rooms (getchats) + invites (getinvites)
+  // ── Load rooms (getchats), invites (getinvites), and profiles (getprofiles) from Backend ──
   const reloadRooms = useCallback(async () => {
-    setRefreshingRooms(true);
+    if (!token || !isSessionReady) return;
+    setLoadingRooms(true);
     try {
-      const [chatsRes, invitesRes] = await Promise.all([
+      const [chatsRes, invitesRes, profilesRes] = await Promise.all([
         chatApi.getChats(token),
-        chatApi.getInvites(token).catch(() => ({ invites: [] as ChatInvite[] })),
+        chatApi.getInvites(token).catch(() => ({ invites: [] })),
+        chatApi.getProfiles(token).catch(() => ({ profiles: [] })),
       ]);
-      const normalized = (chatsRes.chats ?? []).map(normalizeRoom);
-      setRoomsState({ token, list: normalized, initialLoaded: true, error: null });
-      setInvites(
-        (invitesRes.invites ?? []).map((inv) => ({
-          ...inv,
-          chatid: Number(inv.chatid),
-        })),
-      );
-    } catch (e) {
-      const errMsg = formatError(e);
-      setRoomsState((prev) =>
-        prev.token === token
-          ? { ...prev, initialLoaded: true, error: errMsg }
-          : { token, list: [], initialLoaded: true, error: errMsg },
-      );
-    } finally {
-      setRefreshingRooms(false);
-    }
-  }, [token]);
 
-  // Initial getchats call when token changes
-  useEffect(() => {
-    let cancelled = false;
+      const rawRooms = (chatsRes.chats ?? []).map((r) => ({
+        ...r,
+        chatid: Number(r.chatid),
+      }));
+      setServerRooms(rawRooms);
+      const fetchedProfiles = profilesRes.profiles ?? [];
+      setProfiles(fetchedProfiles);
 
-    Promise.all([
-      chatApi.getChats(token),
-      chatApi.getInvites(token).catch(() => ({ invites: [] as ChatInvite[] })),
-    ])
-      .then(([chatsRes, invitesRes]) => {
-        if (cancelled) return;
-        const normalized = (chatsRes.chats ?? []).map(normalizeRoom);
-        setRoomsState({ token, list: normalized, initialLoaded: true, error: null });
-        setInvites(
-          (invitesRes.invites ?? []).map((inv) => ({
-            ...inv,
-            chatid: Number(inv.chatid),
-          })),
+      // Update displayName if current user exists in server profiles
+      const myProfile = fetchedProfiles.find(
+        (p) => p.userid.toLowerCase() === userId.toLowerCase(),
+      );
+      if (myProfile?.fullname) {
+        setDisplayName(myProfile.fullname);
+      } else if (myProfile?.nickname) {
+        setDisplayName(myProfile.nickname);
+      }
+
+      // Sync modules (including dynamically created server modules)
+      const baseMods = [
+        ...INITIAL_MODULES,
+        ...Array.from(localModulesRef.current.values()).filter(
+          (lm) => !INITIAL_MODULES.some((im) => im.id === lm.id),
+        ),
+      ];
+      const syncedMods = syncModulesWithServerRooms(
+        rawRooms,
+        baseMods,
+        isMockModeEnabled(),
+        userId,
+      ).map((m) => {
+        const localMod = localModulesRef.current.get(m.id);
+        if (localMod && localMod.joined) {
+          return {
+            ...m,
+            short: localMod.short || m.short,
+            full: localMod.full || m.full,
+            code: localMod.code || m.code,
+            prof: localMod.prof || m.prof,
+            category: localMod.category || m.category,
+            joined: true,
+            participants: Math.max(1, m.participants, localMod.participants),
+          };
+        }
+        return m;
+      });
+      setModules(syncedMods);
+
+      setChannels((prev) => {
+        const msgMap = new Map(prev.map((c) => [c.id, c.messages]));
+        const joinedRooms = rawRooms.filter(
+          (r) =>
+            isRoomJoinedByUser(r, userId) ||
+            localChannelsRef.current.has(String(r.chatid)),
         );
-      })
-      .catch((e) => {
-        if (cancelled) return;
-        const errMsg = formatError(e);
-        setRoomsState((prev) =>
-          prev.token === token
-            ? { ...prev, initialLoaded: true, error: errMsg }
-            : { token, list: [], initialLoaded: true, error: errMsg },
+        const parsed = joinedRooms.map((r) =>
+          parseChatRoom(r, msgMap.get(String(r.chatid)) ?? [], syncedMods),
         );
+        // Preserve locally created/joined channels even if the server's getchats response is delayed
+        for (const [localId, localCh] of localChannelsRef.current.entries()) {
+          if (!parsed.some((c) => c.id === localId)) {
+            parsed.push({
+              ...localCh,
+              messages: msgMap.get(localId) ?? localCh.messages,
+            });
+          }
+        }
+        // Ensure Main Chat (#0) is always available as a real room on Live and Backup servers
+        if (!isMockModeEnabled() && !parsed.some((c) => c.chatid === 0)) {
+          parsed.unshift({
+            id: '0',
+            chatid: 0,
+            rawName: 'Hauptchat (#0)',
+            name: 'Hauptchat (#0)',
+            icon: '💬',
+            subtype: 'custom',
+            members: Math.max(1, fetchedProfiles.length),
+            visibility: 'public',
+            messages: msgMap.get('0') ?? [],
+          });
+        }
+        // Use activeChannelIdRef.current to avoid stale closure overwriting newly selected room
+        const currentActiveId = activeChannelIdRef.current;
+        if (parsed.length > 0 && !parsed.some((c) => c.id === currentActiveId)) {
+          setActiveChannelId(parsed[0]!.id);
+        }
+        return parsed;
       });
 
-    return () => {
-      cancelled = true;
-    };
-  }, [token]);
+      const serverInvites = (invitesRes.invites ?? []).map((inv) =>
+        parseChatInvite(inv, syncedMods.length ? syncedMods : INITIAL_MODULES),
+      );
+      setInvitations((prevInv) => {
+        const archivedInv = prevInv.filter((i) => i.status !== 'open');
+        const archivedChatIds = new Set(archivedInv.map((i) => i.chatid));
+        const openFiltered = serverInvites.filter((i) => !archivedChatIds.has(i.chatid));
+        return [...openFiltered, ...archivedInv];
+      });
 
-  // Load and poll messages for active chatId (getmessages)
+      // Surface real server invitations as notifications in Live mode
+      if (!isMockModeEnabled() && serverInvites.length > 0) {
+        setNotifs((prevNotifs) => {
+          const existingIds = new Set(prevNotifs.map((n) => n.id));
+          const inviteNotifs: Notif[] = serverInvites
+            .filter((inv) => !existingIds.has(`inv-notif-${inv.id}`))
+            .map((inv) => ({
+              id: `inv-notif-${inv.id}`,
+              unread: true,
+              time: inv.when,
+              target: { type: 'invitations' as const },
+              html: boldText([
+                { bold: inv.from },
+                ' hat dich zu ',
+                { bold: inv.room },
+                ' eingeladen.',
+              ]),
+            }));
+          return [...inviteNotifs, ...prevNotifs];
+        });
+      }
+    } catch (e) {
+      toast(formatError(e));
+    } finally {
+      setLoadingRooms(false);
+    }
+  }, [token, isSessionReady, userId, setDisplayName, setActiveChannelId, toast]);
+
   useEffect(() => {
+    if (!token || !isSessionReady) return;
+    const timer = window.setTimeout(() => {
+      void reloadRooms();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [token, isSessionReady, serverMode, reloadRooms]);
+
+  const channel = useCallback(
+    (id: string) => channels.find((c) => c.id === id),
+    [channels],
+  );
+  const moduleOf = useCallback(
+    (c?: Channel) => modules.find((m) => m.id === c?.moduleId),
+    [modules],
+  );
+
+  const activeChannel: Channel = channel(activeChannelId) ??
+    channels[0] ?? {
+      id: '0',
+      chatid: 0,
+      rawName: 'Main Chat',
+      name: 'Main Chat',
+      icon: '💬',
+      members: Math.max(1, profiles.length),
+      messages: [],
+    };
+
+  // ── Load & Poll Messages (getmessages) for activeChannel ──
+  const pollMessagesNow = useRef<() => Promise<void>>(async () => {});
+  const activeChatId = activeChannel.chatid;
+
+  useEffect(() => {
+    if (!token || !isSessionReady) return;
+    const targetChatId = activeChatId;
+    const targetIdStr = String(targetChatId);
     let lastId = 0;
     let cancelled = false;
 
-    const poll = async (manual = false) => {
-      if (manual) setRefreshingMessages(true);
+    const poll = async () => {
+      if (!token || !isSessionReady) return;
       try {
-        const res = await chatApi.getMessages(token, chatId, lastId);
-        const fresh = (res.messages ?? []).map(normalizeMessage);
+        const res = await chatApi.getMessages(token, targetChatId, lastId);
         if (cancelled) return;
-
-        if (fresh.length > 0) {
-          lastId = Math.max(lastId, ...fresh.map((m) => m.id));
-        }
-
-        setMessagesState((prev) => {
-          const baseByRoom = prev.token === token ? prev.byRoom : {};
-          const baseLoaded = prev.token === token ? prev.loadedRooms : {};
-          const baseErrors = prev.token === token ? prev.errorsByRoom : {};
-          const existing = baseByRoom[chatId] ?? [];
-          const known = new Set(existing.map((m) => m.id));
-          const merged = [...existing, ...fresh.filter((m) => !known.has(m.id))].sort(
-            (a, b) => a.id - b.id,
+        const rawMsgs = res.messages ?? [];
+        if (rawMsgs.length > 0) {
+          lastId = Math.max(lastId, ...rawMsgs.map((m) => Number(m.id)));
+          const parsedMsgs = rawMsgs.map((m) =>
+            parseChatMessage(m, userId, token ?? undefined),
           );
-          return {
-            token,
-            byRoom: { ...baseByRoom, [chatId]: merged },
-            loadedRooms: { ...baseLoaded, [chatId]: true },
-            errorsByRoom: { ...baseErrors, [chatId]: null },
-          };
-        });
-
-        setLastSyncedAt(new Date().toLocaleTimeString('de-DE'));
-      } catch (e) {
-        if (cancelled) return;
-        const errMsg = formatError(e);
-        setMessagesState((prev) => {
-          const baseByRoom = prev.token === token ? prev.byRoom : {};
-          const baseLoaded = prev.token === token ? prev.loadedRooms : {};
-          const baseErrors = prev.token === token ? prev.errorsByRoom : {};
-          return {
-            token,
-            byRoom: baseByRoom,
-            loadedRooms: { ...baseLoaded, [chatId]: true },
-            errorsByRoom: { ...baseErrors, [chatId]: errMsg },
-          };
-        });
-      } finally {
-        if (!cancelled && manual) setRefreshingMessages(false);
+          setChannels((prev) =>
+            prev.map((c) => {
+              if (c.id !== targetIdStr) return c;
+              const knownIds = new Set(c.messages.map((x) => x.id));
+              const newItems = parsedMsgs.filter((x) => !knownIds.has(x.id));
+              if (newItems.length === 0) return c;
+              return { ...c, messages: [...c.messages, ...newItems] };
+            }),
+          );
+        }
+      } catch {
+        // Ignore transient polling errors
       }
     };
 
-    pollNow.current = () => poll(true);
+    pollMessagesNow.current = poll;
+    poll();
 
-    poll(false);
-    const timer = setInterval(() => {
-      poll(false);
-    }, POLL_INTERVAL_MS);
-
+    const timer = window.setInterval(poll, POLL_INTERVAL_MS);
     return () => {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [token, chatId]);
+  }, [token, isSessionReady, userId, activeChatId]);
 
-  const reloadMessages = useCallback(async () => {
-    await pollNow.current();
-  }, []);
+  const archivedChatId = channels.find((c) => c.archived)?.chatid;
 
-  /** Sends a message and returns true on success, false on error. */
-  const send = async (message: NewMessage): Promise<boolean> => {
-    setSending(true);
-    setError(null);
+  useEffect(() => {
+    if (screen !== 'archive' || !token || !isSessionReady || archivedChatId === undefined) return;
+    const archIdStr = String(archivedChatId);
+    chatApi
+      .getMessages(token, archivedChatId, 0)
+      .then((res) => {
+        const parsed = (res.messages ?? []).map((m) =>
+          parseChatMessage(m, userId, token ?? undefined),
+        );
+        setChannels((prev) =>
+          prev.map((c) => (c.id === archIdStr ? { ...c, messages: parsed } : c)),
+        );
+      })
+      .catch(() => {});
+  }, [screen, token, isSessionReady, userId, archivedChatId]);
+
+  // ── Messages & Attachments (postmessage) ──
+  const sendMessage = async (chId: string, text: string) => {
+    const target = channel(chId) ?? activeChannel;
+    if (!token || !text.trim() || target.archived) return;
     try {
-      await chatApi.postMessage(token, { ...message, chatid: chatId });
-      await pollNow.current();
-      return true;
+      await chatApi.postMessage(token, {
+        chatid: target.chatid,
+        text: text.trim(),
+      });
+      await pollMessagesNow.current();
     } catch (e) {
-      setError(formatError(e));
-      return false;
-    } finally {
-      setSending(false);
+      toast(formatError(e));
     }
   };
 
-  /** Creates a room and returns its id. */
-  const createRoom = async (name: string): Promise<number | undefined> => {
-    setError(null);
+  const attachFile = async (chId: string, selectedFile?: File) => {
+    const target = channel(chId) ?? activeChannel;
+    if (!token || target.archived) return;
+
     try {
-      const res = await chatApi.createChat(token, name);
-      await reloadRooms();
-      return Number(res.chatid);
+      if (selectedFile) {
+        const base64 = await fileToBase64(selectedFile);
+        const isImg = selectedFile.type.startsWith('image/');
+        const sizeLabel = formatFileSize(selectedFile.size);
+        const metaText = `[ATTACHMENT::${selectedFile.name}::${sizeLabel}::${isImg ? 'img' : 'pdf'}]`;
+
+        await chatApi.postMessage(token, {
+          chatid: target.chatid,
+          text: metaText,
+          photo: isImg ? base64 : undefined,
+          file: !isImg ? base64 : undefined,
+        });
+      } else {
+        const n = target.messages.filter((m) => m.file && m.from === 'self').length + 1;
+        const fname = `Notizen_${n}.pdf`;
+        const fsize = `${120 + n * 37} KB`;
+        const metaText = `[ATTACHMENT::${fname}::${fsize}::pdf]`;
+        await chatApi.postMessage(token, {
+          chatid: target.chatid,
+          text: metaText,
+          file: 'data:application/pdf;base64,JVBERi0xLjQKJcfs...',
+        });
+      }
+      await pollMessagesNow.current();
+      toast('Datei hochgeladen');
     } catch (e) {
-      setError(formatError(e));
+      toast(formatError(e));
+    }
+  };
+
+  // ── Room, Module & Subgroup creation / joining / leaving connected to chatApi ──
+  const openChannel = useCallback(
+    (chId: string, push = true) => {
+      setActiveChannelId(chId);
+      const c = channels.find((item) => item.id === chId);
+      if (c?.moduleId) {
+        setCollapsed((prev) => prev.filter((id) => id !== c.moduleId));
+      }
+      if (push) navigate(c?.archived ? 'archive' : 'chat');
+    },
+    [channels, navigate, setActiveChannelId, setCollapsed],
+  );
+
+  const leaveChannel = async (chId: string) => {
+    const target = channel(chId);
+    if (!target || !token) return;
+    try {
+      await chatApi.leaveChat(token, target.chatid);
+      localChannelsRef.current.delete(chId);
+      if (target.moduleId && target.subtype === 'main') {
+        localModulesRef.current.delete(target.moduleId);
+      }
+      setChannels((cs) => cs.filter((c) => c.id !== chId));
+      toast(`${target.name} verlassen`);
+      back();
+      reloadRooms();
+    } catch (e) {
+      toast(formatError(e));
+    }
+  };
+
+  const deleteChannel = async (chId: string) => {
+    const target = channel(chId);
+    if (!target || !token) return;
+    try {
+      await chatApi.deleteChat(token, target.chatid);
+      localChannelsRef.current.delete(chId);
+      if (target.moduleId && target.subtype === 'main') {
+        localModulesRef.current.delete(target.moduleId);
+      }
+      setChannels((cs) => cs.filter((c) => c.id !== chId));
+      toast(`${target.name} gelöscht`);
+      back();
+      reloadRooms();
+    } catch (e) {
+      toast(formatError(e));
+    }
+  };
+
+  const createModule = async (
+    shortName: string,
+    fullName: string,
+    codeInput: string,
+    profInput: string,
+    category: string,
+  ): Promise<string | undefined> => {
+    if (!token) return undefined;
+    const shortClean = shortName.trim().slice(0, 14);
+    const fullClean = fullName.trim() || shortClean;
+    const slug = sanitizeServerToken(shortClean) || slugifyName(shortClean);
+    const words = shortClean.split(/\s+/).filter(Boolean);
+    const abbr =
+      words.length >= 2
+        ? `${words[0]![0]}${words[1]![0]}`.toUpperCase()
+        : shortClean.slice(0, 2).toUpperCase();
+
+    const newMod: Module = {
+      id: `mod_${slug.toLowerCase()}`,
+      slug,
+      abbr,
+      short: shortClean,
+      full: fullClean,
+      code: codeInput.trim() || `MOD-${abbr}`,
+      prof: profInput.trim() || displayName,
+      participants: 1,
+      category: category || CATEGORIES[0]!,
+      joined: true,
+    };
+
+    const rawName = buildModuleMainRoomName(newMod);
+    try {
+      const res = await chatApi.createChat(token, rawName);
+      const newChatId = Number(res.chatid);
+      if (!res.chatid && res.chatid !== 0) {
+        throw new Error('Server hat keine gültige Chat-ID für das neue Modul zurückgegeben.');
+      }
+      const newId = String(newChatId);
+
+      localModulesRef.current.set(newMod.id, newMod);
+      setModules((prev) => {
+        const exists = prev.some((m) => m.id === newMod.id);
+        return exists
+          ? prev.map((m) =>
+              m.id === newMod.id
+                ? { ...m, joined: true, participants: Math.max(1, m.participants) }
+                : m,
+            )
+          : [...prev, newMod];
+      });
+      setCollapsed((prev) => prev.filter((x) => x !== newMod.id));
+
+      const mainChannel: Channel = {
+        id: newId,
+        chatid: newChatId,
+        rawName,
+        name: 'Hauptkanal',
+        icon: '💬',
+        moduleId: newMod.id,
+        subtype: 'main',
+        members: 1,
+        visibility: 'public',
+        messages: [],
+      };
+      localChannelsRef.current.set(newId, mainChannel);
+      setChannels((cs) => [...cs.filter((c) => c.id !== newId), mainChannel]);
+      setActiveChannelId(newId);
+      setModuleModalOpen(false);
+      markOb(1);
+      toast(`Modul „${newMod.short}“ angelegt (#${newChatId})`);
+      if (screen !== 'chat') navigate('chat');
+      void reloadRooms();
+      return newId;
+    } catch (e) {
+      toast(formatError(e));
       return undefined;
     }
   };
 
-  /** Joins a room by chatId and reloads the room list. */
-  const joinRoom = async (targetChatId: number): Promise<boolean> => {
-    setError(null);
+  const createSubgroup = async (
+    moduleId: string,
+    name: string,
+    type: string,
+  ): Promise<string | undefined> => {
+    const mod = modules.find((m) => m.id === moduleId);
+    if (!mod || !token) return undefined;
+    const rawName = buildSubgroupRoomName(mod, name, type);
+    try {
+      const res = await chatApi.createChat(token, rawName);
+      const newChatId = Number(res.chatid);
+      const newId = String(newChatId);
+      const subtype: ChannelSubtype =
+        type === 'Übungsblatt' ? 'exercise' : type === 'Projekt' ? 'project' : 'study';
+      const optimistic: Channel = {
+        id: newId,
+        chatid: newChatId,
+        rawName,
+        name: name.trim(),
+        icon: '💬',
+        moduleId,
+        subtype,
+        members: 1,
+        visibility: 'public',
+        messages: [],
+      };
+      localChannelsRef.current.set(newId, optimistic);
+      setChannels((cs) => [...cs.filter((c) => c.id !== newId), optimistic]);
+      setActiveChannelId(newId);
+      setSubgroupModal(null);
+      markOb(2);
+      toast(`${type} „${name.trim()}“ erstellt (#${newChatId})`);
+      if (screen !== 'chat') navigate('chat');
+      void reloadRooms();
+      return newId;
+    } catch (e) {
+      toast(formatError(e));
+      return undefined;
+    }
+  };
+
+  const createCustomGroup = async (name: string, type: string, invitees: string[]) => {
+    if (!token) return;
+    const rawName = buildCustomGroupRoomName(name);
+    const icon = type === 'Studiengruppe' ? '📖' : type.startsWith('AStA') ? '🏛️' : '🔧';
+    try {
+      const res = await chatApi.createChat(token, rawName);
+      const newChatId = Number(res.chatid);
+      const newId = String(newChatId);
+      const optimistic: Channel = {
+        id: newId,
+        chatid: newChatId,
+        rawName,
+        name: name.trim(),
+        icon,
+        members: 1,
+        visibility: 'public',
+        messages: [],
+      };
+      localChannelsRef.current.set(newId, optimistic);
+      setChannels((cs) => [...cs.filter((c) => c.id !== newId), optimistic]);
+      setInviteMap((m) => ({
+        ...m,
+        [newId]: { pending: invitees, members: [{ id: 'self', role: 'Ersteller' }] },
+      }));
+
+      if (invitees.length > 0) {
+        chatApi
+          .getProfiles(token)
+          .then(async (profRes) => {
+            const list = profRes.profiles ?? [];
+            setProfiles(list);
+            for (const targetUid of invitees) {
+              const found = list.find(
+                (p) => p.userid.toLowerCase() === targetUid.trim().toLowerCase(),
+              );
+              if (found && token) {
+                await chatApi.invite(token, newChatId, found.hash).catch(() => {});
+              }
+            }
+          })
+          .catch(() => {});
+      }
+
+      setActiveChannelId(newId);
+      replace('chat');
+      toast(
+        invitees.length
+          ? `Gruppe erstellt · ${invitees.length} Einladung(en) gesendet`
+          : 'Gruppe erstellt',
+      );
+      await reloadRooms();
+    } catch (e) {
+      toast(formatError(e));
+    }
+  };
+
+  const joinModule = async (id: string) => {
+    const m = modules.find((x) => x.id === id);
+    if (!m || !token) return;
+
+    const existingMain = channels.find(
+      (c) =>
+        !c.archived &&
+        c.moduleId === id &&
+        (c.subtype === 'main' || c.name === 'Hauptkanal' || /[:_]MAIN$/i.test(c.rawName)),
+    );
+
+    if (existingMain) {
+      localModulesRef.current.set(id, { ...m, joined: true });
+      setModules((ms) => ms.map((x) => (x.id === id ? { ...x, joined: true } : x)));
+      setCollapsed((prev) => prev.filter((x) => x !== id));
+      setActiveChannelId(existingMain.id);
+      markOb(1);
+      toast(`${m.full} geöffnet`);
+      if (screen !== 'chat') {
+        navigate('chat');
+      }
+      return;
+    }
+
+    try {
+      let latestRooms = serverRooms;
+      try {
+        const chatsRes = await chatApi.getChats(token);
+        latestRooms = (chatsRes.chats ?? []).map((r) => ({ ...r, chatid: Number(r.chatid) }));
+        setServerRooms(latestRooms);
+      } catch {
+        // fall back to cached serverRooms
+      }
+
+      const existingServerRoom = latestRooms.find((r) => {
+        const parsed = parseChatRoom(r, [], modules);
+        return !parsed.archived && parsed.moduleId === id && parsed.subtype === 'main';
+      });
+
+      let newChatId: number;
+      let rawName: string;
+
+      if (existingServerRoom) {
+        newChatId = Number(existingServerRoom.chatid);
+        rawName = String(existingServerRoom.chatname);
+        if (!isRoomJoinedByUser(existingServerRoom, userId)) {
+          await chatApi.joinChat(token, newChatId);
+        }
+      } else {
+        rawName = buildModuleMainRoomName(m);
+        const res = await chatApi.createChat(token, rawName);
+        newChatId = Number(res.chatid);
+      }
+
+      const newId = String(newChatId);
+      const joinedMod: Module = {
+        ...m,
+        joined: true,
+        participants: Math.max(1, m.participants + 1),
+      };
+      localModulesRef.current.set(id, joinedMod);
+      setModules((ms) => ms.map((x) => (x.id === id ? joinedMod : x)));
+      setCollapsed((prev) => prev.filter((x) => x !== id));
+
+      const joinedChannel: Channel = {
+        id: newId,
+        chatid: newChatId,
+        rawName,
+        name: 'Hauptkanal',
+        icon: '💬',
+        moduleId: id,
+        subtype: 'main',
+        members: Math.max(1, m.participants + 1),
+        visibility: 'public',
+        messages: [],
+      };
+      localChannelsRef.current.set(newId, joinedChannel);
+      setChannels((cs) => [...cs.filter((c) => c.id !== newId), joinedChannel]);
+      setActiveChannelId(newId);
+      markOb(1);
+      toast(`${m.full} beigetreten (#${newChatId})`);
+      if (screen !== 'chat') {
+        navigate('chat');
+      }
+      await reloadRooms();
+    } catch (e) {
+      toast(formatError(e));
+    }
+  };
+
+  const openModuleMain = (moduleId: string) => {
+    setCollapsed((prev) => prev.filter((id) => id !== moduleId));
+    const mainCh = channels.find(
+      (c) =>
+        !c.archived &&
+        c.moduleId === moduleId &&
+        (c.subtype === 'main' ||
+          c.name.toLowerCase() === 'hauptkanal' ||
+          /[:_]MAIN$/i.test(c.rawName)),
+    );
+    if (mainCh) {
+      setActiveChannelId(mainCh.id);
+      navigate('chat');
+    } else {
+      const anyCh = channels.find((c) => !c.archived && c.moduleId === moduleId);
+      if (anyCh) {
+        setActiveChannelId(anyCh.id);
+        navigate('chat');
+      } else {
+        void joinModule(moduleId);
+      }
+    }
+  };
+
+  const joinRoomById = async (targetChatId: number): Promise<boolean> => {
+    if (!token) return false;
     try {
       await chatApi.joinChat(token, targetChatId);
+      const idStr = String(targetChatId);
+      setActiveChannelId(idStr);
       await reloadRooms();
+      toast(`Raum #${targetChatId} beigetreten`);
       return true;
     } catch (e) {
-      setError(formatError(e));
+      toast(formatError(e));
       return false;
     }
   };
 
-  /** Leaves a room by chatId and reloads the room list. */
-  const leaveRoom = async (targetChatId: number): Promise<boolean> => {
-    setError(null);
+  // ── Members & Invitations (getprofiles, invite, getinvites, joinchat, rejectinvite) ──
+  const inviteState = (chId: string): InviteState => {
+    if (inviteMap[chId]) return inviteMap[chId];
+    const ch = channel(chId);
+    const rawRoom = serverRooms.find((r) => String(r.chatid) === chId);
+
+    if (!isMockModeEnabled() && rawRoom) {
+      const ownerObj =
+        rawRoom.owner && !Array.isArray(rawRoom.owner) ? rawRoom.owner : undefined;
+      const serverParticipants = Array.isArray(rawRoom.participants) ? rawRoom.participants : [];
+      const serverInvited = Array.isArray(rawRoom.invited) ? rawRoom.invited : [];
+
+      const members: Member[] = [];
+      const seenIds = new Set<string>();
+
+      for (const p of serverParticipants) {
+        const isMe = p.userid.toLowerCase() === userId.toLowerCase();
+        const isOwner = ownerObj?.userid?.toLowerCase() === p.userid.toLowerCase();
+        const memberId = isMe ? 'self' : p.userid;
+        if (!seenIds.has(memberId.toLowerCase())) {
+          seenIds.add(memberId.toLowerCase());
+          members.push({
+            id: memberId,
+            role: isOwner ? 'Ersteller' : 'Mitglied',
+            hash: p.hash,
+          });
+        }
+      }
+
+      if (!seenIds.has('self')) {
+        const isOwner =
+          ownerObj?.userid?.toLowerCase() === userId.toLowerCase() || rawRoom.role === 'owner';
+        members.unshift({ id: 'self', role: isOwner ? 'Ersteller' : 'Mitglied' });
+      }
+
+      const pending = serverInvited.map((inv) => inv.userid.toLowerCase());
+      return { pending, members };
+    }
+
+    const dynamicSenders = Array.from(
+      new Set(
+        (ch?.messages ?? [])
+          .map((m) => m.senderId)
+          .filter(
+            (uid): uid is string =>
+              typeof uid === 'string' && uid.toLowerCase() !== userId.toLowerCase(),
+          ),
+      ),
+    );
+    const defaultMembers: Member[] = [
+      { id: 'self', role: ch?.chatid === 0 ? 'Mitglied' : 'Ersteller' },
+      ...dynamicSenders.map((uid) => ({ id: uid, role: 'Mitglied' })),
+    ];
+    if (isMockModeEnabled() && defaultMembers.length === 1) {
+      defaultMembers.push({ id: 'abcdit09', role: 'Mitglied' });
+    }
+    return {
+      pending: isMockModeEnabled() ? ['abcdit44'] : [],
+      members: defaultMembers,
+    };
+  };
+
+  const updateInvite = (chId: string, fn: (s: InviteState) => InviteState) =>
+    setInviteMap((m) => ({ ...m, [chId]: fn(m[chId] ?? inviteState(chId)) }));
+
+  const sendInvite = async (chId: string, targetUser: string): Promise<string | null> => {
+    const cleanUser = targetUser.trim().toLowerCase();
+    const targetChannel = channel(chId) ?? activeChannel;
+    if (!token) return 'Nicht angemeldet';
+
     try {
-      await chatApi.leaveChat(token, targetChatId);
-      await reloadRooms();
-      return true;
+      const profRes = await chatApi.getProfiles(token);
+      const list = profRes.profiles ?? [];
+      setProfiles(list);
+      const found = list.find((p) => p.userid.toLowerCase() === cleanUser);
+
+      if (!found && !isMockModeEnabled()) {
+        const msg = `Nutzer „${cleanUser}“ ist noch nicht auf dem Server registriert.`;
+        toast(msg);
+        return msg;
+      }
+
+      if (found) {
+        await chatApi.invite(token, targetChannel.chatid, found.hash);
+      }
+
+      updateInvite(chId, (s) => ({
+        ...s,
+        pending: s.pending.includes(cleanUser) ? s.pending : [...s.pending, cleanUser],
+      }));
+      markOb(3);
+      toast(`Einladung an ${cleanUser} gesendet`);
+      return null;
     } catch (e) {
-      setError(formatError(e));
-      return false;
+      const errMsg = formatError(e);
+      toast(errMsg);
+      return errMsg;
     }
   };
 
-  /** Deletes a room by chatId and reloads the room list. */
-  const deleteRoom = async (targetChatId: number): Promise<boolean> => {
-    setError(null);
+  const withdrawInvite = (chId: string, user: string) => {
+    updateInvite(chId, (s) => ({ ...s, pending: s.pending.filter((p) => p !== user) }));
+    toast('Einladung zurückgezogen');
+  };
+
+  const removeMember = (chId: string, user: string) => {
+    updateInvite(chId, (s) => ({ ...s, members: s.members.filter((p) => p.id !== user) }));
+    toast(`${user} entfernt`);
+  };
+
+  const respondInvitation = async (id: string, accept: boolean) => {
+    const inv = invitations.find((i) => i.id === id);
+    if (!inv || !token) return;
+
+    setInvitations((is) =>
+      is.map((i) =>
+        i.id === id
+          ? { ...i, status: accept ? 'accepted' : 'rejected', when: 'gerade eben' }
+          : i,
+      ),
+    );
+
     try {
-      await chatApi.deleteChat(token, targetChatId);
-      await reloadRooms();
-      return true;
+      if (accept) {
+        await chatApi.joinChat(token, inv.chatid);
+        await reloadRooms();
+        toast(`${inv.channelName} beigetreten`);
+      } else {
+        await chatApi.rejectInvite(token, inv.chatid);
+        toast('Einladung abgelehnt');
+      }
     } catch (e) {
-      setError(formatError(e));
-      return false;
+      toast(formatError(e));
     }
   };
 
-  /** Rejects a pending room invite. */
-  const declineInvite = async (targetChatId: number): Promise<boolean> => {
-    setError(null);
-    try {
-      await chatApi.rejectInvite(token, targetChatId);
-      await reloadRooms();
-      return true;
-    } catch (e) {
-      setError(formatError(e));
-      return false;
-    }
+  // ── Notifications ──
+  const markAllRead = () => setNotifs((ns) => ns.map((n) => ({ ...n, unread: false })));
+  const openNotif = (n: Notif) => {
+    setNotifs((ns) => ns.map((x) => (x.id === n.id ? { ...x, unread: false } : x)));
+    const t = n.target;
+    if (t.type === 'invitations') navigate('invitations');
+    else if (t.type === 'archive') {
+      const arch = channels.find((c) => c.archived);
+      if (arch) openChannel(arch.id);
+      else navigate('archive');
+    } else if (t.type === 'catalog') navigate('catalog');
+    else if (channel(t.channelId)) openChannel(t.channelId);
   };
-
-  const rooms = roomsState.token === token ? roomsState.list : [];
-  const loadingRooms = roomsState.token !== token || !roomsState.initialLoaded;
-  const roomsError = roomsState.token === token ? roomsState.error : null;
-
-  const messages = messagesState.token === token ? (messagesState.byRoom[chatId] ?? []) : [];
-  const loadingMessages = messagesState.token !== token || !messagesState.loadedRooms[chatId];
-  const messagesError =
-    messagesState.token === token ? (messagesState.errorsByRoom[chatId] ?? null) : null;
 
   return {
-    // Rooms (getchats)
-    rooms,
-    invites,
+    modules,
+    setModules,
+    channels,
+    setChannels,
+    serverRooms,
+    profiles,
+    setProfiles,
     loadingRooms,
-    refreshingRooms,
-    roomsError,
     reloadRooms,
-
-    // Messages (getmessages)
-    messages,
-    loadingMessages,
-    refreshingMessages,
-    messagesError,
-    lastSyncedAt,
-    reloadMessages,
-
-    // Mutations & Errors
-    sending,
-    error,
-    clearError: () => setError(null),
-    send,
-    createRoom,
-    joinRoom,
-    leaveRoom,
-    deleteRoom,
-    declineInvite,
+    resetServerStateForMode,
+    channel,
+    moduleOf,
+    activeChannel,
+    activeChannelId,
+    setActiveChannelId,
+    openChannel,
+    leaveChannel,
+    deleteChannel,
+    createModule,
+    createSubgroup,
+    createCustomGroup,
+    joinModule,
+    openModuleMain,
+    joinRoomById,
+    sendMessage,
+    attachFile,
+    inviteState,
+    sendInvite,
+    withdrawInvite,
+    removeMember,
+    invitations,
+    respondInvitation,
+    notifs,
+    setNotifs,
+    markAllRead,
+    openNotif,
   };
 }

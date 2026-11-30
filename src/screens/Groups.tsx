@@ -13,11 +13,13 @@ import {
 } from 'lucide-react';
 import { CATEGORIES } from '../data/catalog';
 import { MainHeader, SubHeader, TabBar } from '../components/Layout';
-import { initials, useApp } from '../context/AppContext';
+import { initials, useAuthContext, useServerState, useUI } from '../context/AppContext';
 import { buildCustomGroupRoomName } from '../utils/roomParser';
 
 export function Catalog() {
-  const { modules, joinModule, openModuleMain, setModuleModalOpen, setSubgroupModal, mockMode } = useApp();
+  const { modules, joinModule, openModuleMain } = useServerState();
+  const { setModuleModalOpen, setSubgroupModal } = useUI();
+  const { mockMode } = useAuthContext();
   const [q, setQ] = useState('');
   const [joiningId, setJoiningId] = useState<string | null>(null);
   const needle = q.trim().toLowerCase();
@@ -128,7 +130,8 @@ export function Catalog() {
 }
 
 export function FreeGroup() {
-  const { createCustomGroup, mockMode } = useApp();
+  const { createCustomGroup } = useServerState();
+  const { mockMode } = useAuthContext();
   const [name, setName] = useState('');
   const [type, setType] = useState('Freies Projekt');
   const [invitee, setInvitee] = useState('');
@@ -231,9 +234,10 @@ export function FreeGroup() {
 }
 
 export function Invite() {
-  const p = useApp();
-  const ch = p.activeChannel;
-  const st = p.inviteState(ch.id);
+  const { activeChannel: ch, inviteState, sendInvite, profiles, withdrawInvite, removeMember } =
+    useServerState();
+  const { userId, displayName, mockMode } = useAuthContext();
+  const st = inviteState(ch.id);
   const [user, setUser] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
@@ -246,7 +250,7 @@ export function Invite() {
       return setErr(`${v} ist bereits eingeladen oder Mitglied`);
     setBusy(true);
     setErr('');
-    const errMsg = await p.sendInvite(ch.id, v);
+    const errMsg = await sendInvite(ch.id, v);
     setBusy(false);
     if (errMsg) {
       setErr(errMsg);
@@ -257,9 +261,9 @@ export function Invite() {
 
   // Registered server users who aren't invited/members yet, filtered by current search/input
   const needle = user.trim().toLowerCase();
-  const availableServerUsers = p.profiles.filter(
+  const availableServerUsers = profiles.filter(
     (prof) =>
-      prof.userid.toLowerCase() !== p.userId.toLowerCase() &&
+      prof.userid.toLowerCase() !== userId.toLowerCase() &&
       !st.pending.includes(prof.userid.toLowerCase()) &&
       !st.members.some((m) => m.id.toLowerCase() === prof.userid.toLowerCase()),
   );
@@ -364,11 +368,11 @@ export function Invite() {
                   <span className="name">{u}</span>
                   <span className="sub">Einladung gesendet</span>
                 </div>
-                {p.mockMode && (
+                {mockMode && (
                   <button
                     type="button"
                     className="list-action red"
-                    onClick={() => p.withdrawInvite(ch.id, u)}
+                    onClick={() => withdrawInvite(ch.id, u)}
                   >
                     Zurückziehen
                   </button>
@@ -386,17 +390,17 @@ export function Invite() {
             return (
               <div key={m.id} className="list-item">
                 <div className={`avatar sm${self ? '' : ' navy'}`}>
-                  {self ? initials(p.displayName)[0] : m.id[0]!.toUpperCase()}
+                  {self ? initials(displayName)[0] : m.id[0]!.toUpperCase()}
                 </div>
                 <div className="list-info">
-                  <span className="name">{self ? `${p.userId} (Du)` : m.id}</span>
+                  <span className="name">{self ? `${userId} (Du)` : m.id}</span>
                   <span className="sub">{m.role}</span>
                 </div>
-                {!self && p.mockMode && (
+                {!self && mockMode && (
                   <button
                     type="button"
                     className="list-action"
-                    onClick={() => p.removeMember(ch.id, m.id)}
+                    onClick={() => removeMember(ch.id, m.id)}
                   >
                     Entfernen
                   </button>
@@ -411,7 +415,7 @@ export function Invite() {
 }
 
 export function Invitations() {
-  const { invitations, respondInvitation, joinRoomById, openChannel } = useApp();
+  const { invitations, respondInvitation, joinRoomById, openChannel } = useServerState();
   const [joinId, setJoinId] = useState('');
   const [joining, setJoining] = useState(false);
 
@@ -528,10 +532,11 @@ export function Invitations() {
 }
 
 export function FileView() {
-  const p = useApp();
-  const { file, sharedBy, channelId } = p.openFileState;
-  const ch = p.channel(channelId);
-  const mod = p.moduleOf(ch);
+  const { openFileState, toast } = useUI();
+  const { channel, moduleOf } = useServerState();
+  const { file, sharedBy, channelId } = openFileState;
+  const ch = channel(channelId);
+  const mod = moduleOf(ch);
   const isImg = file.kind === 'img';
   const ext = file.name.split('.').pop()?.toUpperCase();
 
@@ -544,7 +549,7 @@ export function FileView() {
       a.rel = 'noopener noreferrer';
       a.click();
     }
-    p.toast(`${file.name} heruntergeladen`);
+    toast(`${file.name} heruntergeladen`);
   };
 
   return (
@@ -600,7 +605,7 @@ export function FileView() {
         </button>
         <button
           className="btn-secondary"
-          onClick={() => p.toast('Link in die Zwischenablage kopiert')}
+          onClick={() => toast('Link in die Zwischenablage kopiert')}
         >
           <Share2 size={18} /> Teilen
         </button>

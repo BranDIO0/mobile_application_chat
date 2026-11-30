@@ -9,28 +9,34 @@ It talks to the HSE chat server and covers three tabs:
 2. **Chat** – a minimal chat client (rooms, messages, attachments, user list).
 3. **Profile** – shows the logged-in user's profile details and allows self-service account deletion (`deregister`).
 
-## 2. Architecture
+## 2. Architecture & State Management Concept (ADR-002)
 
 ```mermaid
 flowchart LR
-    UI["React components / pages"] --> Hooks["Hooks (useAuth, useChat)"]
-    Hooks --> API["api/chatApi.ts"]
-    UI --> API
-    API --> Client["api/client.ts (fetch)"]
-    Client --> Proxy["Vite dev proxy /api-proxy"]
+    UI["Screens & Components\n(Local UI State: useState)"] --> UIState["Cross-Screen Client State\n(useUI & useAuthContext)"]
+    UI --> ServerState["Server State & 3s Polling\n(useServerState / useChat)"]
+    ServerState --> API["api/chatApi.ts"]
+    UIState --> API
+    API --> Client["api/client.ts (fetch / mockServer)"]
+    Client --> Proxy["Vite dev proxy /api-proxy & /api-backup-proxy"]
     Proxy --> Server["HSE chat server www2.hs-esslingen.de/~chkohl/chat"]
 ```
 
 | Layer | Folder | Responsibility |
 |-------|--------|----------------|
-| Pages | `src/pages/` | Compose components for one tab (`ApiTestPage`, `ChatPage`, `ProfilePage`) |
-| Components | `src/components/` | Rendering only; small, one job each |
-| Hooks | `src/hooks/` | State & side effects (auth, polling) |
-| API | `src/api/` | HTTP communication with the chat server |
+| Screens | `src/screens/` | 15 mobile screens (`Auth.tsx`, `Chat.tsx`, `Groups.tsx`, `Account.tsx`) + local form/dialog `useState` |
+| Components | `src/components/` | Shared layout building blocks (`Layout.tsx`: `MainHeader`, `SubHeader`, `TabBar`, `ChatArea`, `InputBar`) |
+| Cross-Screen Client State | `src/context/UIContext.tsx` & `src/hooks/useAuth.ts` | Navigation stack, active chat category tab, tree collapse state, modals, toasts, accessibility settings (`useUI`) + session token, server mode, and `X-Access-Token` (`useAuthContext`) |
+| Server State | `src/hooks/useChat.ts` | Rooms, modules, user profiles, invitations, 3s message polling, and server mutations (`useServerState`) |
+| API | `src/api/` | Stateless HTTP communication with the chat server (`client.ts`, `chatApi.ts`, `mockServer.ts`) |
+| Data & Utils | `src/data/`, `src/utils/` | Initial module catalog (`catalog.ts`), room name parser (`roomParser.ts`), base64 helper (`fileToBase64.ts`) |
 | Types | `src/types.ts` | Shared TypeScript types + error code table |
-| Utils | `src/utils/` | Generic helpers (`fileToBase64`) |
 
-Data flows one way: **API → hooks → pages → components**. Components never call `fetch` directly.
+### Binding State Management Rules (see [ADR-002 v1](ADR_002/ADR-002.md) & [ADR-002 v2](ADR_002/ADR-002-v2-state-management-concept.md))
+Following the principle **"Klein anfangen, bei Bedarf wachsen"**, state is strictly separated into three tiers across the entire app:
+1. **Local UI State (`useState` in component):** Form inputs, validation errors, search queries, local dropdown menus, and confirmation dialogs.
+2. **Cross-Screen Client State (`useUI()` & `useAuthContext()`):** Navigation stack, active chat filter tab (`ws26` | `custom` | `archive`), module tree collapse state, global modals, toasts, accessibility settings, and auth/connection state. *(Growth path: Zustand)*
+3. **Server State (`useServerState()` via `useChat`):** All backend data (rooms, modules, messages with 3s polling, profiles, invitations) and mutations. Components never call `chatApi` or `fetch` directly inside their own `useEffect`. *(Growth path: TanStack Query)*
 
 ## 3. Folder structure
 
