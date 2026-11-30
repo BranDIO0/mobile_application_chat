@@ -1057,12 +1057,13 @@ export function useChat({
     }
   };
 
-  const attachFile = async (chId: string, selectedFile?: File) => {
+  const attachFile = async (chId: string, selectedFile?: File, captionText?: string) => {
     const target = channel(chId) ?? activeChannel;
     if (!token || target.archived) return;
 
     const tempId = `temp-file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const timeLabel = formatNowTime();
+    const cleanCaption = captionText?.trim() || undefined;
     let metaText = '';
     let photoBase64: string | undefined;
     let fileBase64: string | undefined;
@@ -1073,7 +1074,8 @@ export function useChat({
         const base64 = await fileToBase64(selectedFile);
         const isImg = selectedFile.type.startsWith('image/');
         const sizeLabel = formatFileSize(selectedFile.size);
-        metaText = `[ATTACHMENT::${selectedFile.name}::${sizeLabel}::${isImg ? 'img' : 'pdf'}]`;
+        const header = `[ATTACHMENT::${selectedFile.name}::${sizeLabel}::${isImg ? 'img' : 'pdf'}]`;
+        metaText = cleanCaption ? `${header} ${cleanCaption}` : header;
         photoBase64 = isImg ? base64 : undefined;
         fileBase64 = !isImg ? base64 : undefined;
         optimisticFile = {
@@ -1082,11 +1084,14 @@ export function useChat({
           kind: isImg ? 'img' : 'pdf',
           url: base64,
         };
+        // Cache self-uploaded media directly in the LRU media_blobs store
+        await cacheMediaOnDemand(optimisticFile, target.id, base64);
       } else {
         const n = target.messages.filter((m) => m.file && m.from === 'self').length + 1;
         const fname = `Notizen_${n}.pdf`;
         const fsize = `${120 + n * 37} KB`;
-        metaText = `[ATTACHMENT::${fname}::${fsize}::pdf]`;
+        const header = `[ATTACHMENT::${fname}::${fsize}::pdf]`;
+        metaText = cleanCaption ? `${header} ${cleanCaption}` : header;
         fileBase64 = 'data:application/pdf;base64,JVBERi0xLjQKJcfs...';
         optimisticFile = { name: fname, size: fsize, kind: 'pdf' };
       }
@@ -1099,6 +1104,7 @@ export function useChat({
         from: 'self',
         senderId: userId,
         time: timeLabel,
+        text: cleanCaption,
         file: optimisticFile,
         deliveryStatus: initialStatus,
         rawPayload: payload,
@@ -1117,6 +1123,7 @@ export function useChat({
         chatid: target.chatid,
         createdAt: Date.now(),
         timeLabel,
+        text: cleanCaption,
         file: optimisticFile,
         payload,
       };

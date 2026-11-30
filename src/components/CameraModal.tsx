@@ -20,9 +20,9 @@ export interface CapturedPhoto {
 
 interface CameraModalProps {
   channelName: string;
+  initialCaptured?: CapturedPhoto | null;
   onClose: () => void;
   onSendPhoto: (file: File, captionText?: string) => Promise<void>;
-  onSimulatePermissionDenied?: boolean;
 }
 
 /**
@@ -32,16 +32,21 @@ interface CameraModalProps {
  *   when camera permission is denied or no camera device is available (AC 2)
  * - Photo preview before sending with optional caption text, discard/retake, and send (AC 1)
  */
-export function CameraModal({ channelName, onClose, onSendPhoto }: CameraModalProps) {
+export function CameraModal({
+  channelName,
+  initialCaptured = null,
+  onClose,
+  onSendPhoto,
+}: CameraModalProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
   const nativeCaptureInputRef = useRef<HTMLInputElement>(null);
 
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
-  const [startingCamera, setStartingCamera] = useState<boolean>(true);
+  const [startingCamera, setStartingCamera] = useState<boolean>(!initialCaptured);
   const [cameraError, setCameraError] = useState<string | null>(null);
-  const [captured, setCaptured] = useState<CapturedPhoto | null>(null);
+  const [captured, setCaptured] = useState<CapturedPhoto | null>(initialCaptured);
   const [caption, setCaption] = useState<string>('');
   const [sending, setSending] = useState<boolean>(false);
 
@@ -188,6 +193,10 @@ export function CameraModal({ channelName, onClose, onSendPhoto }: CameraModalPr
   };
 
   const handleDiscard = () => {
+    if (initialCaptured) {
+      onClose();
+      return;
+    }
     setCaptured(null);
     setCaption('');
   };
@@ -386,8 +395,8 @@ export function CameraModal({ channelName, onClose, onSendPhoto }: CameraModalPr
                 onClick={handleDiscard}
                 disabled={sending}
               >
-                <Trash2 size={17} />
-                <span>Verwerfen</span>
+                {initialCaptured ? <Trash2 size={17} /> : <RotateCcw size={17} />}
+                <span>{initialCaptured ? 'Verwerfen' : 'Neu aufnehmen'}</span>
               </button>
               <button type="submit" className="btn-primary md" disabled={sending}>
                 <SendHorizontal size={17} />

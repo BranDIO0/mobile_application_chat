@@ -23,7 +23,8 @@ import {
 } from 'lucide-react';
 import type { Channel, Msg, ScreenId } from '../data/catalog';
 import { useAuthContext, useServerState, useUI } from '../context/AppContext';
-import { CameraModal } from './CameraModal';
+import { formatFileSize } from '../utils/roomParser';
+import { CameraModal, type CapturedPhoto } from './CameraModal';
 
 export const LOGO_SRC = '/assets/hey-logo.png';
 
@@ -395,6 +396,7 @@ export function InputBar({ channel }: { channel: Channel }) {
   const { sendMessage, attachFile, getDraft, setDraft } = useServerState();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [galleryPhotoPreview, setGalleryPhotoPreview] = useState<CapturedPhoto | null>(null);
   const text = getDraft(channel.id);
 
   if (channel.archived) {
@@ -437,10 +439,22 @@ export function InputBar({ channel }: { channel: Channel }) {
           style={{ display: 'none' }}
           onChange={(e) => {
             const f = e.target.files?.[0];
-            if (f) {
+            e.target.value = '';
+            if (!f) return;
+            // AC 1: For image files, open the preview modal first so the user can inspect, add a caption, or discard
+            if (f.type.startsWith('image/')) {
+              const reader = new FileReader();
+              reader.onload = () => {
+                setGalleryPhotoPreview({
+                  file: f,
+                  previewUrl: typeof reader.result === 'string' ? reader.result : '',
+                  sizeLabel: formatFileSize(f.size),
+                });
+              };
+              reader.readAsDataURL(f);
+            } else {
               void attachFile(channel.id, f);
             }
-            e.target.value = '';
           }}
         />
         <button
@@ -472,15 +486,16 @@ export function InputBar({ channel }: { channel: Channel }) {
           <SendHorizontal size={18} />
         </button>
       </form>
-      {cameraOpen && (
+      {(cameraOpen || galleryPhotoPreview) && (
         <CameraModal
           channelName={channel.name}
-          onClose={() => setCameraOpen(false)}
+          initialCaptured={galleryPhotoPreview}
+          onClose={() => {
+            setCameraOpen(false);
+            setGalleryPhotoPreview(null);
+          }}
           onSendPhoto={async (file, captionText) => {
-            await attachFile(channel.id, file);
-            if (captionText) {
-              await sendMessage(channel.id, captionText);
-            }
+            await attachFile(channel.id, file, captionText);
           }}
         />
       )}
