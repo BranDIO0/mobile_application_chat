@@ -5,7 +5,7 @@ import type { ServerMode } from '../api/mockServer';
 import { useAuth } from '../hooks/useAuth';
 import { useChat, type InviteState, type Member } from '../hooks/useChat';
 import {
-  UIProvider,
+  UIContext,
   useUIState,
   useUI,
   type AppSettings,
@@ -163,6 +163,7 @@ function useAppState() {
 
   const logout = async () => {
     await auth.logout();
+    chat.resetServerStateForMode(auth.serverMode);
     ui.reset('login', 'pop');
     ui.toast('Abgemeldet');
   };
@@ -208,11 +209,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const { authState, uiState, serverState, combined } = useAppState();
   return (
     <AuthCtx.Provider value={authState}>
-      <UIProvider value={uiState}>
+      <UIContext.Provider value={uiState}>
         <ServerCtx.Provider value={serverState}>
           <AppCtx.Provider value={combined}>{children}</AppCtx.Provider>
         </ServerCtx.Provider>
-      </UIProvider>
+      </UIContext.Provider>
     </AuthCtx.Provider>
   );
 }

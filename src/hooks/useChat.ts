@@ -350,12 +350,11 @@ export function useChat({
   }, [token, isSessionReady, userId, setDisplayName, setActiveChannelId, toast]);
 
   useEffect(() => {
-    if (token && isSessionReady) {
-      reloadRooms();
-    } else if (!token) {
-      setChannels([]);
-      setInvitations(isMockModeEnabled() ? MOCK_ARCHIVED_INVITATIONS : []);
-    }
+    if (!token || !isSessionReady) return;
+    const timer = window.setTimeout(() => {
+      void reloadRooms();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [token, isSessionReady, serverMode, reloadRooms]);
 
   const channel = useCallback(

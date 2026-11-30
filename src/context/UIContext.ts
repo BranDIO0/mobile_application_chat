@@ -1,12 +1,4 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { INITIAL_MODULES, TAFEL, type FileAtt, type ScreenId } from '../data/catalog';
 
 export type Dir = 'push' | 'pop' | 'fade';
@@ -215,12 +207,8 @@ export type UIContextType = ReturnType<typeof useUIState> & {
 
 export const UIContext = createContext<UIContextType | null>(null);
 
-export function UIProvider({ value, children }: { value: UIContextType; children: ReactNode }) {
-  return <UIContext.Provider value={value}>{children}</UIContext.Provider>;
-}
-
 export function useUI() {
   const v = useContext(UIContext);
-  if (!v) throw new Error('useUI must be used within UIProvider');
+  if (!v) throw new Error('useUI must be used within AppProvider');
   return v;
 }
