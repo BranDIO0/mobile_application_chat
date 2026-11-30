@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Check, ChevronRight, Eye, EyeOff } from 'lucide-react';
-import { getAccessToken, setAccessToken } from '../api/client';
 import { LOGO_SRC, StatusBar, SubHeader, clickable } from '../components/Layout';
-import { useApp } from '../context/AppContext';
+import { useAuthContext, useServerState, useUI } from '../context/AppContext';
 
 export function Splash() {
-  const { finishSplash, validatingSession } = useApp();
+  const { finishSplash, validatingSession } = useAuthContext();
 
   useEffect(() => {
     if (validatingSession) return;
@@ -57,7 +56,8 @@ function Checkbox({
 }
 
 function ModePillSelector({ disabled }: { disabled?: boolean }) {
-  const { serverMode, setServerMode, toast } = useApp();
+  const { serverMode, setServerMode } = useAuthContext();
+  const { toast } = useUI();
   const options: { id: 'live' | 'backup' | 'mock'; label: string; toastText: string }[] = [
     {
       id: 'live',
@@ -181,10 +181,11 @@ function AccessTokenField({
 }
 
 export function Login() {
-  const { login, navigate, remember, userId, mockMode, serverMode } = useApp();
+  const { login, remember, userId, mockMode, serverMode, accessToken, setAccessToken } =
+    useAuthContext();
+  const { navigate } = useUI();
   const [id, setId] = useState(userId);
   const [pw, setPw] = useState('');
-  const [accessToken, setTokenInput] = useState(() => getAccessToken());
   const [keep, setKeep] = useState(remember);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -202,9 +203,6 @@ export function Login() {
           if (serverMode === 'live' && !accessToken.trim()) {
             setTokenErr('Bitte X-Access-Token für den HSE-Live-Server eingeben.');
             return;
-          }
-          if (serverMode === 'live') {
-            setAccessToken(accessToken);
           }
           setLoading(true);
           setErr(null);
@@ -228,7 +226,6 @@ export function Login() {
             id="l-access-token"
             value={accessToken}
             onChange={(v) => {
-              setTokenInput(v);
               setAccessToken(v);
               if (tokenErr) setTokenErr(null);
               if (err) setErr(null);
@@ -289,13 +286,13 @@ export function Login() {
 const USER_ID_REGEX = /^[a-zA-Z]{4}it\d{2}$/;
 
 export function Register() {
-  const { register, back, serverMode } = useApp();
+  const { register, serverMode, accessToken, setAccessToken } = useAuthContext();
+  const { back } = useUI();
   const [id, setId] = useState('');
   const [nickname, setNickname] = useState('');
   const [fullname, setFullname] = useState('');
   const [pw, setPw] = useState('');
   const [pw2, setPw2] = useState('');
-  const [accessToken, setTokenInput] = useState(() => getAccessToken());
   const [tried, setTried] = useState(false);
   const [loading, setLoading] = useState(false);
   const [serverErr, setServerErr] = useState<string | null>(null);
@@ -338,9 +335,6 @@ export function Register() {
           ) {
             return;
           }
-          if (serverMode === 'live') {
-            setAccessToken(accessToken);
-          }
           setLoading(true);
           const nick = nickname.trim() || id.trim().slice(0, 4);
           const full = fullname.trim() || nickname.trim() || `${id.trim()} Student`;
@@ -356,7 +350,6 @@ export function Register() {
             id="r-access-token"
             value={accessToken}
             onChange={(v) => {
-              setTokenInput(v);
               setAccessToken(v);
               if (tokenErr) setTokenErr(null);
               if (serverErr) setServerErr(null);
@@ -456,8 +449,9 @@ const STEPS = [
 ];
 
 export function Onboarding() {
-  const { userId, obDone, navigate, tab, setActiveChannelId, setSubgroupModal, channels, modules } =
-    useApp();
+  const { userId } = useAuthContext();
+  const { obDone, navigate, tab, setSubgroupModal } = useUI();
+  const { setActiveChannelId, channels, modules } = useServerState();
   const next = STEPS.find((s) => !obDone.includes(s.n))?.n ?? 4;
   const progress = [33, 55, 78, 100][obDone.length] ?? 100;
 

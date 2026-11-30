@@ -17,7 +17,7 @@ import {
 import { ChatArea, InputBar, MainHeader, SubHeader, TabBar } from '../components/Layout';
 import type { Channel } from '../data/catalog';
 import { CATEGORIES, slugifyName } from '../data/catalog';
-import { useApp } from '../context/AppContext';
+import { useAuthContext, useServerState, useUI } from '../context/AppContext';
 import { buildModuleMainRoomName, buildSubgroupRoomName } from '../utils/roomParser';
 
 function renderChannelIcon(c: Channel) {
@@ -101,8 +101,9 @@ function TreeGroup({
   onAdd?: () => void;
   muted?: boolean;
 }) {
-  const p = useApp();
-  const closed = p.collapsed.includes(id);
+  const { collapsed, toggleCollapsed } = useUI();
+  const { activeChannelId, openChannel } = useServerState();
+  const closed = collapsed.includes(id);
 
   // Separate main channel and sorted subchannels for modules
   const mainChannel = items.find(
@@ -122,7 +123,7 @@ function TreeGroup({
         <button
           type="button"
           className="tree-head-toggle"
-          onClick={() => p.toggleCollapsed(id)}
+          onClick={() => toggleCollapsed(id)}
           aria-expanded={!closed}
         >
           {closed ? (
@@ -153,8 +154,8 @@ function TreeGroup({
           <>
             <button
               key={mainChannel.id}
-              className={`tree-item tree-item-main${mainChannel.id === p.activeChannelId && !mainChannel.archived ? ' active' : ''}${muted ? ' muted' : ''}`}
-              onClick={() => p.openChannel(mainChannel.id)}
+              className={`tree-item tree-item-main${mainChannel.id === activeChannelId && !mainChannel.archived ? ' active' : ''}${muted ? ' muted' : ''}`}
+              onClick={() => openChannel(mainChannel.id)}
             >
               {renderChannelIcon(mainChannel)}
               <span className="channel-name">{mainChannel.name}</span>
@@ -164,8 +165,8 @@ function TreeGroup({
                 {subChannels.map((c) => (
                   <button
                     key={c.id}
-                    className={`tree-item tree-item-sub${c.id === p.activeChannelId && !c.archived ? ' active' : ''}${muted ? ' muted' : ''}`}
-                    onClick={() => p.openChannel(c.id)}
+                    className={`tree-item tree-item-sub${c.id === activeChannelId && !c.archived ? ' active' : ''}${muted ? ' muted' : ''}`}
+                    onClick={() => openChannel(c.id)}
                   >
                     {renderChannelIcon(c)}
                     <span className="channel-name">{c.name}</span>
@@ -178,8 +179,8 @@ function TreeGroup({
           subChannels.map((c) => (
             <button
               key={c.id}
-              className={`tree-item${c.id === p.activeChannelId && !c.archived ? ' active' : ''}${muted ? ' muted' : ''}`}
-              onClick={() => p.openChannel(c.id)}
+              className={`tree-item${c.id === activeChannelId && !c.archived ? ' active' : ''}${muted ? ' muted' : ''}`}
+              onClick={() => openChannel(c.id)}
             >
               {renderChannelIcon(c)}
               <span className="channel-name">{c.name}</span>
@@ -193,9 +194,18 @@ function TreeGroup({
 }
 
 export function Chats() {
-  const p = useApp();
-  const { modules, channels, collapseAll, expandAll, collapsed } = p;
-  const [tab, setTab] = useState<'ws26' | 'custom' | 'archive'>('ws26');
+  const {
+    collapseAll,
+    expandAll,
+    collapsed,
+    activeChatTab: tab,
+    setActiveChatTab: setTab,
+    setModuleModalOpen,
+    setSubgroupModal,
+    navigate,
+  } = useUI();
+  const { mockMode } = useAuthContext();
+  const { modules, channels, activeChannel } = useServerState();
 
   const joined = modules.filter((m) => m.joined);
   const custom = channels.filter((c) => !c.moduleId && !c.archived);
@@ -232,7 +242,7 @@ export function Chats() {
             <span>Eigene Gruppen</span>
             {customCount > 0 && <span className="seg-badge">{customCount}</span>}
           </button>
-          {(p.mockMode || archiveCount > 0) && (
+          {(mockMode || archiveCount > 0) && (
             <button
               type="button"
               role="tab"
@@ -277,11 +287,11 @@ export function Chats() {
               className="toolbar-action-btn"
               onClick={() => {
                 if (joined.length === 0) {
-                  p.setModuleModalOpen(true);
+                  setModuleModalOpen(true);
                   return;
                 }
-                const targetModId = p.activeChannel?.moduleId ?? joined[0]?.id ?? '';
-                p.setSubgroupModal(targetModId);
+                const targetModId = activeChannel?.moduleId ?? joined[0]?.id ?? '';
+                setSubgroupModal(targetModId);
               }}
               title="Neue Gruppe oder Untergruppe anlegen"
             >
@@ -295,7 +305,7 @@ export function Chats() {
             <button
               type="button"
               className="toolbar-action-btn"
-              onClick={() => p.navigate('freegroup')}
+              onClick={() => navigate('freegroup')}
             >
               <Plus size={16} strokeWidth={2.4} />
               <span>Freie Gruppe</span>
@@ -320,7 +330,7 @@ export function Chats() {
                 title={m.short}
                 items={channels.filter((c) => !c.archived && c.moduleId === m.id)}
                 addLabel="Untergruppe"
-                onAdd={() => p.setSubgroupModal(m.id)}
+                onAdd={() => setSubgroupModal(m.id)}
               />
             ))}
             {joined.length === 0 && (
@@ -329,7 +339,7 @@ export function Chats() {
                 <button
                   type="button"
                   className="btn-primary sm"
-                  onClick={() => p.navigate('catalog')}
+                  onClick={() => navigate('catalog')}
                 >
                   Zum Modulkatalog
                 </button>
@@ -346,7 +356,7 @@ export function Chats() {
                 title="Eigene Gruppen & Projekte"
                 items={custom}
                 addLabel="Neue Gruppe"
-                onAdd={() => p.navigate('freegroup')}
+                onAdd={() => navigate('freegroup')}
               />
             ) : (
               <div className="tree-empty-state">
@@ -354,7 +364,7 @@ export function Chats() {
                 <button
                   type="button"
                   className="btn-primary sm"
-                  onClick={() => p.navigate('freegroup')}
+                  onClick={() => navigate('freegroup')}
                 >
                   <Plus size={16} /> Gruppe erstellen
                 </button>
@@ -443,9 +453,10 @@ function ChatActionConfirm({ action, channelName, onConfirm, onClose }: {
 }
 
 export function ChatView() {
-  const p = useApp();
-  const ch = p.activeChannel;
-  const mod = p.moduleOf(ch);
+  const { navigate, setSubgroupModal, toast } = useUI();
+  const { mockMode } = useAuthContext();
+  const { activeChannel: ch, moduleOf, leaveChannel, deleteChannel } = useServerState();
+  const mod = moduleOf(ch);
   const [menu, setMenu] = useState(false);
   const [confirmation, setConfirmation] = useState<{ action: 'leave' | 'delete'; id: string; name: string } | null>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
@@ -475,7 +486,7 @@ export function ChatView() {
         title={ch.name}
         sub={`${mod ? `${mod.short} · WS26` : 'Eigene Gruppe'} · #${ch.chatid} · ${ch.members} Teiln.`}
       >
-        <button className="icon-btn" aria-label="Mitglieder" onClick={() => p.navigate('invite')}>
+        <button className="icon-btn" aria-label="Mitglieder" onClick={() => navigate('invite')}>
           <UserPlus size={22} />
         </button>
         <button ref={moreButton} className="icon-btn" aria-label="Mehr" onClick={() => setMenu(true)}>
@@ -488,12 +499,12 @@ export function ChatView() {
         <>
           <div className="menu-backdrop" onClick={() => setMenu(false)} />
           <div className="menu" role="menu">
-            {item(<UserPlus size={18} />, 'Mitglieder einladen', () => p.navigate('invite'))}
+            {item(<UserPlus size={18} />, 'Mitglieder einladen', () => navigate('invite'))}
             {mod &&
-              item(<Plus size={18} />, 'Untergruppe erstellen', () => p.setSubgroupModal(mod.id))}
-            {p.mockMode &&
+              item(<Plus size={18} />, 'Untergruppe erstellen', () => setSubgroupModal(mod.id))}
+            {mockMode &&
               item(<BellOff size={18} />, 'Stummschalten', () =>
-                p.toast(`${ch.name} stummgeschaltet`),
+                toast(`${ch.name} stummgeschaltet`),
               )}
             {ch.chatid !== 0 && <div className="menu-divider" role="separator" />}
             {ch.chatid !== 0 &&
@@ -510,8 +521,8 @@ export function ChatView() {
           action={confirmation.action}
           channelName={confirmation.name}
           onConfirm={() => confirmation.action === 'leave'
-            ? p.leaveChannel(confirmation.id)
-            : p.deleteChannel(confirmation.id)}
+            ? leaveChannel(confirmation.id)
+            : deleteChannel(confirmation.id)}
           onClose={closeConfirmation}
         />
       )}
@@ -520,11 +531,11 @@ export function ChatView() {
 }
 
 export function Archive() {
-  const p = useApp();
+  const { activeChannel, channels } = useServerState();
   const ch =
-    p.activeChannel.archived
-      ? p.activeChannel
-      : (p.channels.find((c) => c.archived) ?? p.activeChannel);
+    activeChannel.archived
+      ? activeChannel
+      : (channels.find((c) => c.archived) ?? activeChannel);
 
   return (
     <>
@@ -543,11 +554,12 @@ export function Archive() {
 }
 
 export function SubgroupModal() {
-  const p = useApp();
-  const joinedMods = p.modules.filter((m) => m.joined);
+  const { subgroupModal, setSubgroupModal, navigate } = useUI();
+  const { modules, activeChannel, createSubgroup } = useServerState();
+  const joinedMods = modules.filter((m) => m.joined);
   const initialModId =
-    joinedMods.find((m) => m.id === p.subgroupModal)?.id ??
-    joinedMods.find((m) => m.id === p.activeChannel?.moduleId)?.id ??
+    joinedMods.find((m) => m.id === subgroupModal)?.id ??
+    joinedMods.find((m) => m.id === activeChannel?.moduleId)?.id ??
     joinedMods[0]?.id ??
     '';
 
@@ -556,9 +568,9 @@ export function SubgroupModal() {
   const [type, setType] = useState('Lerngruppe');
   const [busy, setBusy] = useState(false);
 
-  if (!p.subgroupModal) return null;
-  const close = () => p.setSubgroupModal(null);
-  const currentMod = p.modules.find((m) => m.id === selectedModId) ?? joinedMods[0];
+  if (!subgroupModal) return null;
+  const close = () => setSubgroupModal(null);
+  const currentMod = modules.find((m) => m.id === selectedModId) ?? joinedMods[0];
   if (!currentMod) return null;
   const previewName = buildSubgroupRoomName(currentMod, name.trim() || 'Name', type);
 
@@ -577,7 +589,7 @@ export function SubgroupModal() {
           e.preventDefault();
           if (!name.trim() || busy) return;
           setBusy(true);
-          await p.createSubgroup(currentMod.id, name.trim(), type);
+          await createSubgroup(currentMod.id, name.trim(), type);
           setBusy(false);
         }}
       >
@@ -638,7 +650,7 @@ export function SubgroupModal() {
             type="button"
             onClick={() => {
               close();
-              p.navigate('freegroup');
+              navigate('freegroup');
             }}
             style={{
               background: 'none',
@@ -659,7 +671,8 @@ export function SubgroupModal() {
 }
 
 export function ModuleModal() {
-  const p = useApp();
+  const { moduleModalOpen, setModuleModalOpen } = useUI();
+  const { createModule } = useServerState();
   const [shortName, setShortName] = useState('');
   const [fullName, setFullName] = useState('');
   const [code, setCode] = useState('');
@@ -667,8 +680,8 @@ export function ModuleModal() {
   const [category, setCategory] = useState(CATEGORIES[0] ?? 'Pflicht — 1. Semester');
   const [busy, setBusy] = useState(false);
 
-  if (!p.moduleModalOpen) return null;
-  const close = () => p.setModuleModalOpen(false);
+  if (!moduleModalOpen) return null;
+  const close = () => setModuleModalOpen(false);
 
   const previewMod = {
     id: 'preview',
@@ -699,7 +712,7 @@ export function ModuleModal() {
           e.preventDefault();
           if (!shortName.trim() || busy) return;
           setBusy(true);
-          await p.createModule(
+          await createModule(
             shortName.trim(),
             fullName.trim() || shortName.trim(),
             code.trim(),

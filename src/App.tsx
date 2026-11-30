@@ -1,5 +1,5 @@
 import { type ComponentType } from 'react';
-import { AppProvider, useApp } from './context/AppContext';
+import { AppProvider, useUI } from './context/AppContext';
 import type { ScreenId } from './data/catalog';
 import { Notifications, Profile, Settings } from './screens/Account';
 import { Login, Onboarding, Register, Splash } from './screens/Auth';
@@ -25,7 +25,7 @@ const SCREENS: Record<ScreenId, ComponentType> = {
 };
 
 function PhoneShell() {
-  const { screen, navKey, dir, subgroupModal, moduleModalOpen, toastMsg, settings } = useApp();
+  const { screen, navKey, dir, subgroupModal, moduleModalOpen, toastMsg, settings } = useUI();
   const Screen = SCREENS[screen];
 
   const fontScaleValue =

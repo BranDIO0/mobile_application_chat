@@ -14,7 +14,7 @@ import {
   Wifi,
 } from 'lucide-react';
 import type { Channel, ScreenId } from '../data/catalog';
-import { useApp } from '../context/AppContext';
+import { useAuthContext, useServerState, useUI } from '../context/AppContext';
 
 export const LOGO_SRC = '/assets/hey-logo.png';
 
@@ -32,7 +32,7 @@ export function StatusBar({ chat = false }: { chat?: boolean } = {}) {
 }
 
 export function BackBtn({ onClick, icon }: { onClick?: () => void; icon?: ReactNode }) {
-  const { back } = useApp();
+  const { back } = useUI();
   return (
     <button
       className="icon-btn"
@@ -46,7 +46,8 @@ export function BackBtn({ onClick, icon }: { onClick?: () => void; icon?: ReactN
 
 /** Large title header used on tab-root screens (matches the "Chats" wireframe). */
 export function MainHeader({ title }: { title: string }) {
-  const { navigate, displayName, stack } = useApp();
+  const { navigate, stack } = useUI();
+  const { displayName } = useAuthContext();
   return (
     <>
       <StatusBar />
@@ -119,7 +120,8 @@ const TABS = [
 
 /** Footer with optional visible text labels based on accessibility setting */
 export function TabBar({ active }: { active: ScreenId }) {
-  const { tab, invitations, notifs, settings } = useApp();
+  const { tab, settings } = useUI();
+  const { invitations, notifs } = useServerState();
   const open = invitations.filter((i) => i.status === 'open').length;
   const unread = notifs.some((n) => n.unread);
   const showLabels = settings.showTabLabels;
@@ -149,7 +151,7 @@ export function TabBar({ active }: { active: ScreenId }) {
 }
 
 export function ChatArea({ channel, dateLabel = 'Heute' }: { channel: Channel; dateLabel?: string }) {
-  const { openFile, typing } = useApp();
+  const { openFile, typing } = useUI();
   const ref = useRef<HTMLDivElement>(null);
   const isTyping = typing === channel.id;
 
@@ -220,7 +222,7 @@ export function ChatArea({ channel, dateLabel = 'Heute' }: { channel: Channel; d
 }
 
 export function InputBar({ channel }: { channel: Channel }) {
-  const { sendMessage, attachFile } = useApp();
+  const { sendMessage, attachFile } = useServerState();
   const [text, setText] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 

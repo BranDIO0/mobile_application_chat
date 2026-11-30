@@ -207,7 +207,11 @@ export function useUIState() {
   };
 }
 
-export type UIContextType = ReturnType<typeof useUIState>;
+export type UIContextType = ReturnType<typeof useUIState> & {
+  toggleCollapsed: (id: string, forceAccordion?: boolean) => void;
+  collapseAll: () => void;
+  expandAll: () => void;
+};
 
 export const UIContext = createContext<UIContextType | null>(null);
 
