@@ -1,5 +1,21 @@
 import { useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
+  Image,
+  KeyboardAvoidingView,
+  Linking,
+  Platform,
+  Pressable,
+  ScrollView,
+  Share,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import * as FileSystem from 'expo-file-system';
+import * as Sharing from 'expo-sharing';
+import {
   Check,
   ChevronRight,
   CloudDownload,
@@ -8,20 +24,21 @@ import {
   FolderOpen,
   GraduationCap,
   HardDrive,
-  Image,
-  Loader2,
+  Image as ImageIcon,
   MessageCircle,
   Plus,
   Search,
   Share2,
   Trash2,
   X,
-} from 'lucide-react';
+} from 'lucide-react-native';
 import { chatApi } from '../api/chatApi';
 import { getAccessToken } from '../api/client';
 import { CATEGORIES, type FileAtt } from '../data/catalog';
 import { MainHeader, SubHeader, TabBar } from '../components/Layout';
+import { SelectField } from '../components/SelectField';
 import { initials, useAuthContext, useServerState, useUI } from '../context/AppContext';
+import { useTheme } from '../theme/theme';
 import { buildCustomGroupRoomName, formatFileSize } from '../utils/roomParser';
 
 export function Catalog() {
@@ -29,6 +46,7 @@ export function Catalog() {
     useServerState();
   const { setModuleModalOpen, setSubgroupModal } = useUI();
   const { mockMode } = useAuthContext();
+  const { colors, fs, radii } = useTheme();
   const [q, setQ] = useState('');
   const [joiningId, setJoiningId] = useState<string | null>(null);
   const needle = q.trim().toLowerCase();
@@ -37,127 +55,166 @@ export function Catalog() {
   );
 
   return (
-    <>
+    <View style={[styles.flex1, { backgroundColor: colors.bg }]}>
       <MainHeader title="Modulkatalog" />
-      <div className="search-bar" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <div className="search-wrap">
-          <Search size={18} />
-          <input
-            type="search"
-            placeholder={`Fach suchen… (${activeSemesterLabel})`}
+      <View
+        style={[
+          styles.searchBarWrap,
+          { backgroundColor: colors.surface, borderBottomColor: colors.line },
+        ]}
+      >
+        <View
+          style={[
+            styles.searchInputWrap,
+            { backgroundColor: colors.input, borderColor: colors.line, borderRadius: radii.md },
+          ]}
+        >
+          <Search size={18} color={colors.g500} />
+          <TextInput
             value={q}
-            onChange={(e) => setQ(e.target.value)}
-            aria-label="Fach suchen"
+            onChangeText={setQ}
+            placeholder={`Fach suchen… (${activeSemesterLabel})`}
+            placeholderTextColor={colors.g500}
+            style={{ flex: 1, fontSize: fs(14), color: colors.g900, paddingVertical: 8 }}
           />
-        </div>
+        </View>
         {canCreateModule ? (
-          <button
-            type="button"
-            className="btn-primary md"
-            style={{ height: 40, fontSize: 14 }}
-            onClick={() => setModuleModalOpen(true)}
+          <Pressable
+            onPress={() => setModuleModalOpen(true)}
+            style={({ pressed }) => [
+              styles.btnPrimary,
+              {
+                height: 42,
+                backgroundColor: colors.red,
+                borderRadius: radii.md,
+                opacity: pressed ? 0.85 : 1,
+              },
+            ]}
           >
-            <Plus size={18} /> Neues Modul (Kurs) erstellen
-          </button>
+            <Plus size={18} color="#ffffff" />
+            <Text style={{ color: '#ffffff', fontWeight: '700', fontSize: fs(14) }}>
+              Neues Modul (Kurs) erstellen
+            </Text>
+          </Pressable>
         ) : (
-          <div className="role-student-hint">
-            <GraduationCap size={15} strokeWidth={2.2} style={{ flexShrink: 0 }} />
-            <span>
-              Studierenden-Ansicht: Du kannst Kursen beitreten &amp; eigene Lerngruppen erstellen
+          <View
+            style={[
+              styles.studentHintBox,
+              { backgroundColor: colors.chatBg, borderColor: colors.chatLine, borderRadius: radii.md },
+            ]}
+          >
+            <GraduationCap size={16} color={colors.navy} strokeWidth={2.2} />
+            <Text style={{ flex: 1, fontSize: fs(12), color: colors.navy }}>
+              Studierenden-Ansicht: Du kannst Kursen beitreten & eigene Lerngruppen erstellen
               (Module werden von Dozierenden angelegt).
-            </span>
-          </div>
+            </Text>
+          </View>
         )}
-      </div>
-      <div className="scrollable">
+      </View>
+
+      <ScrollView style={styles.flex1}>
         {CATEGORIES.map((cat) => {
           const items = list.filter((m) => m.category === cat);
           if (!items.length) return null;
           return (
-            <div key={cat}>
-              <div className="module-category">{cat}</div>
+            <View key={cat}>
+              <Text style={[styles.catHeading, { color: colors.g500, fontSize: fs(12) }]}>
+                {cat.toUpperCase()}
+              </Text>
               {items.map((m) => (
-                <div
+                <Pressable
                   key={m.id}
-                  className={`module-item${m.joined ? ' is-joined' : ''}`}
-                  onClick={() => {
-                    if (m.joined) {
-                      openModuleMain(m.id);
-                    }
-                  }}
-                  role={m.joined ? 'button' : undefined}
-                  tabIndex={m.joined ? 0 : undefined}
-                  title={m.joined ? 'Klicken, um den Hauptkanal im Chat zu öffnen' : undefined}
+                  onPress={() => m.joined && openModuleMain(m.id)}
+                  style={[
+                    styles.moduleItem,
+                    { backgroundColor: colors.surface, borderBottomColor: colors.line },
+                  ]}
                 >
-                  <div className="mod-info">
-                    <div className="mod-name">{m.full}</div>
-                    <div className="mod-sub">
+                  <View style={{ flex: 1, paddingRight: 10 }}>
+                    <Text style={{ fontSize: fs(14.5), fontWeight: '700', color: colors.g900 }}>
+                      {m.full}
+                    </Text>
+                    <Text style={{ fontSize: fs(12), color: colors.g500, marginTop: 2 }}>
                       {m.code} · {m.prof}
-                      {(mockMode || m.participants > 0) ? ` · ${m.participants} Teiln.` : ''}
-                    </div>
-                  </div>
+                      {mockMode || m.participants > 0 ? ` · ${m.participants} Teiln.` : ''}
+                    </Text>
+                  </View>
                   {m.joined ? (
-                    <div
-                      style={{ display: 'flex', alignItems: 'center', gap: 6 }}
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <button
-                        type="button"
-                        className="btn-to-chat"
-                        onClick={() => openModuleMain(m.id)}
-                        title="Hauptkanal öffnen"
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Pressable
+                        onPress={() => openModuleMain(m.id)}
+                        style={[
+                          styles.btnToChat,
+                          { backgroundColor: colors.successBg, borderColor: colors.success },
+                        ]}
                       >
-                        <Check size={14} strokeWidth={2.6} />
-                        <span>Zum Chat</span>
-                        <ChevronRight size={14} strokeWidth={2.4} />
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        title="Untergruppe erstellen"
-                        onClick={() => setSubgroupModal(m.id)}
-                        style={{ background: 'var(--input)', width: 30, height: 30, borderRadius: 999 }}
+                        <Check size={14} color={colors.success} strokeWidth={2.6} />
+                        <Text style={{ fontSize: fs(12), fontWeight: '700', color: colors.success }}>
+                          Zum Chat
+                        </Text>
+                        <ChevronRight size={14} color={colors.success} strokeWidth={2.4} />
+                      </Pressable>
+                      <Pressable
+                        onPress={() => setSubgroupModal(m.id)}
+                        accessibilityLabel="Untergruppe erstellen"
+                        style={[styles.roundIconBtn, { backgroundColor: colors.input }]}
                       >
-                        <Plus size={16} />
-                      </button>
-                    </div>
+                        <Plus size={16} color={colors.navy} />
+                      </Pressable>
+                    </View>
                   ) : (
-                      <button
-                        type="button"
-                        className="join-btn"
-                        disabled={joiningId === m.id}
-                        onClick={async (e) => {
-                          e.stopPropagation();
-                          setJoiningId(m.id);
-                          await joinModule(m.id);
-                          setJoiningId(null);
-                        }}
-                      >
+                    <Pressable
+                      disabled={joiningId === m.id}
+                      onPress={async () => {
+                        setJoiningId(m.id);
+                        await joinModule(m.id);
+                        setJoiningId(null);
+                      }}
+                      style={[
+                        styles.joinBtn,
+                        { backgroundColor: colors.navy, borderRadius: radii.pill },
+                      ]}
+                    >
+                      <Text style={{ color: '#ffffff', fontSize: fs(12.5), fontWeight: '700' }}>
                         {joiningId === m.id ? 'Beitritt…' : 'Beitreten'}
-                      </button>
+                      </Text>
+                    </Pressable>
                   )}
-                </div>
+                </Pressable>
               ))}
-            </div>
+            </View>
           );
         })}
-        {!list.length && <div className="empty-state">Kein Fach gefunden für „{q}“.</div>}
-      </div>
+        {!list.length && (
+          <View style={{ padding: 28, alignItems: 'center' }}>
+            <Text style={{ color: colors.g500, fontSize: fs(14) }}>
+              Kein Fach gefunden für „{q}“.
+            </Text>
+          </View>
+        )}
+      </ScrollView>
       <TabBar active="catalog" />
-    </>
+    </View>
   );
 }
+
+const FREEGROUP_TYPES = [
+  { value: 'Freies Projekt', label: 'Freies Projekt' },
+  { value: 'Studiengruppe', label: 'Studiengruppe' },
+  { value: 'AStA / Hochschulgruppe', label: 'AStA / Hochschulgruppe' },
+];
 
 export function FreeGroup() {
   const { createCustomGroup } = useServerState();
   const { mockMode } = useAuthContext();
+  const { colors, fs, radii } = useTheme();
   const [name, setName] = useState('');
   const [type, setType] = useState('Freies Projekt');
   const [invitee, setInvitee] = useState('');
   const [chips, setChips] = useState<string[]>(() => (mockMode ? ['abcdit44', 'abcdit09'] : []));
   const [busy, setBusy] = useState(false);
 
-  const canCreate = !!name.trim() && !busy;
+  const canCreate = Boolean(name.trim()) && !busy;
   const create = async () => {
     if (!canCreate) return;
     setBusy(true);
@@ -172,83 +229,135 @@ export function FreeGroup() {
   const previewCustomName = buildCustomGroupRoomName(name.trim() || 'Name');
 
   return (
-    <>
-      <SubHeader title="Neue Gruppe" backIcon={<X size={24} />}>
-        <button className="text-btn" disabled={!canCreate} onClick={create}>
-          {busy ? '…' : 'Erstellen'}
-        </button>
+    <View style={[styles.flex1, { backgroundColor: colors.bg }]}>
+      <SubHeader title="Neue Gruppe" backIcon={<X size={24} color={colors.g900} />}>
+        <Pressable disabled={!canCreate} onPress={() => void create()} style={{ paddingHorizontal: 8 }}>
+          <Text
+            style={{
+              fontSize: fs(14),
+              fontWeight: '700',
+              color: canCreate ? colors.navy : colors.g400,
+            }}
+          >
+            {busy ? '…' : 'Erstellen'}
+          </Text>
+        </Pressable>
       </SubHeader>
-      <form
-        className="form-body"
-        style={{ gap: 12 }}
-        onSubmit={(e) => {
-          e.preventDefault();
-          create();
-        }}
+      <KeyboardAvoidingView
+        style={styles.flex1}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <div className="field">
-          <label htmlFor="fg-name">Gruppenname *</label>
-          <input
-            id="fg-name"
-            type="text"
-            maxLength={22}
-            placeholder="z. B. Webtech Team"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            disabled={busy}
-          />
-          <span className="hint">
-            Wird als {previewCustomName} ({previewCustomName.length}/30 Zeichen) auf dem Server angelegt
-          </span>
-        </div>
-        <div className="field">
-          <label htmlFor="fg-type">Typ</label>
-          <select id="fg-type" value={type} onChange={(e) => setType(e.target.value)} disabled={busy}>
-            <option>Freies Projekt</option>
-            <option>Studiengruppe</option>
-            <option>AStA / Hochschulgruppe</option>
-          </select>
-        </div>
-        <div className="panel">
-          <div className="panel-title">Mitglieder einladen</div>
-          <div className="field">
-            <input
-              type="text"
-              placeholder="Kürzel eingeben + Enter"
-              value={invitee}
-              onChange={(e) => setInvitee(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  addChip();
-                }
-              }}
-              aria-label="Hochschulkürzel einladen"
+        <ScrollView contentContainerStyle={styles.formBody} keyboardShouldPersistTaps="handled">
+          <View style={styles.field}>
+            <Text style={{ fontSize: fs(13), fontWeight: '600', color: colors.g700 }}>
+              Gruppenname *
+            </Text>
+            <TextInput
+              value={name}
+              onChangeText={setName}
+              maxLength={22}
+              placeholder="z. B. Webtech Team"
+              placeholderTextColor={colors.g500}
+              editable={!busy}
+              style={[
+                styles.input,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.inputBorder,
+                  color: colors.g900,
+                  borderRadius: radii.md,
+                  fontSize: fs(14),
+                },
+              ]}
+            />
+            <Text style={{ fontSize: fs(11.5), color: colors.g500 }}>
+              Wird als {previewCustomName} ({previewCustomName.length}/30 Zeichen) auf dem Server
+              angelegt
+            </Text>
+          </View>
+
+          <View style={styles.field}>
+            <Text style={{ fontSize: fs(13), fontWeight: '600', color: colors.g700 }}>Typ</Text>
+            <SelectField
+              label="Gruppentyp"
+              value={type}
+              options={FREEGROUP_TYPES}
+              onChange={setType}
               disabled={busy}
             />
-          </div>
-          {chips.length > 0 && (
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              {chips.map((c) => (
-                <span key={c} className="chip">
-                  {c}
-                  <button
-                    type="button"
-                    aria-label={`${c} entfernen`}
-                    onClick={() => setChips(chips.filter((x) => x !== c))}
-                  >
-                    <X size={14} />
-                  </button>
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
-        <button type="submit" className="btn-primary md" disabled={!canCreate}>
-          {busy ? 'Erstelle Gruppe…' : 'Gruppe erstellen'}
-        </button>
-      </form>
-    </>
+          </View>
+
+          <View
+            style={[
+              styles.panel,
+              { backgroundColor: colors.surface, borderColor: colors.line, borderRadius: radii.lg },
+            ]}
+          >
+            <Text style={{ fontSize: fs(13.5), fontWeight: '700', color: colors.g900 }}>
+              Mitglieder einladen
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <TextInput
+                value={invitee}
+                onChangeText={setInvitee}
+                onSubmitEditing={addChip}
+                placeholder="Kürzel eingeben…"
+                placeholderTextColor={colors.g500}
+                autoCapitalize="none"
+                editable={!busy}
+                style={[
+                  styles.input,
+                  {
+                    flex: 1,
+                    backgroundColor: colors.input,
+                    borderColor: colors.line,
+                    color: colors.g900,
+                    borderRadius: radii.md,
+                    fontSize: fs(14),
+                  },
+                ]}
+              />
+              <Pressable
+                onPress={addChip}
+                style={[styles.joinBtn, { backgroundColor: colors.navy, borderRadius: radii.md }]}
+              >
+                <Plus size={18} color="#ffffff" />
+              </Pressable>
+            </View>
+            {chips.length > 0 && (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                {chips.map((c) => (
+                  <View key={c} style={[styles.chip, { backgroundColor: colors.chatBg }]}>
+                    <Text style={{ fontSize: fs(12.5), fontWeight: '600', color: colors.navy }}>
+                      {c}
+                    </Text>
+                    <Pressable onPress={() => setChips(chips.filter((x) => x !== c))}>
+                      <X size={14} color={colors.navy} />
+                    </Pressable>
+                  </View>
+                ))}
+              </View>
+            )}
+          </View>
+
+          <Pressable
+            disabled={!canCreate}
+            onPress={() => void create()}
+            style={[
+              styles.btnPrimary,
+              {
+                backgroundColor: canCreate ? colors.red : colors.g300,
+                borderRadius: radii.lg,
+              },
+            ]}
+          >
+            <Text style={{ color: '#ffffff', fontWeight: '700', fontSize: fs(15) }}>
+              {busy ? 'Erstelle Gruppe…' : 'Gruppe erstellen'}
+            </Text>
+          </Pressable>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </View>
   );
 }
 
@@ -256,6 +365,7 @@ export function Invite() {
   const { activeChannel: ch, inviteState, sendInvite, profiles, withdrawInvite, removeMember } =
     useServerState();
   const { userId, displayName, mockMode } = useAuthContext();
+  const { colors, fs, radii } = useTheme();
   const st = inviteState(ch.id);
   const [user, setUser] = useState('');
   const [err, setErr] = useState('');
@@ -278,7 +388,6 @@ export function Invite() {
     }
   };
 
-  // Registered server users who aren't invited/members yet, filtered by current search/input
   const needle = user.trim().toLowerCase();
   const availableServerUsers = profiles.filter(
     (prof) =>
@@ -293,260 +402,340 @@ export function Invite() {
     : availableServerUsers;
 
   return (
-    <>
+    <View style={[styles.flex1, { backgroundColor: colors.bg }]}>
       <SubHeader title="Einladen" sub={`${ch.name} (#${ch.chatid})`} />
-      <form
-        className="form-body"
-        style={{ gap: 12 }}
-        onSubmit={(e) => {
-          e.preventDefault();
-          submit();
-        }}
-      >
-        <div className="field">
-          <label htmlFor="inv-user">Hochschulkürzel oder Name suchen *</label>
-          <input
-            id="inv-user"
-            className={err ? 'invalid' : ''}
-            type="text"
-            placeholder="z. B. jaehit00 oder Name filtern…"
+      <ScrollView contentContainerStyle={styles.formBody} keyboardShouldPersistTaps="handled">
+        <View style={styles.field}>
+          <Text style={{ fontSize: fs(13), fontWeight: '600', color: colors.g700 }}>
+            Hochschulkürzel oder Name suchen *
+          </Text>
+          <TextInput
             value={user}
-            onChange={(e) => {
-              setUser(e.target.value);
+            onChangeText={(v) => {
+              setUser(v);
               setErr('');
             }}
-            disabled={busy}
+            onSubmitEditing={() => void submit()}
+            placeholder="z. B. jaehit00 oder Name filtern…"
+            placeholderTextColor={colors.g500}
+            autoCapitalize="none"
+            editable={!busy}
+            style={[
+              styles.input,
+              {
+                backgroundColor: colors.surface,
+                borderColor: err ? colors.red : colors.inputBorder,
+                color: colors.g900,
+                borderRadius: radii.md,
+                fontSize: fs(14),
+              },
+            ]}
           />
           {err ? (
-            <span className="error">{err}</span>
+            <Text style={{ color: colors.red, fontSize: fs(12) }}>{err}</Text>
           ) : (
-            <span className="hint">Tippe zum Filtern der Liste oder gib das Kürzel direkt ein</span>
+            <Text style={{ color: colors.g500, fontSize: fs(11.5) }}>
+              Tippe zum Filtern der Liste oder gib das Kürzel direkt ein
+            </Text>
           )}
-        </div>
-        <button type="submit" className="btn-primary md" disabled={busy} style={{ flexShrink: 0 }}>
-          {busy ? 'Sende Einladung…' : 'Einladung senden'}
-        </button>
+        </View>
+
+        <Pressable
+          disabled={busy}
+          onPress={() => void submit()}
+          style={[styles.btnPrimary, { backgroundColor: colors.red, borderRadius: radii.md }]}
+        >
+          <Text style={{ color: '#ffffff', fontWeight: '700', fontSize: fs(14.5) }}>
+            {busy ? 'Sende Einladung…' : 'Einladung senden'}
+          </Text>
+        </Pressable>
 
         {availableServerUsers.length > 0 && (
-          <>
-            <div className="sec" style={{ padding: '8px 0 0' }}>
-              Registrierte Nutzer auf dem Server ({filteredServerUsers.length}
+          <View style={{ gap: 6, marginTop: 4 }}>
+            <Text style={{ fontSize: fs(12), fontWeight: '700', color: colors.g500 }}>
+              REGISTRIERTE NUTZER ({filteredServerUsers.length}
               {needle ? ` von ${availableServerUsers.length}` : ''})
-            </div>
+            </Text>
             {filteredServerUsers.length === 0 ? (
-              <div className="empty-state" style={{ padding: '8px 0', textAlign: 'left' }}>
+              <Text style={{ color: colors.g500, fontSize: fs(13) }}>
                 Kein registrierter Nutzer für „{user}“ gefunden.
-              </div>
+              </Text>
             ) : (
-              <div
-                className="card-list"
-                style={{
-                  maxHeight: 260,
-                  overflowY: 'auto',
-                  flexShrink: 0,
-                }}
-              >
+              <View style={[styles.cardList, { backgroundColor: colors.surface, borderColor: colors.line }]}>
                 {filteredServerUsers.map((prof) => (
-                  <div key={prof.hash || prof.userid} className="list-item">
-                    <div className="avatar sm navy">{prof.userid[0]!.toUpperCase()}</div>
-                    <div className="list-info">
-                      <span className="name">
+                  <View
+                    key={prof.hash || prof.userid}
+                    style={[styles.listRow, { borderBottomColor: colors.line }]}
+                  >
+                    <View style={[styles.smAv, { backgroundColor: colors.navy }]}>
+                      <Text style={{ color: '#ffffff', fontWeight: '700', fontSize: 12 }}>
+                        {prof.userid[0]!.toUpperCase()}
+                      </Text>
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ fontSize: fs(13.5), fontWeight: '600', color: colors.g900 }}>
                         {prof.nickname}{' '}
-                        <span style={{ fontWeight: 400, color: 'var(--g500)' }}>({prof.userid})</span>
-                      </span>
-                      <span className="sub">{prof.fullname}</span>
-                    </div>
-                    <button
-                      type="button"
-                      className="join-btn"
+                        <Text style={{ fontWeight: '400', color: colors.g500 }}>({prof.userid})</Text>
+                      </Text>
+                      <Text style={{ fontSize: fs(12), color: colors.g500 }}>{prof.fullname}</Text>
+                    </View>
+                    <Pressable
                       disabled={busy}
-                      onClick={() => submit(prof.userid)}
+                      onPress={() => void submit(prof.userid)}
+                      style={[styles.joinBtn, { backgroundColor: colors.navy, borderRadius: radii.pill }]}
                     >
-                      Einladen
-                    </button>
-                  </div>
+                      <Text style={{ color: '#ffffff', fontSize: fs(12), fontWeight: '700' }}>
+                        Einladen
+                      </Text>
+                    </Pressable>
+                  </View>
                 ))}
-              </div>
+              </View>
             )}
-          </>
+          </View>
         )}
 
-        <div className="sec" style={{ padding: '10px 0 0' }}>
-          Einladungen ausstehend
-        </div>
+        <Text style={{ fontSize: fs(12), fontWeight: '700', color: colors.g500, marginTop: 8 }}>
+          EINLADUNGEN AUSSTEHEND
+        </Text>
         {st.pending.length === 0 ? (
-          <div className="empty-state" style={{ padding: 0, textAlign: 'left' }}>
-            Keine offenen Einladungen.
-          </div>
+          <Text style={{ color: colors.g500, fontSize: fs(13) }}>Keine offenen Einladungen.</Text>
         ) : (
-          <div className="card-list">
+          <View style={[styles.cardList, { backgroundColor: colors.surface, borderColor: colors.line }]}>
             {st.pending.map((u) => (
-              <div key={u} className="list-item">
-                <div className="avatar sm navy">{u[0]!.toUpperCase()}</div>
-                <div className="list-info">
-                  <span className="name">{u}</span>
-                  <span className="sub">Einladung gesendet</span>
-                </div>
+              <View key={u} style={[styles.listRow, { borderBottomColor: colors.line }]}>
+                <View style={[styles.smAv, { backgroundColor: colors.navy }]}>
+                  <Text style={{ color: '#ffffff', fontWeight: '700', fontSize: 12 }}>
+                    {u[0]!.toUpperCase()}
+                  </Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: fs(13.5), fontWeight: '600', color: colors.g900 }}>{u}</Text>
+                  <Text style={{ fontSize: fs(12), color: colors.g500 }}>Einladung gesendet</Text>
+                </View>
                 {mockMode && (
-                  <button
-                    type="button"
-                    className="list-action red"
-                    onClick={() => withdrawInvite(ch.id, u)}
-                  >
-                    Zurückziehen
-                  </button>
+                  <Pressable onPress={() => withdrawInvite(ch.id, u)}>
+                    <Text style={{ color: colors.red, fontWeight: '700', fontSize: fs(12.5) }}>
+                      Zurückziehen
+                    </Text>
+                  </Pressable>
                 )}
-              </div>
+              </View>
             ))}
-          </div>
+          </View>
         )}
-        <div className="sec" style={{ padding: '10px 0 0' }}>
-          Aktuelle Mitglieder
-        </div>
-        <div className="card-list">
+
+        <Text style={{ fontSize: fs(12), fontWeight: '700', color: colors.g500, marginTop: 8 }}>
+          AKTUELLE MITGLIEDER
+        </Text>
+        <View style={[styles.cardList, { backgroundColor: colors.surface, borderColor: colors.line }]}>
           {st.members.map((m) => {
             const self = m.id === 'self';
             return (
-              <div key={m.id} className="list-item">
-                <div className={`avatar sm${self ? '' : ' navy'}`}>
-                  {self ? initials(displayName)[0] : m.id[0]!.toUpperCase()}
-                </div>
-                <div className="list-info">
-                  <span className="name">{self ? `${userId} (Du)` : m.id}</span>
-                  <span className="sub">{m.role}</span>
-                </div>
+              <View key={m.id} style={[styles.listRow, { borderBottomColor: colors.line }]}>
+                <View style={[styles.smAv, { backgroundColor: self ? colors.red : colors.navy }]}>
+                  <Text style={{ color: '#ffffff', fontWeight: '700', fontSize: 12 }}>
+                    {self ? initials(displayName)[0] : m.id[0]!.toUpperCase()}
+                  </Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: fs(13.5), fontWeight: '600', color: colors.g900 }}>
+                    {self ? `${userId} (Du)` : m.id}
+                  </Text>
+                  <Text style={{ fontSize: fs(12), color: colors.g500 }}>{m.role}</Text>
+                </View>
                 {!self && mockMode && (
-                  <button
-                    type="button"
-                    className="list-action"
-                    onClick={() => removeMember(ch.id, m.id)}
-                  >
-                    Entfernen
-                  </button>
+                  <Pressable onPress={() => removeMember(ch.id, m.id)}>
+                    <Text style={{ color: colors.g600, fontWeight: '600', fontSize: fs(12.5) }}>
+                      Entfernen
+                    </Text>
+                  </Pressable>
                 )}
-              </div>
+              </View>
             );
           })}
-        </div>
-      </form>
-    </>
+        </View>
+      </ScrollView>
+    </View>
   );
 }
 
 export function Invitations() {
   const { invitations, respondInvitation, joinRoomById, openChannel } = useServerState();
+  const { colors, fs, radii } = useTheme();
   const [joinId, setJoinId] = useState('');
   const [joining, setJoining] = useState(false);
 
   const open = invitations.filter((i) => i.status === 'open');
   const archived = invitations.filter((i) => i.status !== 'open');
 
-  return (
-    <>
-      <MainHeader title="Einladungen" />
-      <div className="scrollable">
-        <div style={{ padding: '4px 18px 8px' }}>
-          <form
-            className="panel"
-            style={{ padding: '10px 12px', gap: 8 }}
-            onSubmit={async (e) => {
-              e.preventDefault();
-              const num = Number(joinId.trim());
-              if (!joinId.trim() || Number.isNaN(num) || joining) return;
-              setJoining(true);
-              const ok = await joinRoomById(num);
-              setJoining(false);
-              if (ok) {
-                setJoinId('');
-                openChannel(String(num));
-              }
-            }}
-          >
-            <div className="panel-title" style={{ fontSize: 13 }}>
-              Direkt per Raum-ID beitreten
-            </div>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <input
-                type="number"
-                min={0}
-                placeholder="Raum-ID (z. B. 0 oder 12)"
-                value={joinId}
-                onChange={(e) => setJoinId(e.target.value)}
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  background: 'var(--input)',
-                  border: '1.5px solid var(--input-border)',
-                  borderRadius: 10,
-                  padding: '6px 12px',
-                  fontSize: 14,
-                  outline: 'none',
-                }}
-              />
-              <button
-                type="submit"
-                className="join-btn"
-                disabled={!joinId.trim() || joining}
-                style={{ borderRadius: 10, padding: '6px 14px' }}
-              >
-                {joining ? '…' : 'Beitreten'}
-              </button>
-            </div>
-          </form>
-        </div>
+  const handleJoinById = async () => {
+    const num = Number(joinId.trim());
+    if (!joinId.trim() || Number.isNaN(num) || joining) return;
+    setJoining(true);
+    const ok = await joinRoomById(num);
+    setJoining(false);
+    if (ok) {
+      setJoinId('');
+      openChannel(String(num));
+    }
+  };
 
-        <div className="sec" style={{ paddingTop: 2 }}>
-          Offen ({open.length})
-        </div>
-        {open.length === 0 && <div className="empty-state">Keine offenen Einladungen.</div>}
+  return (
+    <View style={[styles.flex1, { backgroundColor: colors.bg }]}>
+      <MainHeader title="Einladungen" />
+      <ScrollView style={styles.flex1} contentContainerStyle={{ paddingBottom: 20 }}>
+        <View style={{ paddingHorizontal: 18, paddingTop: 6, paddingBottom: 10 }}>
+          <View
+            style={[
+              styles.panel,
+              { backgroundColor: colors.surface, borderColor: colors.line, borderRadius: radii.lg },
+            ]}
+          >
+            <Text style={{ fontSize: fs(13), fontWeight: '700', color: colors.g900 }}>
+              Direkt per Raum-ID beitreten
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <TextInput
+                value={joinId}
+                onChangeText={setJoinId}
+                keyboardType="numeric"
+                placeholder="Raum-ID (z. B. 0 oder 12)"
+                placeholderTextColor={colors.g500}
+                onSubmitEditing={() => void handleJoinById()}
+                style={[
+                  styles.input,
+                  {
+                    flex: 1,
+                    backgroundColor: colors.input,
+                    borderColor: colors.inputBorder,
+                    color: colors.g900,
+                    borderRadius: 10,
+                    fontSize: fs(14),
+                  },
+                ]}
+              />
+              <Pressable
+                disabled={!joinId.trim() || joining}
+                onPress={() => void handleJoinById()}
+                style={[
+                  styles.joinBtn,
+                  {
+                    backgroundColor: !joinId.trim() || joining ? colors.g300 : colors.navy,
+                    borderRadius: 10,
+                  },
+                ]}
+              >
+                <Text style={{ color: '#ffffff', fontWeight: '700', fontSize: fs(13) }}>
+                  {joining ? '…' : 'Beitreten'}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+
+        <Text style={[styles.catHeading, { color: colors.g500, fontSize: fs(12) }]}>
+          OFFEN ({open.length})
+        </Text>
+        {open.length === 0 && (
+          <View style={{ padding: 20, alignItems: 'center' }}>
+            <Text style={{ color: colors.g500, fontSize: fs(13.5) }}>
+              Keine offenen Einladungen.
+            </Text>
+          </View>
+        )}
         {open.map((i) => (
-          <div key={i.id} className="invite-card">
-            <div className="invite-card-body">
-              <div className="room-icon">
-                <MessageCircle size={20} />
-              </div>
-              <div style={{ minWidth: 0 }}>
-                <div className="invite-card-room">{i.room}</div>
-                <div className="invite-card-from">
+          <View
+            key={i.id}
+            style={[
+              styles.inviteCard,
+              { backgroundColor: colors.surface, borderColor: colors.line, borderRadius: radii.lg },
+            ]}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <View style={[styles.roomIconBox, { backgroundColor: colors.chatBg }]}>
+                <MessageCircle size={20} color={colors.navy} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontSize: fs(14.5), fontWeight: '700', color: colors.g900 }}>
+                  {i.room}
+                </Text>
+                <Text style={{ fontSize: fs(12), color: colors.g500 }}>
                   Von {i.from} · {i.when}
-                </div>
-              </div>
-            </div>
-            <div className="invite-card-actions">
-              <button className="btn-accept" onClick={() => respondInvitation(i.id, true)}>
-                Annehmen
-              </button>
-              <button className="btn-reject" onClick={() => respondInvitation(i.id, false)}>
-                Ablehnen
-              </button>
-            </div>
-          </div>
+                </Text>
+              </View>
+            </View>
+            <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+              <Pressable
+                onPress={() => void respondInvitation(i.id, true)}
+                style={[
+                  styles.invActionBtn,
+                  { backgroundColor: colors.navy, borderRadius: radii.md },
+                ]}
+              >
+                <Text style={{ color: '#ffffff', fontWeight: '700', fontSize: fs(13) }}>
+                  Annehmen
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => void respondInvitation(i.id, false)}
+                style={[
+                  styles.invActionBtn,
+                  { backgroundColor: colors.input, borderRadius: radii.md },
+                ]}
+              >
+                <Text style={{ color: colors.g700, fontWeight: '600', fontSize: fs(13) }}>
+                  Ablehnen
+                </Text>
+              </Pressable>
+            </View>
+          </View>
         ))}
+
         {archived.length > 0 && (
           <>
-            <div className="sec">Archiviert</div>
+            <Text style={[styles.catHeading, { color: colors.g500, fontSize: fs(12) }]}>
+              ARCHIVIERT
+            </Text>
             {archived.map((i) => (
-              <div key={i.id} className="list-item">
-                <div className={`avatar sm ${i.status === 'accepted' ? 'green' : 'grey'}`}>
+              <View
+                key={i.id}
+                style={[
+                  styles.listRow,
+                  {
+                    backgroundColor: colors.surface,
+                    borderBottomColor: colors.line,
+                    paddingHorizontal: 18,
+                  },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.smAv,
+                    { backgroundColor: i.status === 'accepted' ? colors.success : colors.g400 },
+                  ]}
+                >
                   {i.status === 'accepted' ? (
-                    <Check size={15} strokeWidth={3} />
+                    <Check size={15} color="#ffffff" strokeWidth={3} />
                   ) : (
-                    <X size={15} strokeWidth={3} />
+                    <X size={15} color="#ffffff" strokeWidth={3} />
                   )}
-                </div>
-                <div className="list-info">
-                  <span className="name">{i.room}</span>
-                  <span className="sub">
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: fs(14), fontWeight: '600', color: colors.g900 }}>
+                    {i.room}
+                  </Text>
+                  <Text style={{ fontSize: fs(12), color: colors.g500 }}>
                     {i.status === 'accepted' ? 'Angenommen' : 'Abgelehnt'} · {i.when}
-                  </span>
-                </div>
-              </div>
+                  </Text>
+                </View>
+              </View>
             ))}
           </>
         )}
-      </div>
+      </ScrollView>
       <TabBar active="invitations" />
-    </>
+    </View>
   );
 }
 
@@ -561,6 +750,7 @@ export function FileView() {
     isMediaCachedLocally,
     isOffline,
   } = useServerState();
+  const { colors, fs, radii } = useTheme();
   const { file, sharedBy, channelId } = openFileState;
   const ch = channel(channelId);
   const mod = moduleOf(ch);
@@ -576,7 +766,6 @@ export function FileView() {
     Boolean(file.url && file.url.startsWith('data:')),
   );
 
-  // Build the targeted getphoto / getfile endpoint URL (AC 4)
   const serverMediaUrl =
     file.photoid && token
       ? chatApi.photoUrl(file.photoid, token)
@@ -586,10 +775,8 @@ export function FileView() {
           ? file.url
           : undefined;
 
-  // AC 4: On-demand loading when opening FileView (check LRU cache first, otherwise fetch via getphoto/getfile)
   useEffect(() => {
     let cancelled = false;
-
     const loadOnDemand = async () => {
       if (file.url && file.url.startsWith('data:')) {
         setResolvedUrl(file.url);
@@ -598,7 +785,6 @@ export function FileView() {
         return;
       }
 
-      // 1. Check IndexedDB media_blobs LRU cache first
       const cachedDataUrl = await loadMediaFromCache(file, channelId);
       if (cancelled) return;
       if (cachedDataUrl) {
@@ -613,152 +799,214 @@ export function FileView() {
         return;
       }
 
-      // 2. Fetch on-demand from server via getphoto / getfile and store in LRU cache
       setLoadingOnDemand(true);
       try {
-        const headers: Record<string, string> = {};
-        if (serverMode === 'live') {
-          const accessTok = getAccessToken();
-          if (accessTok) headers['X-Access-Token'] = accessTok;
+        if (Platform.OS === 'web') {
+          const headers: Record<string, string> = {};
+          if (serverMode === 'live') {
+            const accessTok = getAccessToken();
+            if (accessTok) headers['X-Access-Token'] = accessTok;
+          }
+          const res = await fetch(serverMediaUrl, { headers });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const blob = await res.blob();
+          const dataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result));
+            reader.onerror = () => reject(reader.error);
+            reader.readAsDataURL(blob);
+          });
+          if (cancelled) return;
+          setResolvedUrl(dataUrl);
+          setFromLocalCache(true);
+          await cacheMediaOnDemand(file, channelId, dataUrl);
+        } else {
+          // Native download to cache directory
+          const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+          const dest = `${FileSystem.cacheDirectory}dl_${Date.now()}_${safeName}`;
+          const headers: Record<string, string> = {};
+          if (serverMode === 'live') {
+            const accessTok = getAccessToken();
+            if (accessTok) headers['X-Access-Token'] = accessTok;
+          }
+          const dl = await FileSystem.downloadAsync(serverMediaUrl, dest, { headers });
+          if (cancelled) return;
+          const b64 = await FileSystem.readAsStringAsync(dl.uri, {
+            encoding: FileSystem.EncodingType.Base64,
+          });
+          const mime = isImg ? 'image/jpeg' : 'application/pdf';
+          const dataUrl = `data:${mime};base64,${b64}`;
+          setResolvedUrl(dataUrl);
+          setFromLocalCache(true);
+          await cacheMediaOnDemand(file, channelId, dataUrl);
         }
-        const res = await fetch(serverMediaUrl, { headers, cache: 'no-store' });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const blob = await res.blob();
-        const dataUrl = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () =>
-            typeof reader.result === 'string'
-              ? resolve(reader.result)
-              : reject(new Error('Invalid blob'));
-          reader.onerror = () => reject(reader.error);
-          reader.readAsDataURL(blob);
-        });
-        if (cancelled) return;
-        setResolvedUrl(dataUrl);
-        setFromLocalCache(true);
-        await cacheMediaOnDemand(file, channelId, dataUrl);
       } catch {
         if (!cancelled) {
-          // Fallback to direct URL if fetch/blob conversion isn't possible
           setResolvedUrl(serverMediaUrl);
           setFromLocalCache(false);
         }
       } finally {
-        if (!cancelled) {
-          setLoadingOnDemand(false);
-        }
+        if (!cancelled) setLoadingOnDemand(false);
       }
     };
-
     void loadOnDemand();
     return () => {
       cancelled = true;
     };
-  }, [file, channelId, serverMediaUrl, isOffline, serverMode, loadMediaFromCache, cacheMediaOnDemand]);
+  }, [file, channelId, isImg, serverMediaUrl, isOffline, serverMode, loadMediaFromCache, cacheMediaOnDemand]);
 
-  const download = async () => {
+  const handleDownloadOrShare = async () => {
     const targetUrl = resolvedUrl ?? serverMediaUrl;
-    if (targetUrl && targetUrl !== '#') {
-      if (!fromLocalCache && targetUrl.startsWith('data:')) {
-        await cacheMediaOnDemand(file, channelId, targetUrl);
+    if (!targetUrl || targetUrl === '#') {
+      toast(isOffline ? 'Offline: Datei nicht im lokalen Cache' : `${file.name} bereit`);
+      return;
+    }
+
+    if (Platform.OS === 'web') {
+      void Linking.openURL(targetUrl).catch(() => {});
+      toast(`${file.name} geöffnet (${isImg ? 'getphoto' : 'getfile'})`);
+      return;
+    }
+
+    try {
+      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+      const targetPath = `${FileSystem.cacheDirectory}${safeName}`;
+      if (targetUrl.startsWith('data:')) {
+        const b64 = targetUrl.split(',')[1] ?? '';
+        await FileSystem.writeAsStringAsync(targetPath, b64, {
+          encoding: FileSystem.EncodingType.Base64,
+        });
+      } else {
+        await FileSystem.downloadAsync(targetUrl, targetPath);
       }
-      const a = document.createElement('a');
-      a.href = targetUrl;
-      a.download = file.name;
-      a.target = '_blank';
-      a.rel = 'noopener noreferrer';
-      a.click();
-      toast(`${file.name} heruntergeladen (${isImg ? 'getphoto' : 'getfile'})`);
-    } else if (isOffline) {
-      toast('Offline: Datei nicht im lokalen Cache – bitte online erneut versuchen');
-    } else {
-      toast(`${file.name} heruntergeladen`);
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(targetPath);
+      } else {
+        await Share.share({ message: file.name, url: targetPath });
+      }
+    } catch {
+      toast(`${file.name} konnte nicht geteilt werden`);
     }
   };
 
   return (
-    <>
+    <View style={[styles.flex1, { backgroundColor: colors.bg }]}>
       <SubHeader title={file.name}>
-        <button
-          className="icon-btn"
-          aria-label="Herunterladen"
-          onClick={() => void download()}
+        <Pressable
           disabled={loadingOnDemand}
+          onPress={() => void handleDownloadOrShare()}
+          style={styles.roundIconBtn}
+          accessibilityLabel="Herunterladen"
         >
-          <Download size={22} />
-        </button>
+          <Download size={21} color={colors.g900} />
+        </Pressable>
       </SubHeader>
-      <div className="file-preview">
+      <ScrollView contentContainerStyle={styles.filePreviewBody}>
         {loadingOnDemand ? (
-          <div className="file-ondemand-loader">
-            <Loader2 size={32} className="spin-icon" />
-            <strong>Lade {isImg ? 'Foto (getphoto)' : 'Datei (getfile)'} vom Server…</strong>
-            <span>On-Demand-Abruf · Wird im LRU-Medien-Cache abgelegt</span>
-          </div>
+          <View style={styles.fileLoaderBox}>
+            <ActivityIndicator size="large" color={colors.navy} />
+            <Text style={{ fontSize: fs(14), fontWeight: '700', color: colors.g900 }}>
+              Lade {isImg ? 'Foto (getphoto)' : 'Datei (getfile)'} vom Server…
+            </Text>
+            <Text style={{ fontSize: fs(12), color: colors.g500, textAlign: 'center' }}>
+              On-Demand-Abruf · Wird im LRU-Medien-Cache abgelegt
+            </Text>
+          </View>
         ) : isImg && resolvedUrl && resolvedUrl !== '#' ? (
-          <img
-            src={resolvedUrl}
-            alt={file.name}
-            style={{
-              maxWidth: '85%',
-              maxHeight: 220,
-              borderRadius: 'var(--r-lg)',
-              boxShadow: 'var(--shadow-md)',
-              border: '2px solid var(--line)',
-              objectFit: 'contain',
-              background: 'var(--surface)',
-            }}
+          <Image
+            source={{ uri: resolvedUrl }}
+            style={[
+              styles.filePreviewImg,
+              { borderColor: colors.line, backgroundColor: colors.surface, borderRadius: radii.lg },
+            ]}
+            resizeMode="contain"
           />
         ) : (
-          <div className="file-thumb">
-            <div
-              className="file-thumb-top"
-              style={{ background: isImg ? 'var(--navy)' : 'var(--red)' }}
+          <View
+            style={[
+              styles.fileThumbCard,
+              { backgroundColor: colors.surface, borderColor: colors.line, borderRadius: radii.lg },
+            ]}
+          >
+            <View
+              style={[
+                styles.fileThumbTop,
+                { backgroundColor: isImg ? colors.navy : colors.red },
+              ]}
             >
-              {isImg ? <Image size={40} strokeWidth={1.6} /> : <FileText size={40} strokeWidth={1.6} />}
-            </div>
-            <div className="file-thumb-lines">
-              <div />
-              <div style={{ width: '75%' }} />
-              <div style={{ width: '55%' }} />
-            </div>
-          </div>
+              {isImg ? (
+                <ImageIcon size={40} color="#ffffff" strokeWidth={1.6} />
+              ) : (
+                <FileText size={40} color="#ffffff" strokeWidth={1.6} />
+              )}
+            </View>
+            <View style={{ padding: 14, gap: 6 }}>
+              <View style={{ height: 7, backgroundColor: colors.input, borderRadius: 4, width: '100%' }} />
+              <View style={{ height: 7, backgroundColor: colors.input, borderRadius: 4, width: '75%' }} />
+              <View style={{ height: 7, backgroundColor: colors.input, borderRadius: 4, width: '55%' }} />
+            </View>
+          </View>
         )}
-        <div className="file-meta">{file.name}</div>
-        <div className="file-size">
+
+        <Text style={{ fontSize: fs(16), fontWeight: '700', color: colors.g900, textAlign: 'center' }}>
+          {file.name}
+        </Text>
+        <Text style={{ fontSize: fs(12.5), color: colors.g500 }}>
           {file.size} · {ext === 'JPG' ? 'JPEG' : ext} · {file.timestamp || '29.10.2026'}
-        </div>
-        <div className={`file-cache-status ${cachedLocally || fromLocalCache ? 'cached' : 'remote'}`}>
+        </Text>
+
+        <View
+          style={[
+            styles.cacheBadge,
+            {
+              backgroundColor: cachedLocally || fromLocalCache ? colors.successBg : colors.chatBg,
+            },
+          ]}
+        >
           {cachedLocally || fromLocalCache ? (
             <>
-              <Check size={13} strokeWidth={2.6} />
-              <span>Lokal im LRU-Medien-Cache verfügbar</span>
+              <Check size={13} color={colors.success} strokeWidth={2.6} />
+              <Text style={{ fontSize: fs(12), fontWeight: '700', color: colors.success }}>
+                Lokal im LRU-Medien-Cache verfügbar
+              </Text>
             </>
           ) : (
             <>
-              <CloudDownload size={13} strokeWidth={2.4} />
-              <span>On-Demand via {isImg ? 'getphoto' : 'getfile'}</span>
+              <CloudDownload size={13} color={colors.navy} strokeWidth={2.4} />
+              <Text style={{ fontSize: fs(12), fontWeight: '700', color: colors.navy }}>
+                On-Demand via {isImg ? 'getphoto' : 'getfile'}
+              </Text>
             </>
           )}
-        </div>
-      </div>
-      <div className="file-sharer">
-        Geteilt von {sharedBy}
-        {ch ? ` · ${ch.name}` : ''}
-        {mod ? ` · ${mod.short}` : ''}
-      </div>
-      <div className="file-actions">
-        <button className="btn-primary md" onClick={() => void download()} disabled={loadingOnDemand}>
-          <Download size={18} /> Herunterladen
-        </button>
-        <button
-          className="btn-secondary"
-          onClick={() => toast('Link in die Zwischenablage kopiert')}
-        >
-          <Share2 size={18} /> Teilen
-        </button>
-      </div>
-    </>
+        </View>
+
+        <Text style={{ fontSize: fs(12.5), color: colors.g600, marginTop: 4 }}>
+          Geteilt von {sharedBy}
+          {ch ? ` · ${ch.name}` : ''}
+          {mod ? ` · ${mod.short}` : ''}
+        </Text>
+
+        <View style={{ width: '100%', gap: 10, marginTop: 12 }}>
+          <Pressable
+            disabled={loadingOnDemand}
+            onPress={() => void handleDownloadOrShare()}
+            style={[styles.btnPrimary, { backgroundColor: colors.red, borderRadius: radii.md }]}
+          >
+            <Download size={18} color="#ffffff" />
+            <Text style={{ color: '#ffffff', fontWeight: '700', fontSize: fs(14) }}>
+              Herunterladen / Öffnen
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => void handleDownloadOrShare()}
+            style={[styles.btnSecondary, { backgroundColor: colors.input, borderRadius: radii.md }]}
+          >
+            <Share2 size={18} color={colors.g900} />
+            <Text style={{ color: colors.g900, fontWeight: '600', fontSize: fs(14) }}>Teilen</Text>
+          </Pressable>
+        </View>
+      </ScrollView>
+    </View>
   );
 }
 
@@ -770,11 +1018,6 @@ interface RoomAttachmentItem {
   caption?: string;
 }
 
-/**
- * AC 3 & AC 4: Per-room overview of all shared photos & documents ("Dateien & Medien"),
- * reachable via the chat header. Separated into Photos/Media and Documents/Files,
- * sorted newest first, showing sender, timestamp, and local cache vs. on-demand status.
- */
 export function RoomMedia() {
   const { openFile } = useUI();
   const {
@@ -784,10 +1027,10 @@ export function RoomMedia() {
     mediaCacheStats,
     clearOldMediaCache,
   } = useServerState();
+  const { colors, fs, radii } = useTheme();
   const mod = moduleOf(ch);
   const [activeTab, setActiveTab] = useState<'photos' | 'docs'>('photos');
 
-  // Extract all attachments from room messages, sorted newest first (reverse message order)
   const allAttachments: RoomAttachmentItem[] = ch.messages
     .filter((m): m is typeof m & { file: FileAtt } => Boolean(m.file))
     .map((m) => ({
@@ -804,189 +1047,442 @@ export function RoomMedia() {
   const displayed = activeTab === 'photos' ? photos : docs;
 
   return (
-    <>
+    <View style={[styles.flex1, { backgroundColor: colors.bg }]}>
       <SubHeader
         tone="chat"
         title="Dateien & Medien"
         sub={`${ch.name}${mod ? ` · ${mod.short}` : ''} · ${allAttachments.length} Einträge`}
       />
 
-      <div className="media-tab-bar">
-        <button
-          type="button"
-          className={`media-tab-btn${activeTab === 'photos' ? ' active' : ''}`}
-          onClick={() => setActiveTab('photos')}
+      <View
+        style={[
+          styles.mediaTabBar,
+          { backgroundColor: colors.surface, borderBottomColor: colors.line },
+        ]}
+      >
+        <Pressable
+          onPress={() => setActiveTab('photos')}
+          style={[
+            styles.mediaTabBtn,
+            activeTab === 'photos' && { borderBottomWidth: 3, borderBottomColor: colors.red },
+          ]}
         >
-          <Image size={16} strokeWidth={2.2} />
-          <span>Fotos & Medien</span>
-          <span className="media-tab-count">{photos.length}</span>
-        </button>
-        <button
-          type="button"
-          className={`media-tab-btn${activeTab === 'docs' ? ' active' : ''}`}
-          onClick={() => setActiveTab('docs')}
+          <ImageIcon size={16} color={activeTab === 'photos' ? colors.navy : colors.g500} />
+          <Text
+            style={{
+              fontSize: fs(13),
+              fontWeight: '700',
+              color: activeTab === 'photos' ? colors.navy : colors.g500,
+            }}
+          >
+            Fotos ({photos.length})
+          </Text>
+        </Pressable>
+        <Pressable
+          onPress={() => setActiveTab('docs')}
+          style={[
+            styles.mediaTabBtn,
+            activeTab === 'docs' && { borderBottomWidth: 3, borderBottomColor: colors.red },
+          ]}
         >
-          <FileText size={16} strokeWidth={2.2} />
-          <span>Dokumente</span>
-          <span className="media-tab-count">{docs.length}</span>
-        </button>
-      </div>
+          <FileText size={16} color={activeTab === 'docs' ? colors.navy : colors.g500} />
+          <Text
+            style={{
+              fontSize: fs(13),
+              fontWeight: '700',
+              color: activeTab === 'docs' ? colors.navy : colors.g500,
+            }}
+          >
+            Dokumente ({docs.length})
+          </Text>
+        </Pressable>
+      </View>
 
-      <div className="scrollable" style={{ padding: '12px 16px 20px' }}>
+      <ScrollView contentContainerStyle={{ padding: 14, gap: 14 }}>
         {displayed.length === 0 ? (
-          <div className="media-empty-box">
-            <FolderOpen size={34} strokeWidth={1.6} />
-            <strong>
+          <View
+            style={[
+              styles.mediaEmptyBox,
+              { backgroundColor: colors.surface, borderColor: colors.line, borderRadius: radii.lg },
+            ]}
+          >
+            <FolderOpen size={34} color={colors.g400} strokeWidth={1.6} />
+            <Text style={{ fontSize: fs(14.5), fontWeight: '700', color: colors.g900 }}>
               {activeTab === 'photos'
                 ? 'Noch keine Fotos in diesem Raum'
                 : 'Noch keine Dokumente in diesem Raum'}
-            </strong>
-            <span>
+            </Text>
+            <Text style={{ fontSize: fs(12.5), color: colors.g500, textAlign: 'center' }}>
               {activeTab === 'photos'
                 ? 'Aufgenommene Kamera-Fotos und geteilte Bilder erscheinen automatisch hier.'
                 : 'Geteilte PDFs, Übungsblätter und Vorlesungsunterlagen erscheinen hier.'}
-            </span>
-          </div>
+            </Text>
+          </View>
         ) : activeTab === 'photos' ? (
-          <div className="media-photo-grid">
+          <View style={styles.photoGrid}>
             {photos.map((item) => {
               const cached = isMediaCachedLocally(item.file, ch.id);
               const hasInlinePreview = Boolean(
                 cached || (item.file.url && item.file.url.startsWith('data:')),
               );
               return (
-                <button
+                <Pressable
                   key={`${item.msgId}-${item.file.name}`}
-                  type="button"
-                  className="media-photo-card"
-                  onClick={() =>
+                  onPress={() =>
                     openFile(
                       item.file,
                       item.senderLabel === 'Du' ? 'dir' : item.senderLabel,
                       ch.id,
                     )
                   }
+                  style={[
+                    styles.photoCard,
+                    { backgroundColor: colors.surface, borderColor: colors.line, borderRadius: radii.md },
+                  ]}
                 >
-                  <div className="media-photo-thumb">
+                  <View style={[styles.photoThumb, { backgroundColor: colors.chatBg }]}>
                     {hasInlinePreview && item.file.url ? (
-                      <img src={item.file.url} alt={item.file.name} loading="lazy" />
+                      <Image
+                        source={{ uri: item.file.url }}
+                        style={{ width: '100%', height: '100%' }}
+                        resizeMode="cover"
+                      />
                     ) : (
-                      <div className="media-photo-placeholder">
-                        <Image size={26} strokeWidth={1.8} />
-                        <span className="on-demand-tag">
-                          <CloudDownload size={12} />
-                          <span>On-Demand</span>
-                        </span>
-                      </div>
+                      <View style={{ alignItems: 'center', gap: 4 }}>
+                        <ImageIcon size={26} color={colors.navy} />
+                        <Text style={{ fontSize: 10.5, fontWeight: '700', color: colors.navy }}>
+                          On-Demand
+                        </Text>
+                      </View>
                     )}
-                    <span className={`media-cache-pill ${cached ? 'cached' : 'remote'}`}>
-                      {cached ? (
-                        <>
-                          <Check size={10} strokeWidth={2.8} />
-                          <span>Lokal</span>
-                        </>
-                      ) : (
-                        <>
-                          <CloudDownload size={10} strokeWidth={2.4} />
-                          <span>getphoto</span>
-                        </>
-                      )}
-                    </span>
-                  </div>
-                  <div className="media-photo-info">
-                    <div className="media-item-title">{item.file.name}</div>
-                    <div className="media-item-meta">
-                      <span>{item.senderLabel}</span>
-                      <span>·</span>
-                      <span>{item.timeLabel}</span>
-                    </div>
-                    <div className="media-item-size">{item.file.size}</div>
-                  </div>
-                </button>
+                    <View
+                      style={[
+                        styles.photoCachePill,
+                        { backgroundColor: cached ? colors.success : colors.navy },
+                      ]}
+                    >
+                      <Text style={{ color: '#ffffff', fontSize: 9.5, fontWeight: '700' }}>
+                        {cached ? 'Lokal' : 'getphoto'}
+                      </Text>
+                    </View>
+                  </View>
+                  <View style={{ padding: 8 }}>
+                    <Text numberOfLines={1} style={{ fontSize: fs(12), fontWeight: '700', color: colors.g900 }}>
+                      {item.file.name}
+                    </Text>
+                    <Text numberOfLines={1} style={{ fontSize: fs(10.5), color: colors.g500 }}>
+                      {item.senderLabel} · {item.file.size}
+                    </Text>
+                  </View>
+                </Pressable>
               );
             })}
-          </div>
+          </View>
         ) : (
-          <div className="card-list">
+          <View style={[styles.cardList, { backgroundColor: colors.surface, borderColor: colors.line }]}>
             {docs.map((item) => {
               const cached = isMediaCachedLocally(item.file, ch.id);
               return (
-                <button
+                <Pressable
                   key={`${item.msgId}-${item.file.name}`}
-                  type="button"
-                  className="list-item media-doc-row"
-                  onClick={() =>
+                  onPress={() =>
                     openFile(
                       item.file,
                       item.senderLabel === 'Du' ? 'dir' : item.senderLabel,
                       ch.id,
                     )
                   }
+                  style={[styles.listRow, { borderBottomColor: colors.line }]}
                 >
-                  <div className="media-doc-icon">
-                    <FileText size={20} strokeWidth={2} />
-                  </div>
-                  <div className="list-info">
-                    <span className="name">{item.file.name}</span>
-                    <span className="sub">
+                  <View style={[styles.roomIconBox, { backgroundColor: colors.red10 }]}>
+                    <FileText size={20} color={colors.red} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text numberOfLines={1} style={{ fontSize: fs(13.5), fontWeight: '600', color: colors.g900 }}>
+                      {item.file.name}
+                    </Text>
+                    <Text style={{ fontSize: fs(11.5), color: colors.g500 }}>
                       Von {item.senderLabel} · {item.timeLabel} · {item.file.size}
-                    </span>
-                  </div>
-                  <span
-                    className={`media-doc-badge ${cached ? 'cached' : 'remote'}`}
-                    title={
-                      cached
-                        ? 'Bereits lokal im Medien-Cache gespeichert'
-                        : 'Wird erst beim Öffnen via getfile geladen (On-Demand)'
-                    }
+                    </Text>
+                  </View>
+                  <View
+                    style={[
+                      styles.docBadge,
+                      { backgroundColor: cached ? colors.successBg : colors.chatBg },
+                    ]}
                   >
-                    {cached ? (
-                      <>
-                        <Check size={12} strokeWidth={2.6} />
-                        <span>Lokal</span>
-                      </>
-                    ) : (
-                      <>
-                        <CloudDownload size={13} strokeWidth={2.3} />
-                        <span>Laden</span>
-                      </>
-                    )}
-                  </span>
-                </button>
+                    <Text
+                      style={{
+                        fontSize: 11,
+                        fontWeight: '700',
+                        color: cached ? colors.success : colors.navy,
+                      }}
+                    >
+                      {cached ? 'Lokal' : 'Laden'}
+                    </Text>
+                  </View>
+                </Pressable>
               );
             })}
-          </div>
+          </View>
         )}
 
-        {/* Storage hygiene card for older images (WhatsApp / Telegram LRU & TTL concept) */}
-        <div className="media-storage-card">
-          <div className="media-storage-head">
-            <HardDrive size={17} strokeWidth={2.2} />
-            <div className="media-storage-titles">
-              <strong>Lokaler Medien-Speicher (Auto-Bereinigung)</strong>
-              <span>
-                {mediaCacheStats.count} von max. {mediaCacheStats.maxItems} Dateien lokal gecacht (
+        <View
+          style={[
+            styles.panel,
+            { backgroundColor: colors.surface, borderColor: colors.line, borderRadius: radii.lg },
+          ]}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <HardDrive size={18} color={colors.navy} />
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontSize: fs(13), fontWeight: '700', color: colors.g900 }}>
+                Lokaler Medien-Speicher (Auto-Bereinigung)
+              </Text>
+              <Text style={{ fontSize: fs(11.5), color: colors.g500 }}>
+                {mediaCacheStats.count} von max. {mediaCacheStats.maxItems} Dateien gecacht (
                 {formatFileSize(mediaCacheStats.totalBytes)} / 15 MB · TTL: 14 Tage)
-              </span>
-            </div>
-          </div>
-          <p className="media-storage-desc">
-            Ältere Bilder werden wie bei WhatsApp/Telegram automatisch aus dem Gerätespeicher
-            entfernt und erst bei Bedarf erneut über <code>getphoto</code> / <code>getfile</code>{' '}
-            geladen.
-          </p>
+              </Text>
+            </View>
+          </View>
+          <Text style={{ fontSize: fs(11.5), color: colors.g600 }}>
+            Ältere Bilder werden automatisch aus dem Gerätespeicher entfernt und erst bei Bedarf
+            erneut über getphoto / getfile geladen.
+          </Text>
           {mediaCacheStats.count > 0 && (
-            <button
-              type="button"
-              className="media-storage-clear-btn"
-              onClick={() => void clearOldMediaCache(0)}
+            <Pressable
+              onPress={() => void clearOldMediaCache(0)}
+              style={[styles.btnSecondary, { backgroundColor: colors.input, borderRadius: radii.md, height: 38 }]}
             >
-              <Trash2 size={14} />
-              <span>Lokalen Medien-Cache jetzt freigeben ({mediaCacheStats.count})</span>
-            </button>
+              <Trash2 size={14} color={colors.navy} />
+              <Text style={{ fontSize: fs(12), fontWeight: '700', color: colors.navy }}>
+                Lokalen Medien-Cache freigeben ({mediaCacheStats.count})
+              </Text>
+            </Pressable>
           )}
-        </div>
-      </div>
-    </>
+        </View>
+      </ScrollView>
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  flex1: {
+    flex: 1,
+  },
+  searchBarWrap: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    gap: 8,
+  },
+  searchInputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    borderWidth: 1.2,
+  },
+  btnPrimary: {
+    height: 46,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  btnSecondary: {
+    height: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  studentHintBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    padding: 10,
+    borderWidth: 1,
+  },
+  catHeading: {
+    fontWeight: '700',
+    letterSpacing: 0.4,
+    paddingHorizontal: 18,
+    paddingTop: 16,
+    paddingBottom: 6,
+  },
+  moduleItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  btnToChat: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 9999,
+    borderWidth: 1,
+  },
+  roundIconBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  joinBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  formBody: {
+    padding: 18,
+    gap: 12,
+  },
+  field: {
+    gap: 5,
+  },
+  input: {
+    borderWidth: 1.5,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  panel: {
+    padding: 14,
+    borderWidth: 1,
+    gap: 10,
+  },
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 9999,
+  },
+  cardList: {
+    borderRadius: 12,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  listRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  smAv: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  inviteCard: {
+    marginHorizontal: 18,
+    marginBottom: 10,
+    padding: 14,
+    borderWidth: 1,
+  },
+  roomIconBox: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  invActionBtn: {
+    flex: 1,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filePreviewBody: {
+    padding: 20,
+    alignItems: 'center',
+    gap: 8,
+  },
+  fileLoaderBox: {
+    paddingVertical: 40,
+    alignItems: 'center',
+    gap: 10,
+  },
+  filePreviewImg: {
+    width: '92%',
+    height: 240,
+    borderWidth: 1.5,
+  },
+  fileThumbCard: {
+    width: 140,
+    borderWidth: 1.5,
+    overflow: 'hidden',
+    marginBottom: 6,
+  },
+  fileThumbTop: {
+    height: 82,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cacheBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 9999,
+  },
+  mediaTabBar: {
+    flexDirection: 'row',
+    borderBottomWidth: 1,
+  },
+  mediaTabBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 12,
+  },
+  mediaEmptyBox: {
+    padding: 28,
+    borderWidth: 1,
+    alignItems: 'center',
+    gap: 8,
+  },
+  photoGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  photoCard: {
+    width: '48%',
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  photoThumb: {
+    height: 112,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  photoCachePill: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 9999,
+  },
+  docBadge: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 9999,
+  },
+});

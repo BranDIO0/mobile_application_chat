@@ -1,7 +1,23 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  ActivityIndicator,
+  Image,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  type ImageSourcePropType,
+} from 'react-native';
+import { StatusBar as ExpoStatusBar } from 'expo-status-bar';
+import * as DocumentPicker from 'expo-document-picker';
+import * as Haptics from 'expo-haptics';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AlertCircle,
-  BatteryFull,
   Bell,
   Camera,
   Check,
@@ -11,62 +27,52 @@ import {
   ChevronUp,
   Clock,
   FileText,
-  Image,
+  Image as ImageIcon,
   LibraryBig,
-  Loader2,
   Mail,
-  MessagesCircle,
+  MessageCircle,
   Paperclip,
   Pin,
   PinOff,
   RotateCcw,
   SendHorizontal,
-  Signal,
   Wifi,
   WifiOff,
-} from 'lucide-react';
+} from 'lucide-react-native';
 import type { Channel, Msg, ScreenId } from '../data/catalog';
 import { useAuthContext, useServerState, useUI } from '../context/AppContext';
-import { formatFileSize } from '../utils/roomParser';
-import { CameraModal, type CapturedPhoto } from './CameraModal';
+import { useTheme } from '../theme/theme';
+import { uriToBase64DataUrl } from '../utils/fileToBase64';
+import { CameraModal } from './CameraModal';
 
-export const LOGO_SRC = '/assets/hey-logo.png';
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+export const LOGO_ASSET: ImageSourcePropType = require('../../assets/hey-logo.png');
 
+function triggerLightHaptic() {
+  if (Platform.OS !== 'web') {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+  }
+}
+
+/**
+ * Native safe-area status bar header (no fake phone bezel or fake clock).
+ */
 export function StatusBar({ chat = false }: { chat?: boolean } = {}) {
-  const { isOffline, toggleSimulatedOffline } = useServerState();
-
+  const insets = useSafeAreaInsets();
+  const { colors } = useTheme();
   return (
-    <div className={`sbar${chat ? ' chat-status-bar' : ''}`}>
-      <span>9:41</span>
-      <span className="sbar-icons">
-        <Signal size={16} strokeWidth={2.6} aria-hidden />
-        <button
-          type="button"
-          className={`sbar-wifi-btn${isOffline ? ' offline' : ''}`}
-          onClick={toggleSimulatedOffline}
-          title={
-            isOffline
-              ? 'Offline-Simulation aktiv (Klicken zum Wiederverbinden)'
-              : 'Online (Klicken, um Offline-Modus zu simulieren)'
-          }
-          aria-label={isOffline ? 'Offline-Modus ausschalten' : 'Offline-Modus simulieren'}
-        >
-          {isOffline ? (
-            <>
-              <WifiOff size={15} strokeWidth={2.6} />
-              <span>OFFLINE</span>
-            </>
-          ) : (
-            <Wifi size={16} strokeWidth={2.6} />
-          )}
-        </button>
-        <BatteryFull size={22} strokeWidth={2} aria-hidden />
-      </span>
-    </div>
+    <View
+      style={{
+        height: Math.max(insets.top, Platform.OS === 'web' ? 6 : 0),
+        backgroundColor: chat ? colors.navy : colors.bg,
+      }}
+    >
+      <ExpoStatusBar style={chat ? 'light' : 'dark'} />
+    </View>
   );
 }
 
-/** AC 4 & AP 6: Visible outage, backoff & outbox queue banner. */
+/** Visible outage, backoff & offline outbox queue banner. */
 export function ConnectionBanner() {
   const { token } = useAuthContext();
   const {
@@ -80,6 +86,7 @@ export function ConnectionBanner() {
     outboxQueue,
     flushingOutbox,
   } = useServerState();
+  const { colors, fs } = useTheme();
 
   if (!token) return null;
 
@@ -90,79 +97,149 @@ export function ConnectionBanner() {
 
   if (!hasConnectionOutage && (flushingOutbox || queuedCount > 0)) {
     return (
-      <div className="connection-banner syncing" role="status" aria-live="polite">
-        <Loader2 size={16} strokeWidth={2.4} className="spin-icon" style={{ flexShrink: 0 }} />
-        <div className="connection-banner-text">
-          <strong>Verbindung wiederhergestellt · Synchronisiere…</strong>
-          <span>
+      <View
+        style={[
+          styles.connBanner,
+          { backgroundColor: colors.successBg, borderBottomColor: 'rgba(5, 150, 105, 0.25)' },
+        ]}
+      >
+        <ActivityIndicator size="small" color={colors.success} />
+        <View style={{ flex: 1 }}>
+          <Text style={{ color: colors.success, fontSize: fs(12), fontWeight: '700' }}>
+            Verbindung wiederhergestellt · Synchronisiere…
+          </Text>
+          <Text style={{ color: colors.success, fontSize: fs(11), opacity: 0.9 }}>
             {queuedCount === 1
               ? '1 Nachricht aus der Warteschleife wird gesendet'
               : `${queuedCount} Nachrichten aus der Warteschleife werden gesendet`}
-          </span>
-        </div>
-      </div>
+          </Text>
+        </View>
+      </View>
     );
   }
 
   return (
-    <div className="connection-banner" role="alert" aria-live="assertive">
-      <WifiOff size={16} strokeWidth={2.4} style={{ flexShrink: 0 }} />
-      <div className="connection-banner-text">
-        <strong>
+    <View
+      style={[
+        styles.connBanner,
+        { backgroundColor: colors.warnBg, borderBottomColor: 'rgba(180, 83, 9, 0.28)' },
+      ]}
+    >
+      <WifiOff size={16} color={colors.warn} strokeWidth={2.4} />
+      <View style={{ flex: 1 }}>
+        <Text style={{ color: colors.warn, fontSize: fs(12), fontWeight: '700' }}>
           {isOffline ? 'Keine Internetverbindung (Offline-Modus)' : 'Server-Verbindung gestört'}
-        </strong>
-        <span>
+        </Text>
+        <Text style={{ color: colors.warn, fontSize: fs(11), opacity: 0.92 }}>
           {isOffline
             ? queuedCount > 0
-              ? `${queuedCount} Nachricht(en) in Schleife · Versand folgt automatisch bei Verbindung`
+              ? `${queuedCount} Nachricht(en) in Schleife · Versand folgt automatisch`
               : 'Du kannst weiter Nachrichten schreiben (werden in Schleife gespeichert).'
-            : `${consecutivePollErrors}× fehlgeschlagen · Nächster Versuch in ${retrySec}s (Backoff)`}
-        </span>
-      </div>
-      <button
-        type="button"
-        className="connection-banner-btn"
-        onClick={() => void retryConnectionNow()}
+            : `${consecutivePollErrors}× fehlgeschlagen · Nächster Versuch in ${retrySec}s`}
+        </Text>
+      </View>
+      <Pressable
         disabled={isSyncing}
+        onPress={() => void retryConnectionNow()}
+        style={({ pressed }) => [
+          styles.connBannerBtn,
+          { backgroundColor: colors.warn, opacity: isSyncing ? 0.6 : pressed ? 0.85 : 1 },
+        ]}
       >
-        <RotateCcw size={13} strokeWidth={2.4} className={isSyncing ? 'spin-icon' : undefined} />
-        <span>{simulatedOffline ? 'Online gehen' : 'Jetzt prüfen'}</span>
-      </button>
-    </div>
+        <RotateCcw size={12} color="#ffffff" strokeWidth={2.4} />
+        <Text style={{ color: '#ffffff', fontSize: fs(11), fontWeight: '700' }}>
+          {simulatedOffline ? 'Online gehen' : 'Prüfen'}
+        </Text>
+      </Pressable>
+    </View>
   );
 }
 
-export function BackBtn({ onClick, icon }: { onClick?: () => void; icon?: ReactNode }) {
+export function BackBtn({
+  onClick,
+  icon,
+  light = false,
+}: {
+  onClick?: () => void;
+  icon?: ReactNode;
+  light?: boolean;
+}) {
   const { back } = useUI();
+  const { colors } = useTheme();
   return (
-    <button
-      className="icon-btn"
-      aria-label="Zurück zum vorherigen Bildschirm"
-      onClick={onClick ?? back}
+    <Pressable
+      onPress={onClick ?? back}
+      accessibilityRole="button"
+      accessibilityLabel="Zurück zum vorherigen Bildschirm"
+      style={({ pressed }) => [
+        styles.iconBtn,
+        pressed && { backgroundColor: light ? 'rgba(255,255,255,0.14)' : colors.input },
+      ]}
     >
-      {icon ?? <ChevronLeft size={26} strokeWidth={2.2} />}
-    </button>
+      {icon ?? <ChevronLeft size={26} strokeWidth={2.2} color={light ? '#ffffff' : colors.g900} />}
+    </Pressable>
   );
 }
 
-/** Large title header used on tab-root screens (matches the "Chats" wireframe). */
+/**
+ * Large title header used on tab-root screens with the HEy! logo right next to the page title,
+ * quick offline-simulation toggle button, and profile avatar.
+ */
 export function MainHeader({ title }: { title: string }) {
   const { navigate, stack } = useUI();
   const { displayName } = useAuthContext();
+  const { isOffline, toggleSimulatedOffline } = useServerState();
+  const { colors, fs } = useTheme();
+
   return (
     <>
       <StatusBar />
-      <div className="main-header">
+      <View style={[styles.mainHeader, { backgroundColor: colors.bg }]}>
         {stack.length > 1 && <BackBtn />}
-        <h1>{title}</h1>
-        <button
-          className="avatar"
-          aria-label={`Profil von ${displayName.trim()}`}
-          onClick={() => navigate('profile')}
+        <View style={styles.mainHeaderTitleWrap}>
+          <Text
+            numberOfLines={1}
+            style={[styles.mainHeaderTitle, { color: colors.g900, fontSize: fs(25) }]}
+          >
+            {title}
+          </Text>
+          <Image source={LOGO_ASSET} style={styles.mainHeaderLogo} resizeMode="contain" />
+        </View>
+        <Pressable
+          onPress={toggleSimulatedOffline}
+          accessibilityRole="button"
+          accessibilityLabel={isOffline ? 'Offline-Modus ausschalten' : 'Offline-Modus simulieren'}
+          style={({ pressed }) => [
+            styles.offlineChipBtn,
+            {
+              backgroundColor: isOffline ? colors.red : 'transparent',
+              opacity: pressed ? 0.75 : 1,
+            },
+          ]}
         >
-          {displayName.trim()[0]?.toUpperCase() ?? 'A'}
-        </button>
-      </div>
+          {isOffline ? (
+            <>
+              <WifiOff size={14} color="#ffffff" strokeWidth={2.5} />
+              <Text style={{ color: '#ffffff', fontSize: 10, fontWeight: '700' }}>OFFLINE</Text>
+            </>
+          ) : (
+            <Wifi size={18} color={colors.g600} strokeWidth={2.2} />
+          )}
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Profil von ${displayName.trim()}`}
+          onPress={() => navigate('profile')}
+          style={({ pressed }) => [
+            styles.avatar,
+            { backgroundColor: colors.red, opacity: pressed ? 0.85 : 1 },
+          ]}
+        >
+          <Text style={[styles.avatarText, { fontSize: fs(17) }]}>
+            {displayName.trim()[0]?.toUpperCase() ?? 'A'}
+          </Text>
+        </Pressable>
+      </View>
       <ConnectionBanner />
     </>
   );
@@ -183,73 +260,139 @@ export function SubHeader({
   tone?: 'default' | 'chat';
   children?: ReactNode;
 }) {
+  const { colors, fs } = useTheme();
+  const isChat = tone === 'chat';
+
   return (
     <>
-      <StatusBar chat={tone === 'chat'} />
-      <div className={`sub-header${tone === 'chat' ? ' chat-header' : ''}`} style={back ? undefined : { paddingLeft: 18 }}>
-        {back && <BackBtn icon={backIcon} />}
-        <div className="titles">
-          <div className="title">{title}</div>
-          {sub && <div className="sub">{sub}</div>}
-        </div>
-        {children}
-      </div>
+      <StatusBar chat={isChat} />
+      <View
+        style={[
+          styles.subHeader,
+          {
+            backgroundColor: isChat ? colors.navy : colors.bg,
+            borderBottomColor: isChat ? colors.navyLine : colors.line,
+            paddingLeft: back ? 6 : 18,
+          },
+        ]}
+      >
+        {back && <BackBtn icon={backIcon} light={isChat} />}
+        <View style={{ flex: 1, minWidth: 0 }}>
+          {typeof title === 'string' ? (
+            <Text
+              numberOfLines={1}
+              style={{
+                fontSize: fs(17),
+                fontWeight: '700',
+                color: isChat ? '#ffffff' : colors.g900,
+              }}
+            >
+              {title}
+            </Text>
+          ) : (
+            title
+          )}
+          {sub ? (
+            typeof sub === 'string' ? (
+              <Text
+                numberOfLines={1}
+                style={{
+                  fontSize: fs(12),
+                  color: isChat ? '#c8d9e7' : colors.g500,
+                  marginTop: 1,
+                }}
+              >
+                {sub}
+              </Text>
+            ) : (
+              <View style={{ marginTop: 1 }}>{sub}</View>
+            )
+          ) : null}
+        </View>
+        <View style={styles.subHeaderActions}>{children}</View>
+      </View>
       <ConnectionBanner />
     </>
   );
 }
 
-/** Makes a non-button element keyboard- and click-accessible. */
-export function clickable(onClick: () => void) {
-  return {
-    role: 'button' as const,
-    tabIndex: 0,
-    onClick,
-    onKeyDown: (e: KeyboardEvent) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        onClick();
-      }
-    },
-  };
-}
-
 const TABS = [
-  { id: 'chats', Icon: MessagesCircle, label: 'Chats', shortLabel: 'Chats' },
+  { id: 'chats', Icon: MessageCircle, label: 'Chats', shortLabel: 'Chats' },
   { id: 'catalog', Icon: LibraryBig, label: 'Modulkatalog', shortLabel: 'Katalog' },
   { id: 'invitations', Icon: Mail, label: 'Einladungen', shortLabel: 'Einladungen' },
   { id: 'notifications', Icon: Bell, label: 'Benachrichtigungen', shortLabel: 'Infos' },
-] as const satisfies readonly { id: ScreenId; Icon: unknown; label: string; shortLabel: string }[];
+] as const;
 
-/** Footer with optional visible text labels based on accessibility setting */
 export function TabBar({ active }: { active: ScreenId }) {
   const { tab, settings } = useUI();
   const { invitations, notifs } = useServerState();
+  const { colors, fs } = useTheme();
+  const insets = useSafeAreaInsets();
+
   const open = invitations.filter((i) => i.status === 'open').length;
   const unread = notifs.some((n) => n.unread);
   const showLabels = settings.showTabLabels;
 
   return (
-    <nav className={`tab-bar${showLabels ? ' with-labels' : ''}`} aria-label="Hauptnavigation">
+    <View
+      style={[
+        styles.tabBar,
+        {
+          backgroundColor: colors.bg,
+          borderTopColor: colors.line,
+          paddingBottom: Math.max(insets.bottom, 8),
+        },
+      ]}
+    >
       {TABS.map(({ id, Icon, label, shortLabel }) => {
         const on = id === active;
         return (
-          <button
+          <Pressable
             key={id}
-            type="button"
-            className={`tab${on ? ' active' : ''}`}
-            onClick={() => tab(id)}
-            aria-label={label}
-            aria-current={on ? 'page' : undefined}
+            onPress={() => tab(id)}
+            accessibilityRole="tab"
+            accessibilityLabel={label}
+            accessibilityState={{ selected: on }}
+            style={styles.tabBtn}
           >
-            <Icon size={showLabels ? 22 : 28} strokeWidth={on ? 2.3 : 1.8} />
-            {showLabels && <span className="tab-label">{shortLabel}</span>}
-            {id === 'invitations' && open > 0 && <span className="tab-badge">{open}</span>}
-            {id === 'notifications' && unread && <span className="tab-dot" />}
-          </button>
+            <View
+              style={[
+                styles.tabTopIndicator,
+                { backgroundColor: on ? colors.red : 'transparent' },
+              ]}
+            />
+            <View style={{ position: 'relative', alignItems: 'center', justifyContent: 'center' }}>
+              <Icon
+                size={showLabels ? 22 : 26}
+                strokeWidth={on ? 2.4 : 1.8}
+                color={on ? colors.g900 : colors.g600}
+              />
+              {id === 'invitations' && open > 0 && (
+                <View style={[styles.tabBadge, { backgroundColor: colors.red, borderColor: colors.bg }]}>
+                  <Text style={styles.tabBadgeText}>{open}</Text>
+                </View>
+              )}
+              {id === 'notifications' && unread && (
+                <View style={[styles.tabDot, { backgroundColor: colors.red, borderColor: colors.bg }]} />
+              )}
+            </View>
+            {showLabels && (
+              <Text
+                numberOfLines={1}
+                style={{
+                  fontSize: fs(10.5),
+                  fontWeight: on ? '700' : '600',
+                  color: on ? colors.g900 : colors.g600,
+                  marginTop: 2,
+                }}
+              >
+                {shortLabel}
+              </Text>
+            )}
+          </Pressable>
         );
       })}
-    </nav>
+    </View>
   );
 }
 
@@ -262,84 +405,68 @@ function MessageStatusBadge({
   channelId: string;
   onRetry: (chId: string, msgId: string) => void;
 }) {
+  const { colors, fs } = useTheme();
   if (msg.from !== 'self') return null;
   const status = msg.deliveryStatus ?? 'synced';
 
   switch (status) {
     case 'sending':
       return (
-        <span className="msg-status sending" title="Wird gesendet…" aria-label="Wird gesendet">
-          <Loader2 size={13} strokeWidth={2.4} className="spin-icon" />
-          <span>Senden…</span>
-        </span>
+        <View style={styles.msgStatusRow}>
+          <ActivityIndicator size={11} color={colors.chatMuted} />
+          <Text style={{ fontSize: fs(10.5), color: colors.chatMuted, fontWeight: '600' }}>
+            Senden…
+          </Text>
+        </View>
       );
     case 'queued':
       return (
-        <span
-          className="msg-status queued"
-          title="In der Warteschleife (wird gesendet, sobald Verbindung besteht)"
-          aria-label="In der Warteschleife"
+        <View
+          style={[
+            styles.msgStatusPill,
+            { backgroundColor: colors.warnBg, borderColor: 'rgba(180, 83, 9, 0.28)' },
+          ]}
         >
-          <Clock size={13} strokeWidth={2.3} />
-          <span>In Schleife</span>
-        </span>
+          <Clock size={11} color={colors.warn} strokeWidth={2.3} />
+          <Text style={{ fontSize: fs(10), color: colors.warn, fontWeight: '700' }}>In Schleife</Text>
+        </View>
       );
     case 'sent':
-      return (
-        <span className="msg-status sent" title="Versendet (warte auf Synchronisation)" aria-label="Versendet">
-          <Check size={14} strokeWidth={2.5} />
-        </span>
-      );
+      return <Check size={14} color={colors.chatMuted} strokeWidth={2.5} />;
     case 'failed':
       return (
-        <button
-          type="button"
-          className="msg-status failed"
-          title="Senden fehlgeschlagen – Tippen zum Wiederholen"
-          aria-label="Senden fehlgeschlagen, erneut senden"
-          onClick={() => onRetry(channelId, msg.id)}
+        <Pressable
+          onPress={() => onRetry(channelId, msg.id)}
+          style={[
+            styles.msgStatusPill,
+            { backgroundColor: colors.red10, borderColor: 'rgba(227, 0, 57, 0.35)' },
+          ]}
         >
-          <AlertCircle size={13} strokeWidth={2.4} />
-          <span>Fehler · Erneut</span>
-          <RotateCcw size={12} strokeWidth={2.4} />
-        </button>
+          <AlertCircle size={12} color={colors.red} strokeWidth={2.4} />
+          <Text style={{ fontSize: fs(10), color: colors.red, fontWeight: '700' }}>
+            Fehler · Erneut
+          </Text>
+          <RotateCcw size={11} color={colors.red} strokeWidth={2.4} />
+        </Pressable>
       );
     case 'synced':
     default:
-      return (
-        <span
-          className="msg-status synced"
-          title="Empfangen & vom Server bestätigt"
-          aria-label="Empfangen und bestätigt"
-        >
-          <CheckCheck size={14} strokeWidth={2.4} />
-        </span>
-      );
+      return <CheckCheck size={14} color={colors.navy} strokeWidth={2.4} />;
   }
 }
 
-const LONG_PRESS_MS = 450;
-
-function jumpToChatMessage(msgId: string) {
-  const el = document.getElementById(`msg-${msgId}`);
-  if (!el) return;
-  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  el.classList.remove('jump-highlight');
-  // Force reflow so repeated clicks re-trigger the highlight animation
-  void el.offsetWidth;
-  el.classList.add('jump-highlight');
-  window.setTimeout(() => {
-    el.classList.remove('jump-highlight');
-  }, 1500);
-}
-
 /**
- * AC 3 & AC 4: Compact pinned important messages bar below the chat header.
- * Clicking jumps to the message or expands the full list of important messages in the room,
- * allowing any user in the room to unpin/remove important messages.
+ * Compact pinned important messages bar below the chat header.
  */
-export function PinnedMessagesBar({ channel }: { channel: Channel }) {
+export function PinnedMessagesBar({
+  channel,
+  onJumpToMessage,
+}: {
+  channel: Channel;
+  onJumpToMessage?: (msgId: string) => void;
+}) {
   const { toggleMessageImportant } = useServerState();
+  const { colors, fs } = useTheme();
   const [expanded, setExpanded] = useState(false);
 
   const importantMsgs = channel.messages.filter((m) => Boolean(m.important));
@@ -347,451 +474,874 @@ export function PinnedMessagesBar({ channel }: { channel: Channel }) {
 
   const latest = importantMsgs[importantMsgs.length - 1]!;
   const latestSender = latest.from === 'self' ? 'Du' : latest.from;
-  const latestSummary = latest.text || (latest.file ? `📎 ${latest.file.name}` : 'Wichtige Nachricht');
+  const latestSummary =
+    latest.text || (latest.file ? `📎 ${latest.file.name}` : 'Wichtige Nachricht');
 
   return (
-    <div className="pinned-bar-wrap">
-      <div className="pinned-bar-row">
-        <button
-          type="button"
-          className="pinned-bar-main"
-          onClick={() => {
+    <View
+      style={[
+        styles.pinnedBarWrap,
+        { backgroundColor: colors.surface, borderBottomColor: colors.chatLine },
+      ]}
+    >
+      <View style={styles.pinnedBarRow}>
+        <Pressable
+          style={styles.pinnedBarMain}
+          onPress={() => {
             if (importantMsgs.length === 1) {
-              jumpToChatMessage(latest.id);
+              onJumpToMessage?.(latest.id);
             } else {
               setExpanded((v) => !v);
             }
           }}
-          title={
-            importantMsgs.length === 1
-              ? 'Zur wichtigen Nachricht springen'
-              : 'Alle wichtigen Nachrichten anzeigen'
-          }
         >
-          <span className="pinned-bar-icon">
-            <Pin size={14} strokeWidth={2.5} />
-          </span>
-          <span className="pinned-bar-content">
-            <span className="pinned-bar-title">
+          <View style={[styles.pinnedBarIcon, { backgroundColor: colors.warnBg }]}>
+            <Pin size={14} color={colors.warn} strokeWidth={2.5} />
+          </View>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={{ fontSize: fs(11), fontWeight: '700', color: colors.warn }} numberOfLines={1}>
               Wichtige Nachricht{importantMsgs.length > 1 ? `en (${importantMsgs.length})` : ''} ·{' '}
               {latestSender}
-            </span>
-            <span className="pinned-bar-preview">{latestSummary}</span>
-          </span>
-        </button>
+            </Text>
+            <Text
+              style={{ fontSize: fs(12.5), fontWeight: '500', color: colors.g900 }}
+              numberOfLines={1}
+            >
+              {latestSummary}
+            </Text>
+          </View>
+        </Pressable>
 
         {importantMsgs.length > 1 ? (
-          <button
-            type="button"
-            className="pinned-bar-toggle-btn"
-            onClick={() => setExpanded((v) => !v)}
-            aria-expanded={expanded}
-            aria-label={expanded ? 'Liste einklappen' : 'Alle wichtigen Nachrichten anzeigen'}
+          <Pressable
+            onPress={() => setExpanded((v) => !v)}
+            style={[
+              styles.pinnedToggleBtn,
+              { backgroundColor: colors.chatBg, borderColor: colors.chatLine },
+            ]}
           >
-            <span>{expanded ? 'Schließen' : `Alle (${importantMsgs.length})`}</span>
-            {expanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
-          </button>
-        ) : (
-          !channel.archived && (
-            <button
-              type="button"
-              className="pinned-bar-unpin-btn"
-              title="Wichtig-Markierung entfernen"
-              aria-label="Wichtig-Markierung entfernen"
-              onClick={() => void toggleMessageImportant(channel.id, latest.id, false)}
-            >
-              <PinOff size={14} strokeWidth={2.3} />
-            </button>
-          )
-        )}
-      </div>
+            <Text style={{ fontSize: fs(11), fontWeight: '700', color: colors.navy }}>
+              {expanded ? 'Schließen' : `Alle (${importantMsgs.length})`}
+            </Text>
+            {expanded ? (
+              <ChevronUp size={14} color={colors.navy} />
+            ) : (
+              <ChevronDown size={14} color={colors.navy} />
+            )}
+          </Pressable>
+        ) : !channel.archived ? (
+          <Pressable
+            onPress={() => void toggleMessageImportant(channel.id, latest.id, false)}
+            style={styles.pinnedUnpinBtn}
+            accessibilityLabel="Wichtig-Markierung entfernen"
+          >
+            <PinOff size={15} color={colors.g500} strokeWidth={2.3} />
+          </Pressable>
+        ) : null}
+      </View>
 
       {expanded && (
-        <div className="pinned-list-dropdown" role="region" aria-label="Alle wichtigen Nachrichten">
+        <ScrollView
+          style={[styles.pinnedDropdown, { borderTopColor: colors.line, backgroundColor: colors.bg }]}
+        >
           {[...importantMsgs].reverse().map((m) => {
             const sender = m.from === 'self' ? 'Du' : m.from;
             const summary = m.text || (m.file ? `📎 ${m.file.name}` : 'Wichtige Nachricht');
             return (
-              <div key={m.id} className="pinned-list-item">
-                <button
-                  type="button"
-                  className="pinned-list-jump"
-                  onClick={() => {
+              <View
+                key={m.id}
+                style={[
+                  styles.pinnedListItem,
+                  { backgroundColor: colors.surface, borderColor: colors.line },
+                ]}
+              >
+                <Pressable
+                  style={{ flex: 1, minWidth: 0 }}
+                  onPress={() => {
                     setExpanded(false);
-                    jumpToChatMessage(m.id);
+                    onJumpToMessage?.(m.id);
                   }}
                 >
-                  <div className="pinned-list-meta">
-                    <strong>{sender}</strong>
-                    <span>· {m.time}</span>
-                  </div>
-                  <div className="pinned-list-text">{summary}</div>
-                </button>
+                  <Text style={{ fontSize: fs(11), color: colors.g500 }}>
+                    <Text style={{ fontWeight: '700', color: colors.navy }}>{sender}</Text> · {m.time}
+                  </Text>
+                  <Text style={{ fontSize: fs(12.5), color: colors.g900 }} numberOfLines={1}>
+                    {summary}
+                  </Text>
+                </Pressable>
                 {!channel.archived && (
-                  <button
-                    type="button"
-                    className="pinned-list-remove"
-                    title="Aus wichtigen Nachrichten entfernen"
-                    aria-label={`Wichtige Nachricht von ${sender} entfernen`}
-                    onClick={() => void toggleMessageImportant(channel.id, m.id, false)}
+                  <Pressable
+                    onPress={() => void toggleMessageImportant(channel.id, m.id, false)}
+                    style={styles.pinnedUnpinBtn}
                   >
-                    <PinOff size={14} strokeWidth={2.3} />
-                  </button>
+                    <PinOff size={14} color={colors.g500} />
+                  </Pressable>
                 )}
-              </div>
+              </View>
             );
           })}
-        </div>
+        </ScrollView>
       )}
-    </div>
+    </View>
   );
 }
 
-export function ChatArea({ channel, dateLabel = 'Heute' }: { channel: Channel; dateLabel?: string }) {
+/**
+ * Scrollable chat message feed with native `Pressable onLongPress` (450 ms + Haptics)
+ * to mark/unmark any message as "Wichtig".
+ */
+export function ChatArea({
+  channel,
+  dateLabel = 'Heute',
+  highlightedMsgId,
+  jumpNonce,
+}: {
+  channel: Channel;
+  dateLabel?: string;
+  highlightedMsgId?: string | null;
+  jumpNonce?: number;
+}) {
   const { openFile, typing } = useUI();
   const { retryMessage, toggleMessageImportant } = useServerState();
-  const ref = useRef<HTMLDivElement>(null);
-  const longPressTimerRef = useRef<number | null>(null);
-  const longPressTriggeredRef = useRef<boolean>(false);
-  const lastLongPressAtRef = useRef<number>(0);
-  const touchStartPosRef = useRef<{ x: number; y: number } | null>(null);
+  const { colors, fs, highContrast } = useTheme();
+  const scrollRef = useRef<ScrollView>(null);
+  const msgPositionsRef = useRef<Record<string, number>>({});
   const [actionMsgId, setActionMsgId] = useState<string | null>(null);
   const isTyping = typing === channel.id;
 
   useEffect(() => {
-    ref.current?.scrollTo({ top: ref.current.scrollHeight, behavior: 'smooth' });
+    const t = setTimeout(() => {
+      scrollRef.current?.scrollToEnd({ animated: true });
+    }, 60);
+    return () => clearTimeout(t);
   }, [channel.messages.length, channel.id, isTyping]);
 
-  const clearLongPress = () => {
-    if (longPressTimerRef.current !== null) {
-      window.clearTimeout(longPressTimerRef.current);
-      longPressTimerRef.current = null;
+  useEffect(() => {
+    if (!highlightedMsgId) return;
+    const y = msgPositionsRef.current[highlightedMsgId];
+    if (typeof y === 'number') {
+      scrollRef.current?.scrollTo({ y: Math.max(0, y - 40), animated: true });
     }
-    touchStartPosRef.current = null;
-  };
-
-  const startLongPress = (msgId: string) => {
-    if (channel.archived) return;
-    if (longPressTimerRef.current !== null) {
-      window.clearTimeout(longPressTimerRef.current);
-    }
-    longPressTriggeredRef.current = false;
-    longPressTimerRef.current = window.setTimeout(() => {
-      longPressTriggeredRef.current = true;
-      lastLongPressAtRef.current = Date.now();
-      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-        try {
-          navigator.vibrate(15);
-        } catch {
-          // ignore vibration permission errors
-        }
-      }
-      setActionMsgId((prev) => (prev === msgId ? null : msgId));
-    }, LONG_PRESS_MS);
-  };
-
-  useEffect(() => () => clearLongPress(), []);
+  }, [highlightedMsgId, jumpNonce]);
 
   return (
-    <div
-      className="chat-area"
-      ref={ref}
-      role="log"
-      aria-live="polite"
-      aria-label={`Nachrichten in ${channel.name}`}
-      style={channel.archived ? { background: '#f9fafb' } : undefined}
-      onClick={() => {
-        if (Date.now() - lastLongPressAtRef.current < 450) return;
+    <ScrollView
+      ref={scrollRef}
+      style={[
+        styles.chatArea,
+        { backgroundColor: channel.archived ? '#f9fafb' : colors.chatBg },
+      ]}
+      contentContainerStyle={styles.chatAreaContent}
+      keyboardShouldPersistTaps="handled"
+      onScrollBeginDrag={() => {
         if (actionMsgId) setActionMsgId(null);
       }}
     >
-      {channel.messages.length === 0 ? (
-        <div className="empty-chat">
-          <MessagesCircle size={34} strokeWidth={1.6} />
-          <div>
-            Noch keine Nachrichten in <strong>{channel.name}</strong>.<br />
-            Schreib die erste!
-          </div>
-        </div>
-      ) : (
-        <div className="date-divider">{dateLabel}</div>
-      )}
-      {channel.messages.map((m) => {
-        const self = m.from === 'self';
-        const statusCls = self && m.deliveryStatus ? ` status-${m.deliveryStatus}` : '';
-        const impCls = m.important ? ' is-important' : '';
-        const isActionOpen = actionMsgId === m.id;
+      <Pressable
+        style={{ flex: 1, gap: 10 }}
+        onPress={() => {
+          if (actionMsgId) setActionMsgId(null);
+        }}
+      >
+        {channel.messages.length === 0 ? (
+          <View style={styles.emptyChat}>
+            <MessageCircle size={34} color={colors.chatMuted} strokeWidth={1.6} />
+            <Text style={{ fontSize: fs(13.5), color: colors.chatMuted, textAlign: 'center' }}>
+              Noch keine Nachrichten in <Text style={{ fontWeight: '700' }}>{channel.name}</Text>.
+              {'\n'}Schreib die erste!
+            </Text>
+          </View>
+        ) : (
+          <View style={styles.dateDividerRow}>
+            <View style={[styles.dateLine, { backgroundColor: colors.chatLine }]} />
+            <Text style={{ fontSize: fs(11), fontWeight: '600', color: colors.chatMuted }}>
+              {dateLabel}
+            </Text>
+            <View style={[styles.dateLine, { backgroundColor: colors.chatLine }]} />
+          </View>
+        )}
 
-        return (
-          <div
-            key={m.id}
-            id={`msg-${m.id}`}
-            className={`msg ${self ? 'self' : 'other'}${statusCls}${impCls}`}
-            onTouchStart={(e) => {
-              if (channel.archived) return;
-              const t = e.touches[0];
-              if (t) {
-                touchStartPosRef.current = { x: t.clientX, y: t.clientY };
-              }
-              startLongPress(m.id);
-            }}
-            onTouchMove={(e) => {
-              if (!touchStartPosRef.current) return;
-              const t = e.touches[0];
-              if (!t) return;
-              const dx = Math.abs(t.clientX - touchStartPosRef.current.x);
-              const dy = Math.abs(t.clientY - touchStartPosRef.current.y);
-              if (dx > 12 || dy > 12) {
-                clearLongPress();
-              }
-            }}
-            onTouchEnd={(e) => {
-              clearLongPress();
-              if (longPressTriggeredRef.current) {
-                e.preventDefault();
-              }
-            }}
-            onTouchCancel={clearLongPress}
-            onPointerDown={(e) => {
-              if (e.pointerType === 'touch') return;
-              startLongPress(m.id);
-            }}
-            onPointerUp={(e) => {
-              if (e.pointerType === 'touch') return;
-              clearLongPress();
-            }}
-            onPointerLeave={(e) => {
-              if (e.pointerType === 'touch') return;
-              clearLongPress();
-            }}
-            onPointerCancel={(e) => {
-              if (e.pointerType === 'touch') return;
-              clearLongPress();
-            }}
-            onContextMenu={(e) => {
-              if (channel.archived) return;
-              e.preventDefault();
-              clearLongPress();
-              if (Date.now() - lastLongPressAtRef.current < 500) return;
-              setActionMsgId((prev) => (prev === m.id ? null : m.id));
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="msg-meta">
-              {m.dozent && <span className="badge-dozent">Dozent</span>}
-              {m.important && (
-                <span className="badge-important" title="Als wichtig markierte Nachricht">
-                  <Pin size={10} strokeWidth={2.6} />
-                  <span>Wichtig</span>
-                </span>
-              )}
-              <span>
-                {self ? 'Du' : m.from} · {m.time}
-              </span>
-              {self && (
-                <MessageStatusBadge msg={m} channelId={channel.id} onRetry={retryMessage} />
-              )}
-            </div>
-            {m.text && (
-              <div
-                className="msg-bubble"
-                title={
-                  channel.archived
-                    ? undefined
-                    : 'Gedrückt halten (oder Rechtsklick), um als „Wichtig“ zu markieren'
-                }
-              >
-                {m.text}
-              </div>
-            )}
-            {m.file && (
-              <button
-                className="msg-file"
-                onClick={() => {
-                  if (longPressTriggeredRef.current) {
-                    longPressTriggeredRef.current = false;
-                    return;
-                  }
-                  openFile(m.file!, self ? 'dir' : m.from, channel.id);
+        {channel.messages.map((m) => {
+          const self = m.from === 'self';
+          const isActionOpen = actionMsgId === m.id;
+          const isHighlighted = highlightedMsgId === m.id;
+
+          return (
+            <View
+              key={m.id}
+              onLayout={(e) => {
+                msgPositionsRef.current[m.id] = e.nativeEvent.layout.y;
+              }}
+              style={[
+                styles.msgWrap,
+                self ? styles.msgSelf : styles.msgOther,
+              ]}
+            >
+              <View style={styles.msgMetaRow}>
+                {m.dozent && (
+                  <View
+                    style={[
+                      styles.badgeDozent,
+                      highContrast
+                        ? { backgroundColor: colors.red, borderColor: colors.red }
+                        : { backgroundColor: colors.red10, borderColor: 'rgba(227, 0, 57, 0.25)' },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        fontSize: fs(9),
+                        fontWeight: '700',
+                        color: highContrast ? '#ffffff' : '#b8002e',
+                        textTransform: 'uppercase',
+                      }}
+                    >
+                      Dozent
+                    </Text>
+                  </View>
+                )}
+                {m.important && (
+                  <View
+                    style={[
+                      styles.badgeImportant,
+                      { backgroundColor: colors.warnBg, borderColor: 'rgba(180, 83, 9, 0.35)' },
+                    ]}
+                  >
+                    <Pin size={10} color={colors.warn} strokeWidth={2.6} />
+                    <Text style={{ fontSize: fs(9.5), fontWeight: '700', color: colors.warn }}>
+                      Wichtig
+                    </Text>
+                  </View>
+                )}
+                <Text style={{ fontSize: fs(11), color: colors.chatMuted }}>
+                  {self ? 'Du' : m.from} · {m.time}
+                </Text>
+                {self && (
+                  <MessageStatusBadge msg={m} channelId={channel.id} onRetry={retryMessage} />
+                )}
+              </View>
+
+              <Pressable
+                delayLongPress={400}
+                onLongPress={() => {
+                  if (channel.archived) return;
+                  triggerLightHaptic();
+                  setActionMsgId((prev) => (prev === m.id ? null : m.id));
                 }}
+                onPress={() => {
+                  if (actionMsgId) setActionMsgId(null);
+                }}
+                style={{ alignItems: self ? 'flex-end' : 'flex-start', gap: 4 }}
               >
-                <span className="msg-file-icon">
-                  {m.file.kind === 'img' ? <Image size={18} /> : <FileText size={18} />}
-                </span>
-                <span style={{ minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-                  <span className="fname">{m.file.name}</span>
-                  <span className="fsize">
-                    {m.file.size}
-                    {m.file.kind === 'img' && !self ? ' · Tippen zum Öffnen' : ''}
-                  </span>
-                </span>
-              </button>
-            )}
-            {isActionOpen && !channel.archived && (
-              <div className="msg-longpress-popover" role="menu">
-                <button
-                  type="button"
-                  role="menuitem"
-                  className={`msg-pin-action-btn${m.important ? ' unpin' : ''}`}
-                  onClick={() => {
-                    void toggleMessageImportant(channel.id, m.id);
-                    setActionMsgId(null);
-                  }}
-                >
-                  {m.important ? (
-                    <>
-                      <PinOff size={14} strokeWidth={2.4} />
-                      <span>Wichtig-Markierung entfernen</span>
-                    </>
-                  ) : (
-                    <>
-                      <Pin size={14} strokeWidth={2.4} />
-                      <span>Als „Wichtig“ markieren</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            )}
-          </div>
-        );
-      })}
-      {isTyping && (
-        <div className="msg other">
-          <div className="msg-bubble typing" aria-label="schreibt…">
-            <span />
-            <span />
-            <span />
-          </div>
-        </div>
-      )}
-    </div>
+                {m.text ? (
+                  <View
+                    style={[
+                      styles.msgBubble,
+                      self
+                        ? {
+                            backgroundColor:
+                              m.deliveryStatus === 'failed' ? '#4b1d2a' : colors.navy,
+                            borderTopRightRadius: 4,
+                            opacity:
+                              m.deliveryStatus === 'sending' || m.deliveryStatus === 'queued'
+                                ? 0.85
+                                : 1,
+                          }
+                        : {
+                            backgroundColor: m.important ? '#fffdf7' : colors.surface,
+                            borderWidth: 1,
+                            borderColor: m.important
+                              ? 'rgba(180, 83, 9, 0.5)'
+                              : colors.chatLine,
+                            borderTopLeftRadius: 4,
+                          },
+                      m.important && self && { borderWidth: 2, borderColor: '#f59e0b' },
+                      isHighlighted && { borderWidth: 2.5, borderColor: colors.red },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        fontSize: fs(14),
+                        lineHeight: fs(20),
+                        color: self ? '#ffffff' : colors.g900,
+                      }}
+                    >
+                      {m.text}
+                    </Text>
+                  </View>
+                ) : null}
+
+                {m.file ? (
+                  <Pressable
+                    onPress={() => openFile(m.file!, self ? 'dir' : m.from, channel.id)}
+                    onLongPress={() => {
+                      if (channel.archived) return;
+                      triggerLightHaptic();
+                      setActionMsgId((prev) => (prev === m.id ? null : m.id));
+                    }}
+                    delayLongPress={400}
+                    style={[
+                      styles.msgFileCard,
+                      {
+                        backgroundColor: colors.surface,
+                        borderColor: isHighlighted ? colors.red : colors.chatLine,
+                      },
+                    ]}
+                  >
+                    <View style={[styles.msgFileIcon, { backgroundColor: colors.chatBg }]}>
+                      {m.file.kind === 'img' ? (
+                        <ImageIcon size={18} color={colors.navy} />
+                      ) : (
+                        <FileText size={18} color={colors.navy} />
+                      )}
+                    </View>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text
+                        numberOfLines={1}
+                        style={{ fontSize: fs(13), fontWeight: '600', color: colors.g900 }}
+                      >
+                        {m.file.name}
+                      </Text>
+                      <Text style={{ fontSize: fs(11), color: colors.g500 }}>
+                        {m.file.size}
+                        {m.file.kind === 'img' && !self ? ' · Tippen zum Öffnen' : ''}
+                      </Text>
+                    </View>
+                  </Pressable>
+                ) : null}
+              </Pressable>
+
+              {isActionOpen && !channel.archived && (
+                <View style={{ marginTop: 4 }}>
+                  <Pressable
+                    onPress={() => {
+                      void toggleMessageImportant(channel.id, m.id);
+                      setActionMsgId(null);
+                    }}
+                    style={[
+                      styles.pinActionBtn,
+                      m.important
+                        ? { backgroundColor: colors.red10, borderColor: colors.red }
+                        : { backgroundColor: colors.surface, borderColor: colors.navy },
+                    ]}
+                  >
+                    {m.important ? (
+                      <>
+                        <PinOff size={14} color={colors.red} strokeWidth={2.4} />
+                        <Text style={{ fontSize: fs(12), fontWeight: '700', color: colors.red }}>
+                          Wichtig-Markierung entfernen
+                        </Text>
+                      </>
+                    ) : (
+                      <>
+                        <Pin size={14} color={colors.navy} strokeWidth={2.4} />
+                        <Text style={{ fontSize: fs(12), fontWeight: '700', color: colors.navy }}>
+                          Als „Wichtig“ markieren
+                        </Text>
+                      </>
+                    )}
+                  </Pressable>
+                </View>
+              )}
+            </View>
+          );
+        })}
+
+        {isTyping && (
+          <View style={[styles.msgWrap, styles.msgOther]}>
+            <View
+              style={[
+                styles.msgBubble,
+                { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.chatLine },
+              ]}
+            >
+              <Text style={{ color: colors.chatMuted, fontSize: fs(13) }}>schreibt…</Text>
+            </View>
+          </View>
+        )}
+      </Pressable>
+    </ScrollView>
   );
 }
 
+/**
+ * Native Chat InputBar with CameraModal (`expo-camera`), DocumentPicker (`expo-document-picker`),
+ * Important Pin toggle, persistent per-room drafts, and read-only archive state.
+ */
 export function InputBar({ channel }: { channel: Channel }) {
   const { sendMessage, attachFile, getDraft, setDraft } = useServerState();
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const { toast } = useUI();
+  const { colors, fs } = useTheme();
+  const insets = useSafeAreaInsets();
+  const [important, setImportant] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
-  const [galleryPhotoPreview, setGalleryPhotoPreview] = useState<CapturedPhoto | null>(null);
-  const [sendAsImportant, setSendAsImportant] = useState(false);
+
   const text = getDraft(channel.id);
 
   if (channel.archived) {
     return (
-      <div className="input-bar disabled">
-        <button className="round-btn ghost" disabled aria-label="Kamera">
-          <Camera size={20} />
-        </button>
-        <button className="round-btn ghost" disabled aria-label="Datei anhängen">
-          <Paperclip size={20} />
-        </button>
-        <input type="text" placeholder="Schreiben nicht möglich (archiviert)" disabled />
-        <button className="round-btn solid" disabled aria-label="Senden">
-          <SendHorizontal size={18} />
-        </button>
-      </div>
+      <View
+        style={[
+          styles.inputBarDisabled,
+          {
+            backgroundColor: colors.surface,
+            borderTopColor: colors.line,
+            paddingBottom: Math.max(insets.bottom, 12),
+          },
+        ]}
+      >
+        <Text style={{ color: colors.g500, fontSize: fs(13), fontWeight: '500' }}>
+          Dieser Kurs ist archiviert (Nur-Lese-Modus).
+        </Text>
+      </View>
     );
   }
 
-  const send = () => {
+  const handleSend = () => {
     if (!text.trim()) return;
-    const toSend = text.trim();
-    const isImp = sendAsImportant;
+    const toSend = text;
+    const isImp = important;
     setDraft(channel.id, '');
-    setSendAsImportant(false);
+    setImportant(false);
     void sendMessage(channel.id, toSend, isImp);
   };
 
+  const handlePickDocument = async () => {
+    try {
+      const res = await DocumentPicker.getDocumentAsync({
+        type: ['image/*', 'application/pdf'],
+        copyToCacheDirectory: true,
+      });
+      if (res.canceled || !res.assets?.[0]) return;
+      const asset = res.assets[0];
+      const mime = asset.mimeType || (asset.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/jpeg');
+      const dataUrl = await uriToBase64DataUrl(asset.uri, mime);
+      const sizeBytes = asset.size ?? Math.round((dataUrl.length * 3) / 4);
+      await attachFile(channel.id, {
+        name: asset.name,
+        mimeType: mime,
+        sizeBytes,
+        base64DataUrl: dataUrl,
+      });
+    } catch {
+      toast('Datei konnte nicht ausgewählt werden');
+    }
+  };
+
   return (
-    <>
-      <form
-        className="input-bar"
-        onSubmit={(e) => {
-          e.preventDefault();
-          send();
-        }}
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}
+    >
+      <View
+        style={[
+          styles.inputBar,
+          {
+            backgroundColor: colors.surface,
+            borderTopColor: colors.line,
+            paddingBottom: Math.max(insets.bottom, 10),
+          },
+        ]}
       >
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/*,.pdf,.doc,.docx,.txt,.zip"
-          style={{ display: 'none' }}
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            e.target.value = '';
-            if (!f) return;
-            // AC 1: For image files, open the preview modal first so the user can inspect, add a caption, or discard
-            if (f.type.startsWith('image/')) {
-              const reader = new FileReader();
-              reader.onload = () => {
-                setGalleryPhotoPreview({
-                  file: f,
-                  previewUrl: typeof reader.result === 'string' ? reader.result : '',
-                  sizeLabel: formatFileSize(f.size),
-                });
-              };
-              reader.readAsDataURL(f);
-            } else {
-              void attachFile(channel.id, f);
-            }
-          }}
-        />
-        <button
-          type="button"
-          className="round-btn ghost"
-          aria-label="Kamera öffnen"
-          title="Foto direkt mit Kamera aufnehmen"
-          onClick={() => setCameraOpen(true)}
+        <Pressable
+          onPress={() => setCameraOpen(true)}
+          accessibilityLabel="Foto mit Kamera aufnehmen"
+          style={styles.inputIconBtn}
         >
-          <Camera size={20} />
-        </button>
-        <button
-          type="button"
-          className="round-btn ghost"
-          aria-label="Datei anhängen"
-          title="Datei oder Bild aus Galerie anhängen"
-          onClick={() => fileInputRef.current?.click()}
+          <Camera size={21} color={colors.g600} />
+        </Pressable>
+
+        <Pressable
+          onPress={() => void handlePickDocument()}
+          accessibilityLabel="Datei anhängen"
+          style={styles.inputIconBtn}
         >
-          <Paperclip size={20} />
-        </button>
-        <button
-          type="button"
-          className={`round-btn ghost pin-toggle-btn${sendAsImportant ? ' active' : ''}`}
-          aria-label={sendAsImportant ? 'Als wichtig senden aktiv' : 'Als wichtig markieren'}
-          aria-pressed={sendAsImportant}
-          title={
-            sendAsImportant
-              ? 'Wird als wichtige Nachricht gesendet (Klicken zum Deaktivieren)'
-              : 'Nachricht direkt als „Wichtig“ senden'
-          }
-          onClick={() => setSendAsImportant((v) => !v)}
+          <Paperclip size={20} color={colors.g600} />
+        </Pressable>
+
+        <Pressable
+          onPress={() => setImportant((v) => !v)}
+          accessibilityLabel={important ? 'Wichtig deaktivieren' : 'Nachricht als wichtig markieren'}
+          style={[
+            styles.inputIconBtn,
+            important && { backgroundColor: colors.warnBg, borderRadius: 10 },
+          ]}
         >
-          <Pin size={18} />
-        </button>
-        <input
-          type="text"
-          placeholder={sendAsImportant ? 'Wichtige Nachricht schreiben…' : 'Nachricht schreiben…'}
+          <Pin size={19} color={important ? colors.warn : colors.g600} strokeWidth={important ? 2.6 : 2} />
+        </Pressable>
+
+        <TextInput
           value={text}
-          onChange={(e) => setDraft(channel.id, e.target.value)}
-          aria-label="Nachricht"
+          onChangeText={(val) => setDraft(channel.id, val)}
+          placeholder={important ? 'Wichtige Nachricht schreiben…' : 'Nachricht schreiben…'}
+          placeholderTextColor={colors.g500}
+          multiline
+          maxLength={1000}
+          onSubmitEditing={Platform.OS === 'web' ? handleSend : undefined}
+          style={[
+            styles.textInput,
+            {
+              backgroundColor: colors.input,
+              borderColor: important ? colors.warn : colors.line,
+              color: colors.g900,
+              fontSize: fs(14),
+            },
+          ]}
         />
-        <button type="submit" className="round-btn solid" aria-label="Senden">
-          <SendHorizontal size={18} />
-        </button>
-      </form>
-      {(cameraOpen || galleryPhotoPreview) && (
-        <CameraModal
-          channelName={channel.name}
-          initialCaptured={galleryPhotoPreview}
-          onClose={() => {
-            setCameraOpen(false);
-            setGalleryPhotoPreview(null);
-          }}
-          onSendPhoto={async (file, captionText) => {
-            await attachFile(channel.id, file, captionText);
-          }}
-        />
-      )}
-    </>
+
+        <Pressable
+          disabled={!text.trim()}
+          onPress={handleSend}
+          accessibilityLabel="Nachricht senden"
+          style={({ pressed }) => [
+            styles.sendBtn,
+            {
+              backgroundColor: text.trim() ? colors.red : colors.g300,
+              opacity: pressed ? 0.85 : 1,
+            },
+          ]}
+        >
+          <SendHorizontal size={18} color="#ffffff" />
+        </Pressable>
+      </View>
+
+      <CameraModal
+        visible={cameraOpen}
+        channelName={channel.name}
+        onClose={() => setCameraOpen(false)}
+        onSendPhoto={async (att, caption) => {
+          await attachFile(channel.id, att, caption);
+        }}
+      />
+    </KeyboardAvoidingView>
   );
 }
+
+const styles = StyleSheet.create({
+  connBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+  },
+  connBannerBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 9999,
+  },
+  mainHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 18,
+    paddingTop: 10,
+    paddingBottom: 12,
+  },
+  mainHeaderTitleWrap: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  mainHeaderTitle: {
+    fontWeight: '700',
+    letterSpacing: -0.4,
+    flexShrink: 1,
+  },
+  mainHeaderLogo: {
+    width: 34,
+    height: 28,
+  },
+  offlineChipBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    borderRadius: 9999,
+  },
+  avatar: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarText: {
+    color: '#ffffff',
+    fontWeight: '600',
+  },
+  subHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingRight: 10,
+    paddingTop: 6,
+    paddingBottom: 10,
+    borderBottomWidth: 1,
+    minHeight: 52,
+  },
+  subHeaderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  iconBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tabBar: {
+    flexDirection: 'row',
+    borderTopWidth: 1,
+  },
+  tabBtn: {
+    flex: 1,
+    height: 56,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  tabTopIndicator: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 3.5,
+  },
+  tabBadge: {
+    position: 'absolute',
+    top: -6,
+    right: -12,
+    minWidth: 17,
+    height: 17,
+    borderRadius: 9,
+    paddingHorizontal: 4,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tabBadgeText: {
+    color: '#ffffff',
+    fontSize: 9.5,
+    fontWeight: '700',
+  },
+  tabDot: {
+    position: 'absolute',
+    top: -3,
+    right: -5,
+    width: 9,
+    height: 9,
+    borderRadius: 4.5,
+    borderWidth: 2,
+  },
+  pinnedBarWrap: {
+    borderBottomWidth: 1,
+  },
+  pinnedBarRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  pinnedBarMain: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minWidth: 0,
+  },
+  pinnedBarIcon: {
+    width: 26,
+    height: 26,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(180, 83, 9, 0.28)',
+  },
+  pinnedToggleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 9999,
+    borderWidth: 1,
+  },
+  pinnedUnpinBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pinnedDropdown: {
+    maxHeight: 175,
+    borderTopWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  pinnedListItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+    marginBottom: 4,
+  },
+  chatArea: {
+    flex: 1,
+  },
+  chatAreaContent: {
+    padding: 14,
+    flexGrow: 1,
+  },
+  emptyChat: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 60,
+    gap: 10,
+  },
+  dateDividerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginVertical: 4,
+  },
+  dateLine: {
+    flex: 1,
+    height: 1,
+  },
+  msgWrap: {
+    maxWidth: '84%',
+    gap: 3,
+  },
+  msgSelf: {
+    alignSelf: 'flex-end',
+    alignItems: 'flex-end',
+  },
+  msgOther: {
+    alignSelf: 'flex-start',
+    alignItems: 'flex-start',
+  },
+  msgMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 5,
+  },
+  msgStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+  },
+  msgStatusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: 9999,
+    borderWidth: 1,
+  },
+  badgeDozent: {
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 9999,
+    borderWidth: 1,
+  },
+  badgeImportant: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 9999,
+    borderWidth: 1,
+  },
+  msgBubble: {
+    paddingHorizontal: 13,
+    paddingVertical: 9,
+    borderRadius: 16,
+  },
+  msgFileCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+    minWidth: 200,
+    maxWidth: 270,
+  },
+  msgFileIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pinActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 9999,
+    borderWidth: 1.5,
+    shadowColor: '#000',
+    shadowOpacity: 0.1,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 3,
+  },
+  inputBar: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingTop: 8,
+    borderTopWidth: 1,
+  },
+  inputBarDisabled: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    borderTopWidth: 1,
+  },
+  inputIconBtn: {
+    width: 36,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  textInput: {
+    flex: 1,
+    minHeight: 38,
+    maxHeight: 110,
+    borderRadius: 20,
+    borderWidth: 1.2,
+    paddingHorizontal: 14,
+    paddingVertical: Platform.OS === 'ios' ? 9 : 7,
+  },
+  sendBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});

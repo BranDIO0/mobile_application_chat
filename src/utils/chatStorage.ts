@@ -1,11 +1,21 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as FileSystem from 'expo-file-system';
+import { Platform } from 'react-native';
 import type { ServerMode } from '../api/mockServer';
 import type { Channel, FileAtt, Module } from '../data/catalog';
+import {
+  getAllKeysSync,
+  getItemSync,
+  removeItemAsync,
+  removeItemSync,
+  setItemAsync,
+  setItemSync,
+} from './platformStorage';
 
-const DB_NAME = 'hey_chat_db';
-const DB_VERSION = 2;
-const STORE_CACHE = 'chat_cache';
-const STORE_OUTBOX = 'outbox_queue';
-const STORE_MEDIA = 'media_blobs';
+const CACHE_KEY_PREFIX = 'hey_chat_cache_v2::';
+const OUTBOX_KEY_PREFIX = 'hey_chat_outbox_v2::';
+const MEDIA_INDEX_KEY = 'hey_chat_media_index_v2';
+const MEDIA_BLOB_PREFIX = 'hey_chat_media_blob_v2::';
 
 const DRAFTS_STORAGE_KEY = 'hey_chat_drafts_v1';
 const LAST_CHANNEL_KEY_PREFIX = 'hey_last_channel_';
@@ -14,7 +24,7 @@ const PIN_OVERRIDES_STORAGE_KEY = 'hey_chat_pin_overrides_v1';
 /**
  * WhatsApp / Telegram style media cache limits:
  * - TTL: Evict downloaded media not accessed within the last 14 days
- * - LRU: Keep at most 25 media files or 15 MB total in local IndexedDB storage
+ * - LRU: Keep at most 25 media files or 15 MB total in local storage
  */
 export const MEDIA_CACHE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 export const MEDIA_CACHE_MAX_ITEMS = 25;
@@ -54,6 +64,16 @@ export interface CachedMediaBlob {
   lastAccessedAt: number;
 }
 
+interface MediaIndexEntry {
+  mediaKey: string;
+  fileName: string;
+  kind: 'img' | 'pdf';
+  sizeBytes: number;
+  createdAt: number;
+  lastAccessedAt: number;
+  fileUri?: string;
+}
+
 export interface MediaCacheStats {
   count: number;
   totalBytes: number;
@@ -71,136 +91,190 @@ export function getMediaCacheKey(file: FileAtt, channelId?: string): string {
   return `att::${channelId ?? '0'}::${file.name}::${file.size}`;
 }
 
-function openChatDb(): Promise<IDBDatabase | null> {
-  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
-  return new Promise((resolve) => {
-    try {
-      const req = indexedDB.open(DB_NAME, DB_VERSION);
-      req.onupgradeneeded = () => {
-        const db = req.result;
-        if (!db.objectStoreNames.contains(STORE_CACHE)) {
-          db.createObjectStore(STORE_CACHE, { keyPath: 'key' });
-        }
-        if (!db.objectStoreNames.contains(STORE_OUTBOX)) {
-          db.createObjectStore(STORE_OUTBOX, { keyPath: 'tempId' });
-        }
-        if (!db.objectStoreNames.contains(STORE_MEDIA)) {
-          db.createObjectStore(STORE_MEDIA, { keyPath: 'mediaKey' });
-        }
-      };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
-    } catch {
-      resolve(null);
-    }
-  });
+function getNativeMediaDir(): string | null {
+  if (Platform.OS === 'web' || !FileSystem.cacheDirectory) return null;
+  return `${FileSystem.cacheDirectory}hey_media_cache/`;
 }
 
-/** Reads cached channels (including lightweight message metadata per room) and modules from IndexedDB. */
+async function ensureNativeMediaDir(): Promise<string | null> {
+  const dir = getNativeMediaDir();
+  if (!dir) return null;
+  try {
+    const info = await FileSystem.getInfoAsync(dir);
+    if (!info.exists) {
+      await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
+    }
+    return dir;
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeFileKey(mediaKey: string): string {
+  return mediaKey.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 80);
+}
+
+/** Reads cached channels (including lightweight message metadata per room) and modules. */
 export async function loadCachedChatSnapshot(
   scopeKey: string,
 ): Promise<CachedChatSnapshot | null> {
-  const db = await openChatDb();
-  if (!db) return null;
-  return new Promise((resolve) => {
-    try {
-      const tx = db.transaction(STORE_CACHE, 'readonly');
-      const store = tx.objectStore(STORE_CACHE);
-      const req = store.get(scopeKey);
-      req.onsuccess = () => resolve((req.result as CachedChatSnapshot | undefined) ?? null);
-      req.onerror = () => resolve(null);
-    } catch {
-      resolve(null);
-    }
-  });
+  try {
+    const raw = await AsyncStorage.getItem(`${CACHE_KEY_PREFIX}${scopeKey}`);
+    if (!raw) return null;
+    return JSON.parse(raw) as CachedChatSnapshot;
+  } catch {
+    return null;
+  }
 }
 
-/**
- * Strips heavy inline base64 payloads from message history before saving to `chat_cache`,
- * so `chat_cache` stays tiny (<200 bytes/msg) while actual binary media lives in `media_blobs`.
- */
-function stripInlineBase64FromChannels(channels: Channel[]): Channel[] {
-  return channels.map((ch) => ({
-    ...ch,
-    messages: ch.messages.map((m) => {
-      if (!m.file) return m;
-      const isInlineDataUrl = m.file.url?.startsWith('data:');
-      if (!isInlineDataUrl && !m.rawPayload) return m;
-      return {
-        ...m,
-        rawPayload: undefined,
-        file: isInlineDataUrl
-          ? {
-              ...m.file,
-              url: undefined,
-            }
-          : m.file,
-      };
-    }),
-  }));
-}
-
-/** Saves current channels (lightweight message metadata) and modules into IndexedDB. */
+/** Saves room list & message history locally (keeping at most 120 lightweight messages per room). */
 export async function saveCachedChatSnapshot(
   scopeKey: string,
   channels: Channel[],
   modules: Module[],
 ): Promise<void> {
-  const db = await openChatDb();
-  if (!db) return;
-  const lightweightChannels = stripInlineBase64FromChannels(channels);
-  return new Promise((resolve) => {
-    try {
-      const tx = db.transaction(STORE_CACHE, 'readwrite');
-      const store = tx.objectStore(STORE_CACHE);
-      const snapshot: CachedChatSnapshot = {
-        key: scopeKey,
-        channels: lightweightChannels,
-        modules,
-        updatedAt: Date.now(),
-      };
-      store.put(snapshot);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-    } catch {
-      resolve();
-    }
-  });
+  try {
+    const sanitizedChannels: Channel[] = channels.map((ch) => ({
+      ...ch,
+      messages: ch.messages.slice(-120).map((m) => ({
+        ...m,
+        file: m.file
+          ? {
+              ...m.file,
+              url:
+                m.file.url && m.file.url.startsWith('data:') && m.file.url.length > 250000
+                  ? undefined
+                  : m.file.url,
+            }
+          : undefined,
+      })),
+    }));
+    const payload: CachedChatSnapshot = {
+      key: scopeKey,
+      channels: sanitizedChannels,
+      modules,
+      updatedAt: Date.now(),
+    };
+    await AsyncStorage.setItem(`${CACHE_KEY_PREFIX}${scopeKey}`, JSON.stringify(payload));
+  } catch {
+    // ignore storage quota errors
+  }
 }
 
-/**
- * AC 4 & Storage Hygiene: On-demand media cache (`media_blobs`) with automatic LRU & TTL eviction.
- */
-export async function getCachedMediaBlob(mediaKey: string): Promise<CachedMediaBlob | null> {
-  const db = await openChatDb();
-  if (!db) return null;
-  return new Promise((resolve) => {
-    try {
-      const tx = db.transaction(STORE_MEDIA, 'readwrite');
-      const store = tx.objectStore(STORE_MEDIA);
-      const req = store.get(mediaKey);
-      req.onsuccess = () => {
-        const found = req.result as CachedMediaBlob | undefined;
-        if (!found) {
-          resolve(null);
-          return;
-        }
-        // Check TTL expiration
-        if (Date.now() - found.lastAccessedAt > MEDIA_CACHE_TTL_MS) {
-          store.delete(mediaKey);
-          resolve(null);
-          return;
-        }
-        // Touch LRU timestamp on access
-        const updated: CachedMediaBlob = { ...found, lastAccessedAt: Date.now() };
-        store.put(updated);
-        resolve(updated);
-      };
-      req.onerror = () => resolve(null);
-    } catch {
-      resolve(null);
+/** Loads all pending offline outbox items for the current user & server mode, sorted FIFO. */
+export async function loadOutboxQueue(scopeKey: string): Promise<QueuedOutboxItem[]> {
+  try {
+    const raw = await AsyncStorage.getItem(`${OUTBOX_KEY_PREFIX}${scopeKey}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as QueuedOutboxItem[];
+    return Array.isArray(parsed) ? parsed.sort((a, b) => a.createdAt - b.createdAt) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function putOutboxItem(item: QueuedOutboxItem): Promise<void> {
+  try {
+    const existing = await loadOutboxQueue(item.scopeKey);
+    const next = [...existing.filter((x) => x.tempId !== item.tempId), item];
+    await AsyncStorage.setItem(`${OUTBOX_KEY_PREFIX}${item.scopeKey}`, JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+}
+
+export async function removeOutboxItem(tempId: string): Promise<void> {
+  try {
+    const keys = await AsyncStorage.getAllKeys();
+    const outboxKeys = keys.filter((k) => k.startsWith(OUTBOX_KEY_PREFIX));
+    for (const k of outboxKeys) {
+      const raw = await AsyncStorage.getItem(k);
+      if (!raw) continue;
+      const items = JSON.parse(raw) as QueuedOutboxItem[];
+      const filtered = items.filter((x) => x.tempId !== tempId);
+      if (filtered.length !== items.length) {
+        await AsyncStorage.setItem(k, JSON.stringify(filtered));
+      }
     }
-  });
+  } catch {
+    // ignore
+  }
+}
+
+// ── Media Cache (On-demand blobs with 14-day TTL & 25-item / 15-MB LRU hygiene) ──
+
+async function readMediaIndex(): Promise<MediaIndexEntry[]> {
+  try {
+    const raw = await AsyncStorage.getItem(MEDIA_INDEX_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as MediaIndexEntry[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+async function writeMediaIndex(entries: MediaIndexEntry[]): Promise<void> {
+  try {
+    await AsyncStorage.setItem(MEDIA_INDEX_KEY, JSON.stringify(entries));
+  } catch {
+    // ignore
+  }
+}
+
+async function deleteMediaPayload(entry: MediaIndexEntry): Promise<void> {
+  if (entry.fileUri && Platform.OS !== 'web') {
+    await FileSystem.deleteAsync(entry.fileUri, { idempotent: true }).catch(() => {});
+  }
+  await removeItemAsync(`${MEDIA_BLOB_PREFIX}${entry.mediaKey}`);
+}
+
+export async function getCachedMediaBlob(mediaKey: string): Promise<CachedMediaBlob | null> {
+  try {
+    const index = await readMediaIndex();
+    const idx = index.findIndex((e) => e.mediaKey === mediaKey);
+    if (idx === -1) return null;
+    const entry = index[idx]!;
+
+    if (Date.now() - entry.lastAccessedAt > MEDIA_CACHE_TTL_MS) {
+      await deleteMediaPayload(entry);
+      index.splice(idx, 1);
+      await writeMediaIndex(index);
+      return null;
+    }
+
+    let dataUrl: string | null = null;
+    if (entry.fileUri && Platform.OS !== 'web') {
+      const info = await FileSystem.getInfoAsync(entry.fileUri);
+      if (info.exists) {
+        dataUrl = await FileSystem.readAsStringAsync(entry.fileUri);
+      }
+    } else {
+      dataUrl = await AsyncStorage.getItem(`${MEDIA_BLOB_PREFIX}${mediaKey}`);
+    }
+
+    if (!dataUrl) {
+      index.splice(idx, 1);
+      await writeMediaIndex(index);
+      return null;
+    }
+
+    const now = Date.now();
+    index[idx] = { ...entry, lastAccessedAt: now };
+    await writeMediaIndex(index);
+
+    return {
+      mediaKey: entry.mediaKey,
+      fileName: entry.fileName,
+      kind: entry.kind,
+      dataUrl,
+      sizeBytes: entry.sizeBytes,
+      createdAt: entry.createdAt,
+      lastAccessedAt: now,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export async function putCachedMediaBlob(
@@ -209,82 +283,91 @@ export async function putCachedMediaBlob(
   kind: 'img' | 'pdf',
   dataUrl: string,
 ): Promise<void> {
-  const db = await openChatDb();
-  if (!db) return;
-  const now = Date.now();
-  const sizeBytes = Math.round((dataUrl.length * 3) / 4);
-  const entry: CachedMediaBlob = {
-    mediaKey,
-    fileName,
-    kind,
-    dataUrl,
-    sizeBytes,
-    createdAt: now,
-    lastAccessedAt: now,
-  };
+  try {
+    const now = Date.now();
+    const sizeBytes = Math.round((dataUrl.length * 3) / 4);
+    const nativeDir = await ensureNativeMediaDir();
+    let fileUri: string | undefined;
 
-  await new Promise<void>((resolve) => {
-    try {
-      const tx = db.transaction(STORE_MEDIA, 'readwrite');
-      tx.objectStore(STORE_MEDIA).put(entry);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-    } catch {
-      resolve();
+    if (nativeDir) {
+      fileUri = `${nativeDir}${sanitizeFileKey(mediaKey)}.txt`;
+      await FileSystem.writeAsStringAsync(fileUri, dataUrl);
+    } else {
+      await setItemAsync(`${MEDIA_BLOB_PREFIX}${mediaKey}`, dataUrl);
     }
-  });
 
-  await pruneOldMediaCache();
+    const index = await readMediaIndex();
+    const filtered = index.filter((e) => e.mediaKey !== mediaKey);
+    filtered.push({
+      mediaKey,
+      fileName,
+      kind,
+      sizeBytes,
+      createdAt: now,
+      lastAccessedAt: now,
+      fileUri,
+    });
+    await writeMediaIndex(filtered);
+    await pruneOldMediaCache();
+  } catch {
+    // ignore storage errors
+  }
 }
 
-/**
- * Automatically evicts expired (older than 14 days) or excess (beyond 25 items / 15 MB)
- * media blobs in Least-Recently-Used (LRU) order so old images never fill up device storage.
- */
-export async function pruneOldMediaCache(forceKeepMaxItems?: number): Promise<number> {
-  const db = await openChatDb();
-  if (!db) return 0;
+export async function pruneOldMediaCache(
+  maxItems = MEDIA_CACHE_MAX_ITEMS,
+  maxBytes = MEDIA_CACHE_MAX_BYTES,
+  ttlMs = MEDIA_CACHE_TTL_MS,
+): Promise<number> {
+  try {
+    const index = await readMediaIndex();
+    const now = Date.now();
+    const toRemove: MediaIndexEntry[] = [];
+    const remaining: MediaIndexEntry[] = [];
 
-  return new Promise((resolve) => {
-    try {
-      const tx = db.transaction(STORE_MEDIA, 'readwrite');
-      const store = tx.objectStore(STORE_MEDIA);
-      const req = store.getAll();
-      req.onsuccess = () => {
-        const all = ((req.result as CachedMediaBlob[] | undefined) ?? []).sort(
-          (a, b) => b.lastAccessedAt - a.lastAccessedAt,
-        );
-        const now = Date.now();
-        const maxItems = forceKeepMaxItems ?? MEDIA_CACHE_MAX_ITEMS;
-        let keptCount = 0;
-        let keptBytes = 0;
-        let evictedCount = 0;
-
-        for (const item of all) {
-          const isExpired = now - item.lastAccessedAt > MEDIA_CACHE_TTL_MS;
-          const exceedsCount = keptCount >= maxItems;
-          const exceedsBytes = keptBytes + item.sizeBytes > MEDIA_CACHE_MAX_BYTES;
-
-          if (isExpired || exceedsCount || exceedsBytes) {
-            store.delete(item.mediaKey);
-            evictedCount += 1;
-          } else {
-            keptCount += 1;
-            keptBytes += item.sizeBytes;
-          }
-        }
-        tx.oncomplete = () => resolve(evictedCount);
-      };
-      req.onerror = () => resolve(0);
-    } catch {
-      resolve(0);
+    for (const entry of index) {
+      if (now - entry.lastAccessedAt > ttlMs) {
+        toRemove.push(entry);
+      } else {
+        remaining.push(entry);
+      }
     }
-  });
+
+    // Sort newest accessed first
+    remaining.sort((a, b) => b.lastAccessedAt - a.lastAccessedAt);
+
+    let totalBytes = 0;
+    const kept: MediaIndexEntry[] = [];
+    for (const entry of remaining) {
+      if (kept.length >= maxItems || totalBytes + entry.sizeBytes > maxBytes) {
+        toRemove.push(entry);
+      } else {
+        kept.push(entry);
+        totalBytes += entry.sizeBytes;
+      }
+    }
+
+    for (const rm of toRemove) {
+      await deleteMediaPayload(rm);
+    }
+    await writeMediaIndex(kept);
+    return toRemove.length;
+  } catch {
+    return 0;
+  }
 }
 
 export async function getMediaCacheStats(): Promise<MediaCacheStats> {
-  const db = await openChatDb();
-  if (!db) {
+  try {
+    const index = await readMediaIndex();
+    const totalBytes = index.reduce((sum, e) => sum + (e.sizeBytes || 0), 0);
+    return {
+      count: index.length,
+      totalBytes,
+      maxItems: MEDIA_CACHE_MAX_ITEMS,
+      maxBytes: MEDIA_CACHE_MAX_BYTES,
+    };
+  } catch {
     return {
       count: 0,
       totalBytes: 0,
@@ -292,115 +375,25 @@ export async function getMediaCacheStats(): Promise<MediaCacheStats> {
       maxBytes: MEDIA_CACHE_MAX_BYTES,
     };
   }
-  return new Promise((resolve) => {
-    try {
-      const tx = db.transaction(STORE_MEDIA, 'readonly');
-      const req = tx.objectStore(STORE_MEDIA).getAll();
-      req.onsuccess = () => {
-        const all = (req.result as CachedMediaBlob[] | undefined) ?? [];
-        const totalBytes = all.reduce((sum, item) => sum + (item.sizeBytes || 0), 0);
-        resolve({
-          count: all.length,
-          totalBytes,
-          maxItems: MEDIA_CACHE_MAX_ITEMS,
-          maxBytes: MEDIA_CACHE_MAX_BYTES,
-        });
-      };
-      req.onerror = () =>
-        resolve({
-          count: 0,
-          totalBytes: 0,
-          maxItems: MEDIA_CACHE_MAX_ITEMS,
-          maxBytes: MEDIA_CACHE_MAX_BYTES,
-        });
-    } catch {
-      resolve({
-        count: 0,
-        totalBytes: 0,
-        maxItems: MEDIA_CACHE_MAX_ITEMS,
-        maxBytes: MEDIA_CACHE_MAX_BYTES,
-      });
-    }
-  });
 }
 
 export async function listCachedMediaKeys(): Promise<Set<string>> {
-  const db = await openChatDb();
-  if (!db) return new Set();
-  return new Promise((resolve) => {
-    try {
-      const tx = db.transaction(STORE_MEDIA, 'readonly');
-      const req = tx.objectStore(STORE_MEDIA).getAllKeys();
-      req.onsuccess = () => {
-        const keys = (req.result as string[] | undefined) ?? [];
-        resolve(new Set(keys.map(String)));
-      };
-      req.onerror = () => resolve(new Set());
-    } catch {
-      resolve(new Set());
-    }
-  });
+  try {
+    const index = await readMediaIndex();
+    return new Set(index.map((e) => e.mediaKey));
+  } catch {
+    return new Set();
+  }
 }
 
-/** Outbox helpers in IndexedDB (for offline queued messages). */
-export async function loadOutboxQueue(scopeKey: string): Promise<QueuedOutboxItem[]> {
-  const db = await openChatDb();
-  if (!db) return [];
-  return new Promise((resolve) => {
-    try {
-      const tx = db.transaction(STORE_OUTBOX, 'readonly');
-      const store = tx.objectStore(STORE_OUTBOX);
-      const req = store.getAll();
-      req.onsuccess = () => {
-        const all = (req.result as QueuedOutboxItem[] | undefined) ?? [];
-        resolve(
-          all
-            .filter((item) => item.scopeKey === scopeKey)
-            .sort((a, b) => a.createdAt - b.createdAt),
-        );
-      };
-      req.onerror = () => resolve([]);
-    } catch {
-      resolve([]);
-    }
-  });
-}
+// ── Synchronous Key-Value helpers (backed by platformStorage) ──
 
-export async function putOutboxItem(item: QueuedOutboxItem): Promise<void> {
-  const db = await openChatDb();
-  if (!db) return;
-  return new Promise((resolve) => {
-    try {
-      const tx = db.transaction(STORE_OUTBOX, 'readwrite');
-      tx.objectStore(STORE_OUTBOX).put(item);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-    } catch {
-      resolve();
-    }
-  });
-}
-
-export async function removeOutboxItem(tempId: string): Promise<void> {
-  const db = await openChatDb();
-  if (!db) return;
-  return new Promise((resolve) => {
-    try {
-      const tx = db.transaction(STORE_OUTBOX, 'readwrite');
-      tx.objectStore(STORE_OUTBOX).delete(tempId);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-    } catch {
-      resolve();
-    }
-  });
-}
-
-/** Key-Value storage for unsent room message drafts and last active room. */
 export function loadStoredDrafts(): Record<string, string> {
   try {
-    const raw = localStorage.getItem(DRAFTS_STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    const raw = getItemSync(DRAFTS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, string>) : {};
   } catch {
     return {};
   }
@@ -408,32 +401,28 @@ export function loadStoredDrafts(): Record<string, string> {
 
 export function saveStoredDrafts(drafts: Record<string, string>): void {
   try {
-    localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(drafts));
-  } catch {
-    // ignore quota errors
-  }
-}
-
-export function loadLastActiveChannelId(scopeKey: string): string | null {
-  try {
-    return localStorage.getItem(`${LAST_CHANNEL_KEY_PREFIX}${scopeKey}`);
-  } catch {
-    return null;
-  }
-}
-
-export function saveLastActiveChannelId(scopeKey: string, channelId: string): void {
-  try {
-    localStorage.setItem(`${LAST_CHANNEL_KEY_PREFIX}${scopeKey}`, channelId);
+    setItemSync(DRAFTS_STORAGE_KEY, JSON.stringify(drafts));
   } catch {
     // ignore
   }
 }
 
+export function loadLastActiveChannelId(scopeKey: string): string | null {
+  return getItemSync(`${LAST_CHANNEL_KEY_PREFIX}${scopeKey}`);
+}
+
+export function saveLastActiveChannelId(scopeKey: string, channelId: string): void {
+  setItemSync(`${LAST_CHANNEL_KEY_PREFIX}${scopeKey}`, channelId);
+}
+
 export function loadPinOverrides(): Record<string, Record<string, boolean>> {
   try {
-    const raw = localStorage.getItem(PIN_OVERRIDES_STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as Record<string, Record<string, boolean>>) : {};
+    const raw = getItemSync(PIN_OVERRIDES_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object'
+      ? (parsed as Record<string, Record<string, boolean>>)
+      : {};
   } catch {
     return {};
   }
@@ -441,47 +430,54 @@ export function loadPinOverrides(): Record<string, Record<string, boolean>> {
 
 export function savePinOverrides(overrides: Record<string, Record<string, boolean>>): void {
   try {
-    localStorage.setItem(PIN_OVERRIDES_STORAGE_KEY, JSON.stringify(overrides));
+    setItemSync(PIN_OVERRIDES_STORAGE_KEY, JSON.stringify(overrides));
   } catch {
     // ignore
   }
 }
 
 /**
- * Privacy requirement on Logout:
- * Wipes IndexedDB message cache, outbox queue, media blobs, room drafts, and last active channel state
- * so the next user on the device cannot see any previous conversations or photos.
+ * Privacy / Security: Wipes all cached chat histories, offline outbox queues,
+ * cached media blobs, drafts, and pin overrides on logout.
  */
 export async function wipeAllLocalChatStorage(): Promise<void> {
-  try {
-    localStorage.removeItem(DRAFTS_STORAGE_KEY);
-    localStorage.removeItem(PIN_OVERRIDES_STORAGE_KEY);
-    const keysToRemove: string[] = [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (k && k.startsWith(LAST_CHANNEL_KEY_PREFIX)) {
-        keysToRemove.push(k);
-      }
+  removeItemSync(DRAFTS_STORAGE_KEY);
+  removeItemSync(PIN_OVERRIDES_STORAGE_KEY);
+
+  const syncKeys = getAllKeysSync();
+  for (const key of syncKeys) {
+    if (
+      key.startsWith(LAST_CHANNEL_KEY_PREFIX) ||
+      key.startsWith(CACHE_KEY_PREFIX) ||
+      key.startsWith(OUTBOX_KEY_PREFIX) ||
+      key.startsWith(MEDIA_BLOB_PREFIX) ||
+      key === MEDIA_INDEX_KEY
+    ) {
+      removeItemSync(key);
     }
-    for (const k of keysToRemove) {
-      localStorage.removeItem(k);
+  }
+
+  try {
+    const allAsyncKeys = await AsyncStorage.getAllKeys();
+    const toDelete = allAsyncKeys.filter(
+      (k) =>
+        k.startsWith(LAST_CHANNEL_KEY_PREFIX) ||
+        k.startsWith(CACHE_KEY_PREFIX) ||
+        k.startsWith(OUTBOX_KEY_PREFIX) ||
+        k.startsWith(MEDIA_BLOB_PREFIX) ||
+        k === MEDIA_INDEX_KEY ||
+        k === DRAFTS_STORAGE_KEY ||
+        k === PIN_OVERRIDES_STORAGE_KEY,
+    );
+    if (toDelete.length > 0) {
+      await AsyncStorage.multiRemove(toDelete);
     }
   } catch {
     // ignore
   }
 
-  const db = await openChatDb();
-  if (!db) return;
-  return new Promise((resolve) => {
-    try {
-      const tx = db.transaction([STORE_CACHE, STORE_OUTBOX, STORE_MEDIA], 'readwrite');
-      tx.objectStore(STORE_CACHE).clear();
-      tx.objectStore(STORE_OUTBOX).clear();
-      tx.objectStore(STORE_MEDIA).clear();
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-    } catch {
-      resolve();
-    }
-  });
+  const nativeDir = getNativeMediaDir();
+  if (nativeDir) {
+    await FileSystem.deleteAsync(nativeDir, { idempotent: true }).catch(() => {});
+  }
 }
