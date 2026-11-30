@@ -1,32 +1,126 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import {
+  AlertCircle,
   BatteryFull,
   Bell,
+  Check,
+  CheckCheck,
   ChevronLeft,
+  Clock,
   FileText,
   Image,
   LibraryBig,
+  Loader2,
   Mail,
   MessagesCircle,
   Paperclip,
+  RotateCcw,
   SendHorizontal,
   Signal,
   Wifi,
+  WifiOff,
 } from 'lucide-react';
-import type { Channel, ScreenId } from '../data/catalog';
+import type { Channel, Msg, ScreenId } from '../data/catalog';
 import { useAuthContext, useServerState, useUI } from '../context/AppContext';
 
 export const LOGO_SRC = '/assets/hey-logo.png';
 
 export function StatusBar({ chat = false }: { chat?: boolean } = {}) {
+  const { isOffline, toggleSimulatedOffline } = useServerState();
+
   return (
     <div className={`sbar${chat ? ' chat-status-bar' : ''}`}>
       <span>9:41</span>
-      <span className="sbar-icons" aria-hidden>
-        <Signal size={16} strokeWidth={2.6} />
-        <Wifi size={16} strokeWidth={2.6} />
-        <BatteryFull size={22} strokeWidth={2} />
+      <span className="sbar-icons">
+        <Signal size={16} strokeWidth={2.6} aria-hidden />
+        <button
+          type="button"
+          className={`sbar-wifi-btn${isOffline ? ' offline' : ''}`}
+          onClick={toggleSimulatedOffline}
+          title={
+            isOffline
+              ? 'Offline-Simulation aktiv (Klicken zum Wiederverbinden)'
+              : 'Online (Klicken, um Offline-Modus zu simulieren)'
+          }
+          aria-label={isOffline ? 'Offline-Modus ausschalten' : 'Offline-Modus simulieren'}
+        >
+          {isOffline ? (
+            <>
+              <WifiOff size={15} strokeWidth={2.6} />
+              <span>OFFLINE</span>
+            </>
+          ) : (
+            <Wifi size={16} strokeWidth={2.6} />
+          )}
+        </button>
+        <BatteryFull size={22} strokeWidth={2} aria-hidden />
       </span>
+    </div>
+  );
+}
+
+/** AC 4 & AP 6: Visible outage, backoff & outbox queue banner. */
+export function ConnectionBanner() {
+  const { token } = useAuthContext();
+  const {
+    hasConnectionOutage,
+    isOffline,
+    simulatedOffline,
+    consecutivePollErrors,
+    nextRetryDelayMs,
+    retryConnectionNow,
+    isSyncing,
+    outboxQueue,
+    flushingOutbox,
+  } = useServerState();
+
+  if (!token) return null;
+
+  const queuedCount = outboxQueue.length;
+  if (!hasConnectionOutage && !flushingOutbox && queuedCount === 0) return null;
+
+  const retrySec = Math.round(nextRetryDelayMs / 1000);
+
+  if (!hasConnectionOutage && (flushingOutbox || queuedCount > 0)) {
+    return (
+      <div className="connection-banner syncing" role="status" aria-live="polite">
+        <Loader2 size={16} strokeWidth={2.4} className="spin-icon" style={{ flexShrink: 0 }} />
+        <div className="connection-banner-text">
+          <strong>Verbindung wiederhergestellt · Synchronisiere…</strong>
+          <span>
+            {queuedCount === 1
+              ? '1 Nachricht aus der Warteschleife wird gesendet'
+              : `${queuedCount} Nachrichten aus der Warteschleife werden gesendet`}
+          </span>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="connection-banner" role="alert" aria-live="assertive">
+      <WifiOff size={16} strokeWidth={2.4} style={{ flexShrink: 0 }} />
+      <div className="connection-banner-text">
+        <strong>
+          {isOffline ? 'Keine Internetverbindung (Offline-Modus)' : 'Server-Verbindung gestört'}
+        </strong>
+        <span>
+          {isOffline
+            ? queuedCount > 0
+              ? `${queuedCount} Nachricht(en) in Schleife · Versand folgt automatisch bei Verbindung`
+              : 'Du kannst weiter Nachrichten schreiben (werden in Schleife gespeichert).'
+            : `${consecutivePollErrors}× fehlgeschlagen · Nächster Versuch in ${retrySec}s (Backoff)`}
+        </span>
+      </div>
+      <button
+        type="button"
+        className="connection-banner-btn"
+        onClick={() => void retryConnectionNow()}
+        disabled={isSyncing}
+      >
+        <RotateCcw size={13} strokeWidth={2.4} className={isSyncing ? 'spin-icon' : undefined} />
+        <span>{simulatedOffline ? 'Online gehen' : 'Jetzt prüfen'}</span>
+      </button>
     </div>
   );
 }
@@ -62,6 +156,7 @@ export function MainHeader({ title }: { title: string }) {
           {displayName.trim()[0]?.toUpperCase() ?? 'A'}
         </button>
       </div>
+      <ConnectionBanner />
     </>
   );
 }
@@ -92,6 +187,7 @@ export function SubHeader({
         </div>
         {children}
       </div>
+      <ConnectionBanner />
     </>
   );
 }
@@ -150,8 +246,74 @@ export function TabBar({ active }: { active: ScreenId }) {
   );
 }
 
+function MessageStatusBadge({
+  msg,
+  channelId,
+  onRetry,
+}: {
+  msg: Msg;
+  channelId: string;
+  onRetry: (chId: string, msgId: string) => void;
+}) {
+  if (msg.from !== 'self') return null;
+  const status = msg.deliveryStatus ?? 'synced';
+
+  switch (status) {
+    case 'sending':
+      return (
+        <span className="msg-status sending" title="Wird gesendet…" aria-label="Wird gesendet">
+          <Loader2 size={13} strokeWidth={2.4} className="spin-icon" />
+          <span>Senden…</span>
+        </span>
+      );
+    case 'queued':
+      return (
+        <span
+          className="msg-status queued"
+          title="In der Warteschleife (wird gesendet, sobald Verbindung besteht)"
+          aria-label="In der Warteschleife"
+        >
+          <Clock size={13} strokeWidth={2.3} />
+          <span>In Schleife</span>
+        </span>
+      );
+    case 'sent':
+      return (
+        <span className="msg-status sent" title="Versendet (warte auf Synchronisation)" aria-label="Versendet">
+          <Check size={14} strokeWidth={2.5} />
+        </span>
+      );
+    case 'failed':
+      return (
+        <button
+          type="button"
+          className="msg-status failed"
+          title="Senden fehlgeschlagen – Tippen zum Wiederholen"
+          aria-label="Senden fehlgeschlagen, erneut senden"
+          onClick={() => onRetry(channelId, msg.id)}
+        >
+          <AlertCircle size={13} strokeWidth={2.4} />
+          <span>Fehler · Erneut</span>
+          <RotateCcw size={12} strokeWidth={2.4} />
+        </button>
+      );
+    case 'synced':
+    default:
+      return (
+        <span
+          className="msg-status synced"
+          title="Empfangen & vom Server bestätigt"
+          aria-label="Empfangen und bestätigt"
+        >
+          <CheckCheck size={14} strokeWidth={2.4} />
+        </span>
+      );
+  }
+}
+
 export function ChatArea({ channel, dateLabel = 'Heute' }: { channel: Channel; dateLabel?: string }) {
   const { openFile, typing } = useUI();
+  const { retryMessage } = useServerState();
   const ref = useRef<HTMLDivElement>(null);
   const isTyping = typing === channel.id;
 
@@ -181,11 +343,17 @@ export function ChatArea({ channel, dateLabel = 'Heute' }: { channel: Channel; d
       )}
       {channel.messages.map((m) => {
         const self = m.from === 'self';
+        const statusCls = self && m.deliveryStatus ? ` status-${m.deliveryStatus}` : '';
         return (
-          <div key={m.id} className={`msg ${self ? 'self' : 'other'}`}>
+          <div key={m.id} className={`msg ${self ? 'self' : 'other'}${statusCls}`}>
             <div className="msg-meta">
               {m.dozent && <span className="badge-dozent">Dozent</span>}
-              {self ? 'Du' : m.from} · {m.time}
+              <span>
+                {self ? 'Du' : m.from} · {m.time}
+              </span>
+              {self && (
+                <MessageStatusBadge msg={m} channelId={channel.id} onRetry={retryMessage} />
+              )}
             </div>
             {m.text && <div className="msg-bubble">{m.text}</div>}
             {m.file && (
@@ -222,9 +390,9 @@ export function ChatArea({ channel, dateLabel = 'Heute' }: { channel: Channel; d
 }
 
 export function InputBar({ channel }: { channel: Channel }) {
-  const { sendMessage, attachFile } = useServerState();
-  const [text, setText] = useState('');
+  const { sendMessage, attachFile, getDraft, setDraft } = useServerState();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const text = getDraft(channel.id);
 
   if (channel.archived) {
     return (
@@ -242,8 +410,9 @@ export function InputBar({ channel }: { channel: Channel }) {
 
   const send = () => {
     if (!text.trim()) return;
-    sendMessage(channel.id, text.trim());
-    setText('');
+    const toSend = text.trim();
+    setDraft(channel.id, '');
+    void sendMessage(channel.id, toSend);
   };
 
   return (
@@ -262,7 +431,7 @@ export function InputBar({ channel }: { channel: Channel }) {
         onChange={(e) => {
           const f = e.target.files?.[0];
           if (f) {
-            attachFile(channel.id, f);
+            void attachFile(channel.id, f);
           }
           e.target.value = '';
         }}
@@ -279,7 +448,7 @@ export function InputBar({ channel }: { channel: Channel }) {
         type="text"
         placeholder="Nachricht schreiben…"
         value={text}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => setDraft(channel.id, e.target.value)}
         aria-label="Nachricht"
       />
       <button type="submit" className="round-btn solid" aria-label="Senden">

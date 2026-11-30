@@ -4,15 +4,21 @@ import {
   BellOff,
   ChevronDown,
   ChevronRight,
+  Clock,
   EllipsisVertical,
   FileText,
   FolderKanban,
   Hash,
   LogOut,
+  PauseCircle,
+  PenLine,
   Plus,
+  Radio,
+  RefreshCw,
   Trash2,
   UserPlus,
   Users,
+  WifiOff,
 } from 'lucide-react';
 import { ChatArea, InputBar, MainHeader, SubHeader, TabBar } from '../components/Layout';
 import type { Channel } from '../data/catalog';
@@ -102,8 +108,33 @@ function TreeGroup({
   muted?: boolean;
 }) {
   const { collapsed, toggleCollapsed } = useUI();
-  const { activeChannelId, openChannel } = useServerState();
+  const { activeChannelId, openChannel, drafts, outboxQueue } = useServerState();
   const closed = collapsed.includes(id);
+
+  const renderChannelBadges = (c: Channel) => {
+    const draftText = drafts[c.id]?.trim();
+    const queuedCount = outboxQueue.filter((q) => q.channelId === c.id).length;
+    if (c.archived || (!draftText && queuedCount === 0)) return null;
+    return (
+      <span className="tree-badges-wrap">
+        {queuedCount > 0 && (
+          <span
+            className="tree-queue-pill"
+            title={`${queuedCount} Nachricht(en) in der Offline-Warteschleife`}
+          >
+            <Clock size={10} strokeWidth={2.5} />
+            <span>{queuedCount}</span>
+          </span>
+        )}
+        {draftText && (
+          <span className="tree-draft-pill" title={`Entwurf: ${draftText}`}>
+            <PenLine size={10} strokeWidth={2.5} />
+            <span>Entwurf</span>
+          </span>
+        )}
+      </span>
+    );
+  };
 
   // Separate main channel and sorted subchannels for modules
   const mainChannel = items.find(
@@ -159,6 +190,7 @@ function TreeGroup({
             >
               {renderChannelIcon(mainChannel)}
               <span className="channel-name">{mainChannel.name}</span>
+              {renderChannelBadges(mainChannel)}
             </button>
             {subChannels.length > 0 && (
               <div className="tree-sub-list">
@@ -170,6 +202,7 @@ function TreeGroup({
                   >
                     {renderChannelIcon(c)}
                     <span className="channel-name">{c.name}</span>
+                    {renderChannelBadges(c)}
                   </button>
                 ))}
               </div>
@@ -184,6 +217,7 @@ function TreeGroup({
             >
               {renderChannelIcon(c)}
               <span className="channel-name">{c.name}</span>
+              {renderChannelBadges(c)}
             </button>
           ))
         )}
@@ -455,7 +489,16 @@ function ChatActionConfirm({ action, channelName, onConfirm, onClose }: {
 export function ChatView() {
   const { navigate, setSubgroupModal, toast } = useUI();
   const { mockMode } = useAuthContext();
-  const { activeChannel: ch, moduleOf, leaveChannel, deleteChannel } = useServerState();
+  const {
+    activeChannel: ch,
+    moduleOf,
+    leaveChannel,
+    deleteChannel,
+    pollingMode,
+    isSyncing,
+    lastSyncedAt,
+    nextRetryDelayMs,
+  } = useServerState();
   const mod = moduleOf(ch);
   const [menu, setMenu] = useState(false);
   const [confirmation, setConfirmation] = useState<{ action: 'leave' | 'delete'; id: string; name: string } | null>(null);
@@ -479,12 +522,60 @@ export function ChatView() {
     </button>
   );
 
+  const syncTitle =
+    pollingMode === 'offline'
+      ? 'Offline-Modus aktiv'
+      : pollingMode === 'backoff'
+        ? `Verbindung gestört · Backoff (${Math.round(nextRetryDelayMs / 1000)}s)`
+        : pollingMode === 'paused'
+          ? 'Polling pausiert (Tab im Hintergrund)'
+          : `Live-Polling aktiv (2,5s)${lastSyncedAt ? ` · Zuletzt ${lastSyncedAt}` : ''}`;
+
+  const pillClass =
+    pollingMode === 'offline' || pollingMode === 'backoff'
+      ? 'warn'
+      : pollingMode === 'paused'
+        ? 'paused'
+        : 'live';
+
   return (
     <>
       <SubHeader
         tone="chat"
         title={ch.name}
-        sub={`${mod ? `${mod.short} · WS26` : 'Eigene Gruppe'} · #${ch.chatid} · ${ch.members} Teiln.`}
+        sub={
+          <span className="chat-sub-row">
+            <span>{`${mod ? `${mod.short} · WS26` : 'Eigene Gruppe'} · #${ch.chatid} · ${ch.members} Teiln.`}</span>
+            <span className={`sync-pill ${pillClass}`} title={syncTitle} aria-label={syncTitle}>
+              {pollingMode === 'offline' ? (
+                <>
+                  <WifiOff size={11} strokeWidth={2.5} />
+                  <span>Offline</span>
+                </>
+              ) : pollingMode === 'backoff' ? (
+                <>
+                  <WifiOff size={11} strokeWidth={2.5} />
+                  <span>Backoff {Math.round(nextRetryDelayMs / 1000)}s</span>
+                </>
+              ) : pollingMode === 'paused' ? (
+                <>
+                  <PauseCircle size={11} strokeWidth={2.5} />
+                  <span>Pausiert</span>
+                </>
+              ) : isSyncing ? (
+                <>
+                  <RefreshCw size={11} strokeWidth={2.5} className="spin-icon" />
+                  <span>Live</span>
+                </>
+              ) : (
+                <>
+                  <Radio size={11} strokeWidth={2.5} />
+                  <span>Live</span>
+                </>
+              )}
+            </span>
+          </span>
+        }
       >
         <button className="icon-btn" aria-label="Mitglieder" onClick={() => navigate('invite')}>
           <UserPlus size={22} />

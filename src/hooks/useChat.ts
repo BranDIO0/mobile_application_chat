@@ -1,5 +1,5 @@
 import { createElement, Fragment, useCallback, useEffect, useRef, useState } from 'react';
-import { formatError } from '../api/client';
+import { formatError, isSimulatedOffline, setSimulatedOfflineStore } from '../api/client';
 import { chatApi } from '../api/chatApi';
 import { isMockModeEnabled, type ServerMode } from '../api/mockServer';
 import {
@@ -8,13 +8,30 @@ import {
   slugifyName,
   type Channel,
   type ChannelSubtype,
+  type FileAtt,
   type Invitation,
   type Module,
+  type Msg,
+  type MsgDeliveryStatus,
   type Notif,
   type ScreenId,
 } from '../data/catalog';
 import type { ChatRoom, UserProfile } from '../types';
 import { fileToBase64 } from '../utils/fileToBase64';
+import {
+  buildStorageScopeKey,
+  loadCachedChatSnapshot,
+  loadLastActiveChannelId,
+  loadOutboxQueue,
+  loadStoredDrafts,
+  putOutboxItem,
+  removeOutboxItem,
+  saveCachedChatSnapshot,
+  saveLastActiveChannelId,
+  saveStoredDrafts,
+  wipeAllLocalChatStorage,
+  type QueuedOutboxItem,
+} from '../utils/chatStorage';
 import {
   buildCustomGroupRoomName,
   buildModuleMainRoomName,
@@ -30,8 +47,111 @@ import {
 
 export type Member = { id: string; role: string; hash?: string };
 export type InviteState = { pending: string[]; members: Member[] };
+export type PollingMode = 'chat-fast' | 'list-slow' | 'paused' | 'offline' | 'backoff';
 
-const POLL_INTERVAL_MS = 3000;
+/** AC 2 & AC 4: Adaptive polling intervals and exponential backoff limits. */
+export const CHAT_POLL_INTERVAL_MS = 2500;
+export const LIST_POLL_INTERVAL_MS = 10000;
+export const MAX_BACKOFF_INTERVAL_MS = 30000;
+
+export function computeBackoffDelayMs(baseMs: number, consecutiveErrors: number): number {
+  if (consecutiveErrors <= 0) return baseMs;
+  const factor = Math.pow(2, Math.min(consecutiveErrors, 4));
+  return Math.min(MAX_BACKOFF_INTERVAL_MS, baseMs * factor);
+}
+
+function formatNowTime(): string {
+  const d = new Date();
+  return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function isSameMsgSignature(a: Msg, b: Msg): boolean {
+  if (a.from !== 'self' || b.from !== 'self') return false;
+  const textMatch = (a.text ?? '') === (b.text ?? '');
+  const fileMatch = (a.file?.name ?? '') === (b.file?.name ?? '');
+  return textMatch && fileMatch;
+}
+
+function isNetworkOrOfflineError(err: unknown): boolean {
+  if (isSimulatedOffline() || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+    return true;
+  }
+  if (err instanceof Error) {
+    const msg = err.message.toLowerCase();
+    return (
+      msg.includes('failed to fetch') ||
+      msg.includes('networkerror') ||
+      msg.includes('offline')
+    );
+  }
+  return false;
+}
+
+/**
+ * AC 5: Merges incoming server messages with existing room messages without duplicates,
+ * replacing optimistic local self-messages (`temp-...`) with their confirmed server message.
+ */
+export function mergeRoomMessages(existing: Msg[], incomingServerMsgs: Msg[]): Msg[] {
+  if (incomingServerMsgs.length === 0) return existing;
+
+  const remainingOptimistic = existing.filter((m) => Boolean(m.clientTempId));
+  const confirmedById = new Map<string, Msg>();
+
+  for (const m of existing) {
+    if (!m.clientTempId) {
+      confirmedById.set(m.id, m);
+    }
+  }
+
+  let changed = false;
+  for (const serverMsg of incomingServerMsgs) {
+    if (!confirmedById.has(serverMsg.id)) {
+      changed = true;
+    }
+    confirmedById.set(serverMsg.id, {
+      ...serverMsg,
+      deliveryStatus: serverMsg.from === 'self' ? 'synced' : undefined,
+    });
+
+    // If this incoming message is from 'self', check if it matches a pending optimistic message
+    if (serverMsg.from === 'self') {
+      const matchIdx = remainingOptimistic.findIndex(
+        (opt) =>
+          (opt.deliveryStatus === 'sending' ||
+            opt.deliveryStatus === 'sent' ||
+            opt.deliveryStatus === 'queued') &&
+          isSameMsgSignature(opt, serverMsg),
+      );
+      if (matchIdx !== -1) {
+        remainingOptimistic.splice(matchIdx, 1);
+        changed = true;
+      }
+    }
+  }
+
+  if (!changed) return existing;
+
+  const sortedConfirmed = Array.from(confirmedById.values()).sort(
+    (a, b) => Number(a.id) - Number(b.id),
+  );
+  return [...sortedConfirmed, ...remainingOptimistic];
+}
+
+/**
+ * AC 1: Computes the highest confirmed numeric server message ID in a room
+ * (ignoring local optimistic `temp-...` messages) to pass as `fromid` to `getmessages`.
+ */
+export function getHighestServerMessageId(messages: Msg[]): number {
+  let maxId = 0;
+  for (const m of messages) {
+    if (m.clientTempId) continue;
+    const numId = Number(m.id);
+    if (Number.isFinite(numId) && numId > maxId) {
+      maxId = numId;
+    }
+  }
+  return maxId;
+}
 
 export const MOCK_ARCHIVED_INVITATIONS: Invitation[] = [
   {
@@ -174,15 +294,98 @@ export function useChat({
   const [profiles, setProfiles] = useState<UserProfile[]>([]);
   const [loadingRooms, setLoadingRooms] = useState(false);
 
-  const [activeChannelId, setActiveChannelIdState] = useState<string>('0');
-  const activeChannelIdRef = useRef<string>('0');
-  const setActiveChannelId = useCallback((id: string) => {
-    activeChannelIdRef.current = id;
-    setActiveChannelIdState(id);
+  const [activeChannelId, setActiveChannelIdState] = useState<string>(() => {
+    const scope = buildStorageScopeKey(serverMode, userId);
+    return loadLastActiveChannelId(scope) ?? '0';
+  });
+  const activeChannelIdRef = useRef<string>(activeChannelId);
+  const scopeKey = buildStorageScopeKey(serverMode, userId);
+
+  const setActiveChannelId = useCallback(
+    (id: string) => {
+      activeChannelIdRef.current = id;
+      setActiveChannelIdState(id);
+      saveLastActiveChannelId(scopeKey, id);
+    },
+    [scopeKey],
+  );
+
+  // Key-Value room drafts (unsent message text per channelId)
+  const [drafts, setDrafts] = useState<Record<string, string>>(() => loadStoredDrafts());
+  // IndexedDB Outbox Queue for offline messages (AP 6)
+  const [outboxQueue, setOutboxQueue] = useState<QueuedOutboxItem[]>([]);
+  const [flushingOutbox, setFlushingOutbox] = useState<boolean>(false);
+  const flushingOutboxRef = useRef<boolean>(false);
+
+  const setDraft = useCallback((channelId: string, text: string) => {
+    setDrafts((prev) => {
+      const next = { ...prev };
+      if (text) {
+        next[channelId] = text;
+      } else {
+        delete next[channelId];
+      }
+      saveStoredDrafts(next);
+      return next;
+    });
   }, []);
+
+  const getDraft = useCallback((channelId: string) => drafts[channelId] ?? '', [drafts]);
+
+  // Hydrate cached channels (message history), modules, and outbox queue from IndexedDB on startup / user switch
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    Promise.all([loadCachedChatSnapshot(scopeKey), loadOutboxQueue(scopeKey)])
+      .then(([snapshot, storedQueue]) => {
+        if (cancelled) return;
+        setOutboxQueue(storedQueue);
+        if (snapshot) {
+          setChannels((prev) => {
+            const base = prev.length === 0 ? snapshot.channels : prev;
+            if (storedQueue.length === 0) return base;
+            return base.map((ch) => {
+              const roomQueued = storedQueue.filter((q) => q.channelId === ch.id);
+              if (roomQueued.length === 0) return ch;
+              const existingTempIds = new Set(ch.messages.map((m) => m.clientTempId ?? m.id));
+              const missingMsgs: Msg[] = roomQueued
+                .filter((q) => !existingTempIds.has(q.tempId))
+                .map((q) => ({
+                  id: q.tempId,
+                  clientTempId: q.tempId,
+                  from: 'self',
+                  senderId: userId,
+                  time: q.timeLabel,
+                  text: q.text,
+                  file: q.file,
+                  deliveryStatus: 'queued' as const,
+                  rawPayload: q.payload,
+                }));
+              return missingMsgs.length > 0
+                ? { ...ch, messages: [...ch.messages, ...missingMsgs] }
+                : ch;
+            });
+          });
+          setModules((prev) =>
+            snapshot.modules.length > 0 && prev.every((m) => !m.joined) ? snapshot.modules : prev,
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [token, scopeKey, userId]);
+
+  // Persist channels (message history) & modules into IndexedDB whenever they update
+  useEffect(() => {
+    if (!token || channels.length === 0) return;
+    void saveCachedChatSnapshot(scopeKey, channels, modules);
+  }, [token, scopeKey, channels, modules]);
 
   const localChannelsRef = useRef<Map<string, Channel>>(new Map());
   const localModulesRef = useRef<Map<string, Module>>(new Map());
+  const highestIdByRoomRef = useRef<Map<number, number>>(new Map());
 
   const [inviteMap, setInviteMap] = useState<Record<string, InviteState>>({});
   const [invitations, setInvitations] = useState<Invitation[]>(() =>
@@ -192,11 +395,96 @@ export function useChat({
     isMockModeEnabled() ? MOCK_INITIAL_NOTIFS : [],
   );
 
+  // AC 2 & AC 4: Track foreground visibility, network/simulated offline state, and error backoff
+  const [isForeground, setIsForeground] = useState<boolean>(() =>
+    typeof document !== 'undefined' ? !document.hidden : true,
+  );
+  const [browserOnline, setBrowserOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true,
+  );
+  const [simulatedOffline, setSimulatedOfflineState] = useState<boolean>(() =>
+    isSimulatedOffline(),
+  );
+  const [consecutivePollErrors, setConsecutivePollErrors] = useState<number>(0);
+  const consecutiveErrorsRef = useRef<number>(0);
+  const [pollErrorMsg, setPollErrorMsg] = useState<string | null>(null);
+  const [nextRetryDelayMs, setNextRetryDelayMs] = useState<number>(CHAT_POLL_INTERVAL_MS);
+  const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+
+  const isOffline = !browserOnline || simulatedOffline;
+
+  const setSimulatedOffline = useCallback(
+    (offline: boolean) => {
+      setSimulatedOfflineStore(offline);
+      setSimulatedOfflineState(offline);
+      if (!offline) {
+        consecutiveErrorsRef.current = 0;
+        setConsecutivePollErrors(0);
+        setPollErrorMsg(null);
+      }
+      toast(
+        offline
+          ? 'Offline-Simulation aktiviert (Netzwerk getrennt)'
+          : 'Online-Modus wiederhergestellt',
+      );
+    },
+    [toast],
+  );
+
+  const toggleSimulatedOffline = useCallback(() => {
+    setSimulatedOffline(!simulatedOffline);
+  }, [simulatedOffline, setSimulatedOffline]);
+
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      setIsForeground(!document.hidden);
+    };
+    const handleOnline = () => {
+      setBrowserOnline(true);
+      consecutiveErrorsRef.current = 0;
+      setConsecutivePollErrors(0);
+      setPollErrorMsg(null);
+    };
+    const handleOffline = () => {
+      setBrowserOnline(false);
+    };
+    const handleSimOfflineChange = () => {
+      setSimulatedOfflineState(isSimulatedOffline());
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('hse-offline-mode-change', handleSimOfflineChange);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('hse-offline-mode-change', handleSimOfflineChange);
+    };
+  }, []);
+
+  const basePollIntervalMs =
+    screen === 'chat' ? CHAT_POLL_INTERVAL_MS : LIST_POLL_INTERVAL_MS;
+  const currentPollIntervalMs = computeBackoffDelayMs(basePollIntervalMs, consecutivePollErrors);
+  const hasConnectionOutage = isOffline || consecutivePollErrors >= 2;
+  const pollingMode: PollingMode = isOffline
+    ? 'offline'
+    : !isForeground
+      ? 'paused'
+      : consecutivePollErrors > 0
+        ? 'backoff'
+        : screen === 'chat'
+          ? 'chat-fast'
+          : 'list-slow';
+
   /** Resets cached server state when switching between Live, Backup, and Mock server modes. */
   const resetServerStateForMode = useCallback((mode: ServerMode) => {
     const useMock = mode === 'mock';
     localChannelsRef.current.clear();
     localModulesRef.current.clear();
+    highestIdByRoomRef.current.clear();
     setChannels([]);
     setServerRooms([]);
     setInviteMap({});
@@ -210,6 +498,14 @@ export function useChat({
       })),
     );
   }, []);
+
+  /** Privacy requirement: wipes all cached chats, messages, drafts, and outbox items on logout. */
+  const wipeLocalCacheOnLogout = useCallback(async () => {
+    setDrafts({});
+    setOutboxQueue([]);
+    resetServerStateForMode(serverMode);
+    await wipeAllLocalChatStorage();
+  }, [resetServerStateForMode, serverMode]);
 
   // ── Load rooms (getchats), invites (getinvites), and profiles (getprofiles) from Backend ──
   const reloadRooms = useCallback(async () => {
@@ -377,83 +673,316 @@ export function useChat({
       messages: [],
     };
 
-  // ── Load & Poll Messages (getmessages) for activeChannel ──
+  // Keep highestIdByRoomRef synchronized with any already loaded room messages
+  useEffect(() => {
+    for (const c of channels) {
+      const highest = getHighestServerMessageId(c.messages);
+      const prev = highestIdByRoomRef.current.get(c.chatid) ?? 0;
+      if (highest > prev) {
+        highestIdByRoomRef.current.set(c.chatid, highest);
+      }
+    }
+  }, [channels]);
+
+  // ── Load & Poll Messages (getmessages) sequentially without overlapping (AC 1, AC 2, AC 3, AC 4) ──
   const pollMessagesNow = useRef<() => Promise<void>>(async () => {});
   const activeChatId = activeChannel.chatid;
+  const isChatScreenOpen = screen === 'chat';
 
   useEffect(() => {
     if (!token || !isSessionReady) return;
+    // AC 2: Pause polling automatically when the app/tab is in the background or simulated offline
+    if (!isForeground || isOffline) return;
+
     const targetChatId = activeChatId;
     const targetIdStr = String(targetChatId);
-    let lastId = 0;
+    const baseIntervalMs = isChatScreenOpen ? CHAT_POLL_INTERVAL_MS : LIST_POLL_INTERVAL_MS;
     let cancelled = false;
+    let inFlight = false;
+    let timerId: number | null = null;
+    let listTickCounter = 0;
+
+    const clearScheduledTimer = () => {
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+        timerId = null;
+      }
+    };
+
+    const scheduleNext = () => {
+      if (cancelled || document.hidden || isSimulatedOffline()) return;
+      clearScheduledTimer();
+      // AC 4: Exponential backoff based on consecutive error count
+      const delayMs = computeBackoffDelayMs(baseIntervalMs, consecutiveErrorsRef.current);
+      setNextRetryDelayMs(delayMs);
+      timerId = window.setTimeout(() => {
+        void poll();
+      }, delayMs);
+    };
 
     const poll = async () => {
-      if (!token || !isSessionReady) return;
+      if (cancelled || !token || !isSessionReady || document.hidden || isSimulatedOffline()) return;
+      // AC 3: Prevent overlapping requests if a poll or manual refresh is already in flight
+      if (inFlight) return;
+      inFlight = true;
+      setIsSyncing(true);
+      clearScheduledTimer();
+
       try {
-        const res = await chatApi.getMessages(token, targetChatId, lastId);
+        // AC 1: Incremental polling using the highest locally known message ID as `fromid`
+        const fromId = highestIdByRoomRef.current.get(targetChatId) ?? 0;
+        const res = await chatApi.getMessages(token, targetChatId, fromId);
         if (cancelled) return;
         const rawMsgs = res.messages ?? [];
         if (rawMsgs.length > 0) {
-          lastId = Math.max(lastId, ...rawMsgs.map((m) => Number(m.id)));
+          const newestServerId = Math.max(fromId, ...rawMsgs.map((m) => Number(m.id)));
+          highestIdByRoomRef.current.set(targetChatId, newestServerId);
           const parsedMsgs = rawMsgs.map((m) =>
             parseChatMessage(m, userId, token ?? undefined),
           );
           setChannels((prev) =>
             prev.map((c) => {
               if (c.id !== targetIdStr) return c;
-              const knownIds = new Set(c.messages.map((x) => x.id));
-              const newItems = parsedMsgs.filter((x) => !knownIds.has(x.id));
-              if (newItems.length === 0) return c;
-              return { ...c, messages: [...c.messages, ...newItems] };
+              const merged = mergeRoomMessages(c.messages, parsedMsgs);
+              if (merged === c.messages) return c;
+              return { ...c, messages: merged };
             }),
           );
         }
-      } catch {
-        // Ignore transient polling errors
+
+        // AC 2: When on the general chat list / invitations screen, also keep rooms & invites updated
+        if (!isChatScreenOpen) {
+          listTickCounter += 1;
+          if (listTickCounter % 2 === 1) {
+            await reloadRooms();
+          }
+        }
+
+        // AC 4: Reset backoff state immediately on successful poll
+        if (consecutiveErrorsRef.current > 0) {
+          consecutiveErrorsRef.current = 0;
+          setConsecutivePollErrors(0);
+          setPollErrorMsg(null);
+        }
+        setLastSyncedAt(formatNowTime());
+      } catch (err) {
+        if (!cancelled) {
+          const nextErrCount = consecutiveErrorsRef.current + 1;
+          consecutiveErrorsRef.current = nextErrCount;
+          setConsecutivePollErrors(nextErrCount);
+          setPollErrorMsg(formatError(err));
+        }
+      } finally {
+        inFlight = false;
+        if (!cancelled) {
+          setIsSyncing(false);
+        }
+        // AC 3: Schedule the next poll ONLY after the current request has completed
+        scheduleNext();
       }
     };
 
     pollMessagesNow.current = poll;
-    poll();
+    void poll();
 
-    const timer = window.setInterval(poll, POLL_INTERVAL_MS);
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      clearScheduledTimer();
     };
-  }, [token, isSessionReady, userId, activeChatId]);
+  }, [token, isSessionReady, userId, activeChatId, isForeground, isOffline, isChatScreenOpen, reloadRooms]);
+
+  const retryConnectionNow = useCallback(async () => {
+    if (simulatedOffline) {
+      setSimulatedOffline(false);
+      return;
+    }
+    await pollMessagesNow.current();
+  }, [simulatedOffline, setSimulatedOffline]);
 
   const archivedChatId = channels.find((c) => c.archived)?.chatid;
 
   useEffect(() => {
     if (screen !== 'archive' || !token || !isSessionReady || archivedChatId === undefined) return;
     const archIdStr = String(archivedChatId);
+    const fromId = highestIdByRoomRef.current.get(archivedChatId) ?? 0;
     chatApi
-      .getMessages(token, archivedChatId, 0)
+      .getMessages(token, archivedChatId, fromId)
       .then((res) => {
-        const parsed = (res.messages ?? []).map((m) =>
+        const rawMsgs = res.messages ?? [];
+        if (rawMsgs.length === 0) return;
+        const newestId = Math.max(fromId, ...rawMsgs.map((m) => Number(m.id)));
+        highestIdByRoomRef.current.set(archivedChatId, newestId);
+        const parsed = rawMsgs.map((m) =>
           parseChatMessage(m, userId, token ?? undefined),
         );
         setChannels((prev) =>
-          prev.map((c) => (c.id === archIdStr ? { ...c, messages: parsed } : c)),
+          prev.map((c) =>
+            c.id === archIdStr ? { ...c, messages: mergeRoomMessages(c.messages, parsed) } : c,
+          ),
         );
       })
       .catch(() => {});
   }, [screen, token, isSessionReady, userId, archivedChatId]);
 
-  // ── Messages & Attachments (postmessage) ──
+  const updateOptimisticStatus = useCallback(
+    (chId: string, tempId: string, status: MsgDeliveryStatus) => {
+      setChannels((prev) =>
+        prev.map((c) => {
+          if (c.id !== chId) return c;
+          return {
+            ...c,
+            messages: c.messages.map((m) =>
+              m.clientTempId === tempId ? { ...m, deliveryStatus: status } : m,
+            ),
+          };
+        }),
+      );
+    },
+    [],
+  );
+
+  const enqueueOutboxMessage = useCallback(
+    async (item: QueuedOutboxItem) => {
+      await putOutboxItem(item);
+      setOutboxQueue((prev) =>
+        [...prev.filter((q) => q.tempId !== item.tempId), item].sort(
+          (a, b) => a.createdAt - b.createdAt,
+        ),
+      );
+    },
+    [],
+  );
+
+  const dequeueOutboxMessage = useCallback(async (tempId: string) => {
+    await removeOutboxItem(tempId);
+    setOutboxQueue((prev) => prev.filter((q) => q.tempId !== tempId));
+  }, []);
+
+  /**
+   * AP 6: Automatically flushes all queued offline messages in FIFO order
+   * once connection is restored, transitioning status icons:
+   * queued (Clock) -> sending (Loader2) -> sent (Check) -> synced (CheckCheck).
+   */
+  const flushOutboxQueue = useCallback(async () => {
+    if (!token || !isSessionReady || isOffline || flushingOutboxRef.current) return;
+    const pending = await loadOutboxQueue(scopeKey);
+    if (pending.length === 0) return;
+
+    flushingOutboxRef.current = true;
+    setFlushingOutbox(true);
+    let sentCount = 0;
+
+    try {
+      for (const item of pending) {
+        if (isSimulatedOffline() || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+          break;
+        }
+        updateOptimisticStatus(item.channelId, item.tempId, 'sending');
+        try {
+          await chatApi.postMessage(token, {
+            chatid: item.chatid,
+            ...item.payload,
+          });
+          await dequeueOutboxMessage(item.tempId);
+          updateOptimisticStatus(item.channelId, item.tempId, 'sent');
+          sentCount += 1;
+        } catch (err) {
+          if (isNetworkOrOfflineError(err)) {
+            updateOptimisticStatus(item.channelId, item.tempId, 'queued');
+            break;
+          } else {
+            await dequeueOutboxMessage(item.tempId);
+            updateOptimisticStatus(item.channelId, item.tempId, 'failed');
+          }
+        }
+      }
+      if (sentCount > 0) {
+        await pollMessagesNow.current();
+        toast(
+          sentCount === 1
+            ? '1 wartende Nachricht aus der Schleife gesendet'
+            : `${sentCount} wartende Nachrichten aus der Schleife gesendet`,
+        );
+      }
+    } finally {
+      flushingOutboxRef.current = false;
+      setFlushingOutbox(false);
+    }
+  }, [
+    token,
+    isSessionReady,
+    isOffline,
+    scopeKey,
+    updateOptimisticStatus,
+    dequeueOutboxMessage,
+    toast,
+  ]);
+
+  // Trigger automatic outbox flush as soon as the app comes back online
+  useEffect(() => {
+    if (isOffline || !token || !isSessionReady || outboxQueue.length === 0) return;
+    const timer = window.setTimeout(() => {
+      void flushOutboxQueue();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [isOffline, token, isSessionReady, outboxQueue.length, flushOutboxQueue]);
+
+  // ── Messages & Attachments (postmessage with Optimistic UI, Offline Queue & Status Icons - AC 5 & AP 6) ──
   const sendMessage = async (chId: string, text: string) => {
     const target = channel(chId) ?? activeChannel;
-    if (!token || !text.trim() || target.archived) return;
+    const cleanText = text.trim();
+    if (!token || !cleanText || target.archived) return;
+
+    const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const timeLabel = formatNowTime();
+    const initialStatus: MsgDeliveryStatus = isOffline ? 'queued' : 'sending';
+
+    const optimisticMsg: Msg = {
+      id: tempId,
+      clientTempId: tempId,
+      from: 'self',
+      senderId: userId,
+      time: timeLabel,
+      text: cleanText,
+      deliveryStatus: initialStatus,
+      rawPayload: { text: cleanText },
+    };
+
+    setChannels((prev) =>
+      prev.map((c) => (c.id === target.id ? { ...c, messages: [...c.messages, optimisticMsg] } : c)),
+    );
+
+    const queueItem: QueuedOutboxItem = {
+      tempId,
+      scopeKey,
+      channelId: target.id,
+      chatid: target.chatid,
+      createdAt: Date.now(),
+      timeLabel,
+      text: cleanText,
+      payload: { text: cleanText },
+    };
+
+    if (isOffline) {
+      await enqueueOutboxMessage(queueItem);
+      return;
+    }
+
     try {
       await chatApi.postMessage(token, {
         chatid: target.chatid,
-        text: text.trim(),
+        text: cleanText,
       });
+      updateOptimisticStatus(target.id, tempId, 'sent');
       await pollMessagesNow.current();
     } catch (e) {
-      toast(formatError(e));
+      if (isNetworkOrOfflineError(e)) {
+        updateOptimisticStatus(target.id, tempId, 'queued');
+        await enqueueOutboxMessage(queueItem);
+      } else {
+        updateOptimisticStatus(target.id, tempId, 'failed');
+        toast(formatError(e));
+      }
     }
   };
 
@@ -461,34 +990,136 @@ export function useChat({
     const target = channel(chId) ?? activeChannel;
     if (!token || target.archived) return;
 
+    const tempId = `temp-file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const timeLabel = formatNowTime();
+    let metaText = '';
+    let photoBase64: string | undefined;
+    let fileBase64: string | undefined;
+    let optimisticFile: FileAtt;
+
     try {
       if (selectedFile) {
         const base64 = await fileToBase64(selectedFile);
         const isImg = selectedFile.type.startsWith('image/');
         const sizeLabel = formatFileSize(selectedFile.size);
-        const metaText = `[ATTACHMENT::${selectedFile.name}::${sizeLabel}::${isImg ? 'img' : 'pdf'}]`;
-
-        await chatApi.postMessage(token, {
-          chatid: target.chatid,
-          text: metaText,
-          photo: isImg ? base64 : undefined,
-          file: !isImg ? base64 : undefined,
-        });
+        metaText = `[ATTACHMENT::${selectedFile.name}::${sizeLabel}::${isImg ? 'img' : 'pdf'}]`;
+        photoBase64 = isImg ? base64 : undefined;
+        fileBase64 = !isImg ? base64 : undefined;
+        optimisticFile = {
+          name: selectedFile.name,
+          size: sizeLabel,
+          kind: isImg ? 'img' : 'pdf',
+          url: base64,
+        };
       } else {
         const n = target.messages.filter((m) => m.file && m.from === 'self').length + 1;
         const fname = `Notizen_${n}.pdf`;
         const fsize = `${120 + n * 37} KB`;
-        const metaText = `[ATTACHMENT::${fname}::${fsize}::pdf]`;
-        await chatApi.postMessage(token, {
-          chatid: target.chatid,
-          text: metaText,
-          file: 'data:application/pdf;base64,JVBERi0xLjQKJcfs...',
-        });
+        metaText = `[ATTACHMENT::${fname}::${fsize}::pdf]`;
+        fileBase64 = 'data:application/pdf;base64,JVBERi0xLjQKJcfs...';
+        optimisticFile = { name: fname, size: fsize, kind: 'pdf' };
       }
+
+      const initialStatus: MsgDeliveryStatus = isOffline ? 'queued' : 'sending';
+      const payload = { text: metaText, photo: photoBase64, file: fileBase64 };
+      const optimisticMsg: Msg = {
+        id: tempId,
+        clientTempId: tempId,
+        from: 'self',
+        senderId: userId,
+        time: timeLabel,
+        file: optimisticFile,
+        deliveryStatus: initialStatus,
+        rawPayload: payload,
+      };
+
+      setChannels((prev) =>
+        prev.map((c) =>
+          c.id === target.id ? { ...c, messages: [...c.messages, optimisticMsg] } : c,
+        ),
+      );
+
+      const queueItem: QueuedOutboxItem = {
+        tempId,
+        scopeKey,
+        channelId: target.id,
+        chatid: target.chatid,
+        createdAt: Date.now(),
+        timeLabel,
+        file: optimisticFile,
+        payload,
+      };
+
+      if (isOffline) {
+        await enqueueOutboxMessage(queueItem);
+        toast('Offline: Datei in Warteschleife gelegt');
+        return;
+      }
+
+      await chatApi.postMessage(token, {
+        chatid: target.chatid,
+        ...payload,
+      });
+      updateOptimisticStatus(target.id, tempId, 'sent');
       await pollMessagesNow.current();
       toast('Datei hochgeladen');
     } catch (e) {
-      toast(formatError(e));
+      if (isNetworkOrOfflineError(e) && metaText) {
+        updateOptimisticStatus(target.id, tempId, 'queued');
+        await enqueueOutboxMessage({
+          tempId,
+          scopeKey,
+          channelId: target.id,
+          chatid: target.chatid,
+          createdAt: Date.now(),
+          timeLabel,
+          file: optimisticFile!,
+          payload: { text: metaText, photo: photoBase64, file: fileBase64 },
+        });
+      } else {
+        updateOptimisticStatus(target.id, tempId, 'failed');
+        toast(formatError(e));
+      }
+    }
+  };
+
+  const retryMessage = async (chId: string, msgId: string) => {
+    const target = channel(chId) ?? activeChannel;
+    const msg = target.messages.find((m) => m.id === msgId || m.clientTempId === msgId);
+    if (!token || !msg || !msg.clientTempId || !msg.rawPayload) return;
+
+    if (isOffline) {
+      updateOptimisticStatus(target.id, msg.clientTempId, 'queued');
+      await enqueueOutboxMessage({
+        tempId: msg.clientTempId,
+        scopeKey,
+        channelId: target.id,
+        chatid: target.chatid,
+        createdAt: Date.now(),
+        timeLabel: msg.time,
+        text: msg.text,
+        file: msg.file,
+        payload: msg.rawPayload,
+      });
+      return;
+    }
+
+    updateOptimisticStatus(target.id, msg.clientTempId, 'sending');
+    try {
+      await chatApi.postMessage(token, {
+        chatid: target.chatid,
+        ...msg.rawPayload,
+      });
+      await dequeueOutboxMessage(msg.clientTempId);
+      updateOptimisticStatus(target.id, msg.clientTempId, 'sent');
+      await pollMessagesNow.current();
+    } catch (e) {
+      if (isNetworkOrOfflineError(e)) {
+        updateOptimisticStatus(target.id, msg.clientTempId, 'queued');
+      } else {
+        updateOptimisticStatus(target.id, msg.clientTempId, 'failed');
+        toast(formatError(e));
+      }
     }
   };
 
@@ -1007,6 +1638,10 @@ export function useChat({
     loadingRooms,
     reloadRooms,
     resetServerStateForMode,
+    wipeLocalCacheOnLogout,
+    drafts,
+    getDraft,
+    setDraft,
     channel,
     moduleOf,
     activeChannel,
@@ -1023,6 +1658,10 @@ export function useChat({
     joinRoomById,
     sendMessage,
     attachFile,
+    retryMessage,
+    outboxQueue,
+    flushingOutbox,
+    flushOutboxQueue,
     inviteState,
     sendInvite,
     withdrawInvite,
@@ -1033,5 +1672,20 @@ export function useChat({
     setNotifs,
     markAllRead,
     openNotif,
+    // Adaptive polling & connection resilience state (AC 2, AC 4)
+    isForeground,
+    isOffline,
+    simulatedOffline,
+    setSimulatedOffline,
+    toggleSimulatedOffline,
+    consecutivePollErrors,
+    pollErrorMsg,
+    nextRetryDelayMs,
+    hasConnectionOutage,
+    retryConnectionNow,
+    isSyncing,
+    lastSyncedAt,
+    pollingMode,
+    currentPollIntervalMs,
   };
 }

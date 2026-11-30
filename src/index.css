@@ -105,6 +105,84 @@ button:not(:disabled), [role='button'] { cursor: pointer; }
   padding: 4px 26px 0 34px; font-size: 15px; font-weight: 600; color: var(--g900); background: var(--bg);
 }
 .sbar-icons { display: flex; gap: 5px; align-items: center; }
+.sbar-wifi-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  padding: 2px 5px;
+  border-radius: 9999px;
+  font-size: 10px;
+  font-weight: 700;
+  transition: all 0.15s ease;
+}
+.sbar-wifi-btn:hover {
+  background: rgba(0, 0, 0, 0.08);
+}
+.chat-status-bar .sbar-wifi-btn:hover {
+  background: rgba(255, 255, 255, 0.15);
+}
+.sbar-wifi-btn.offline {
+  background: var(--red);
+  color: #fff;
+  padding: 2px 7px;
+}
+
+/* AC 4: Connection outage & backoff banner */
+.connection-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  background: var(--warn-bg);
+  color: var(--warn);
+  border-bottom: 1.5px solid rgba(180, 83, 9, 0.28);
+  font-size: 11.5px;
+  flex-shrink: 0;
+  animation: enterFade 0.2s ease-out;
+}
+.connection-banner.syncing {
+  background: var(--success-bg);
+  color: var(--success);
+  border-bottom-color: rgba(5, 150, 105, 0.28);
+}
+.connection-banner-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.3;
+}
+.connection-banner-text strong {
+  font-size: 12px;
+  font-weight: 700;
+}
+.connection-banner-text span {
+  font-size: 11px;
+  opacity: 0.92;
+}
+.connection-banner-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--warn);
+  color: #fff;
+  border: none;
+  border-radius: 9999px;
+  padding: 5px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+.connection-banner-btn:hover:not(:disabled) {
+  transform: scale(1.03);
+}
+.connection-banner-btn:disabled {
+  opacity: 0.6;
+}
 
 /* ── Headers ── */
 .main-header {
@@ -136,6 +214,38 @@ button:not(:disabled), [role='button'] { cursor: pointer; }
 .sub-header.chat-header { border-bottom-color: var(--navy-line); }
 .chat-header .title, .chat-header .icon-btn { color: #fff; }
 .chat-header .sub { color: #c8d9e7; }
+.chat-sub-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+.sync-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 9999px;
+  line-height: 1.3;
+  flex-shrink: 0;
+}
+.sync-pill.live {
+  background: rgba(16, 185, 129, 0.22);
+  color: #6ee7b7;
+  border: 1px solid rgba(52, 211, 153, 0.35);
+}
+.sync-pill.paused {
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--g300);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+}
+.sync-pill.warn {
+  background: rgba(245, 158, 11, 0.25);
+  color: #fde68a;
+  border: 1px solid rgba(251, 191, 36, 0.45);
+}
 .chat-header .icon-btn:hover { background: rgba(255, 255, 255, 0.12); }
 .chat-header .icon-btn:focus-visible { outline-color: #fff; }
 .text-btn { border: none; background: none; font-size: 14px; font-weight: 600; color: var(--navy); padding: 6px 6px; flex-shrink: 0; }
@@ -300,8 +410,45 @@ button:not(:disabled), [role='button'] { cursor: pointer; }
   display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 18px 8px 24px; border: none; background: none;
   color: var(--g300); font-size: 15px; font-weight: 500; text-align: left; cursor: pointer; transition: background 0.15s, color 0.15s;
 }
-.tree-item .channel-name,
-.tree-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree-item .channel-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tree-badges-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.tree-queue-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.26);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  padding: 1px 6px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+}
+.tree-draft-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #fecdd3;
+  background: rgba(227, 0, 57, 0.28);
+  border: 1px solid rgba(251, 113, 133, 0.45);
+  padding: 1px 6px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+}
 .tree-item:hover { background: rgba(255, 255, 255, 0.06); color: #fff; }
 .tree-item.active { background: var(--navy-row); color: #fff; font-weight: 600; }
 .tree-item.muted { color: var(--g400); }
@@ -445,6 +592,60 @@ button:not(:disabled), [role='button'] { cursor: pointer; }
 .msg.other { align-self: flex-start; align-items: flex-start; }
 @keyframes msgIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .msg-meta { font-size: 11px; color: var(--chat-muted); display: flex; align-items: center; gap: 5px; }
+/* Messenger delivery status icons (Lucide) */
+.msg-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  transition: color 0.15s ease, opacity 0.15s ease;
+}
+.msg-status.sending {
+  color: var(--chat-muted);
+}
+.msg-status.queued {
+  color: var(--warn);
+  background: var(--warn-bg);
+  border: 1px solid rgba(180, 83, 9, 0.25);
+  padding: 1px 6px;
+  border-radius: 9999px;
+}
+.msg-status.sent {
+  color: var(--chat-muted);
+}
+.msg-status.synced {
+  color: var(--navy);
+}
+.msg-status.failed {
+  color: var(--red);
+  background: var(--red-10);
+  border: 1px solid rgba(227, 0, 57, 0.3);
+  padding: 2px 7px;
+  border-radius: 9999px;
+  cursor: pointer;
+  font-family: var(--font);
+}
+.msg-status.failed:hover {
+  background: var(--red);
+  color: #fff;
+}
+.msg.self.status-sending .msg-bubble,
+.msg.self.status-queued .msg-bubble {
+  opacity: 0.86;
+}
+.msg.self.status-failed .msg-bubble {
+  background: #4b1d2a;
+  border: 1.5px solid var(--red);
+}
+.spin-icon {
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
 /* Issue #21: dezenteres Dozent-Badge – helle Rot-Tönung statt Vollfläche, dünner Rand.
    Textfarbe #b8002e erreicht auf --red-10 ca. 5.8:1 Kontrast (WCAG AA). */
 .badge-dozent { background: var(--red-10); color: #b8002e; border: 1px solid rgba(227, 0, 57, 0.25); font-size: 9px; font-weight: 600; padding: 0 6px; border-radius: 9999px; text-transform: uppercase; letter-spacing: 0.3px; line-height: 14px; }

@@ -218,6 +218,7 @@ export function Settings() {
     userId,
     deleteAccount,
   } = useAuthContext();
+  const { simulatedOffline, setSimulatedOffline } = useServerState();
   const [deleting, setDeleting] = useState(false);
   const [tokenVisible, setTokenVisible] = useState(false);
 
@@ -316,6 +317,19 @@ export function Settings() {
           <span className="s-val">
             {serverModeLabel} <Chev />
           </span>
+        </div>
+        <div className="setting-row">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+            <span className="s-label">Offline-Modus simulieren</span>
+            <span style={{ fontSize: 11, color: 'var(--g500)' }}>
+              Trennt Server-Verbindung zum Testen von Backoff & Warteschleife
+            </span>
+          </div>
+          <Toggle
+            on={simulatedOffline}
+            onChange={setSimulatedOffline}
+            label="Offline-Modus simulieren"
+          />
         </div>
         {serverMode === 'live' && (
           <div
