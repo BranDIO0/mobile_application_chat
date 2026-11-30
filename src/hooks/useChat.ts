@@ -20,27 +20,38 @@ import type { ChatRoom, UserProfile } from '../types';
 import { fileToBase64 } from '../utils/fileToBase64';
 import {
   buildStorageScopeKey,
+  getCachedMediaBlob,
+  getMediaCacheKey,
+  getMediaCacheStats,
+  listCachedMediaKeys,
   loadCachedChatSnapshot,
   loadLastActiveChannelId,
   loadOutboxQueue,
+  loadPinOverrides,
   loadStoredDrafts,
+  pruneOldMediaCache,
+  putCachedMediaBlob,
   putOutboxItem,
   removeOutboxItem,
   saveCachedChatSnapshot,
   saveLastActiveChannelId,
+  savePinOverrides,
   saveStoredDrafts,
   wipeAllLocalChatStorage,
+  type MediaCacheStats,
   type QueuedOutboxItem,
 } from '../utils/chatStorage';
 import {
   buildCustomGroupRoomName,
   buildModuleMainRoomName,
+  buildPinToggleCommand,
   buildSubgroupRoomName,
   formatFileSize,
   isRoomJoinedByUser,
   parseChatInvite,
   parseChatMessage,
   parseChatRoom,
+  parsePinToggleCommand,
   sanitizeServerToken,
   syncModulesWithServerRooms,
 } from '../utils/roomParser';
@@ -88,14 +99,20 @@ function isNetworkOrOfflineError(err: unknown): boolean {
 }
 
 /**
- * AC 5: Merges incoming server messages with existing room messages without duplicates,
- * replacing optimistic local self-messages (`temp-...`) with their confirmed server message.
+ * AC 5 & Important Pin Sync: Merges incoming server messages with existing room messages without duplicates,
+ * replacing optimistic local self-messages (`temp-...`) with their confirmed server message
+ * and applying room-wide `[PIN_TOGGLE::<id>::1|0]` commands.
  */
-export function mergeRoomMessages(existing: Msg[], incomingServerMsgs: Msg[]): Msg[] {
-  if (incomingServerMsgs.length === 0) return existing;
+export function mergeRoomMessages(
+  existing: Msg[],
+  incomingServerMsgs: Msg[],
+  roomPinOverrides?: Record<string, boolean>,
+): Msg[] {
+  if (incomingServerMsgs.length === 0 && !roomPinOverrides) return existing;
 
   const remainingOptimistic = existing.filter((m) => Boolean(m.clientTempId));
   const confirmedById = new Map<string, Msg>();
+  const toggleCommands: Array<{ targetMsgId: string; important: boolean }> = [];
 
   for (const m of existing) {
     if (!m.clientTempId) {
@@ -105,11 +122,26 @@ export function mergeRoomMessages(existing: Msg[], incomingServerMsgs: Msg[]): M
 
   let changed = false;
   for (const serverMsg of incomingServerMsgs) {
-    if (!confirmedById.has(serverMsg.id)) {
+    const pinCmd = parsePinToggleCommand(serverMsg.text);
+    if (pinCmd) {
+      toggleCommands.push(pinCmd);
+      continue;
+    }
+
+    const prevMsg = confirmedById.get(serverMsg.id);
+    if (!prevMsg) {
       changed = true;
     }
+    const effectiveImportant =
+      roomPinOverrides && serverMsg.id in roomPinOverrides
+        ? roomPinOverrides[serverMsg.id]!
+        : prevMsg
+          ? prevMsg.important
+          : serverMsg.important;
+
     confirmedById.set(serverMsg.id, {
       ...serverMsg,
+      important: effectiveImportant,
       deliveryStatus: serverMsg.from === 'self' ? 'synced' : undefined,
     });
 
@@ -124,6 +156,24 @@ export function mergeRoomMessages(existing: Msg[], incomingServerMsgs: Msg[]): M
       );
       if (matchIdx !== -1) {
         remainingOptimistic.splice(matchIdx, 1);
+        changed = true;
+      }
+    }
+  }
+
+  for (const cmd of toggleCommands) {
+    const target = confirmedById.get(cmd.targetMsgId);
+    if (target && target.important !== cmd.important) {
+      confirmedById.set(cmd.targetMsgId, { ...target, important: cmd.important });
+      changed = true;
+    }
+  }
+
+  if (roomPinOverrides) {
+    for (const [msgId, isImp] of Object.entries(roomPinOverrides)) {
+      const target = confirmedById.get(msgId);
+      if (target && target.important !== isImp) {
+        confirmedById.set(msgId, { ...target, important: isImp });
         changed = true;
       }
     }
@@ -312,10 +362,76 @@ export function useChat({
 
   // Key-Value room drafts (unsent message text per channelId)
   const [drafts, setDrafts] = useState<Record<string, string>>(() => loadStoredDrafts());
+  // Room-wide pin/important overrides so any user can pin or unpin any message
+  const pinOverridesRef = useRef<Record<string, Record<string, boolean>>>(loadPinOverrides());
   // IndexedDB Outbox Queue for offline messages (AP 6)
   const [outboxQueue, setOutboxQueue] = useState<QueuedOutboxItem[]>([]);
   const [flushingOutbox, setFlushingOutbox] = useState<boolean>(false);
   const flushingOutboxRef = useRef<boolean>(false);
+
+  // On-demand media cache stats & keys (AC 4 + LRU/TTL hygiene)
+  const [mediaCacheStats, setMediaCacheStats] = useState<MediaCacheStats>({
+    count: 0,
+    totalBytes: 0,
+    maxItems: 25,
+    maxBytes: 15 * 1024 * 1024,
+  });
+  const [cachedMediaKeys, setCachedMediaKeys] = useState<Set<string>>(() => new Set());
+
+  const refreshMediaCacheInfo = useCallback(async () => {
+    const [stats, keys] = await Promise.all([getMediaCacheStats(), listCachedMediaKeys()]);
+    setMediaCacheStats(stats);
+    setCachedMediaKeys(keys);
+  }, []);
+
+  // Automatically prune expired (>14d) or excess (>25 items / >15MB) media blobs on startup
+  useEffect(() => {
+    void pruneOldMediaCache().then(() => refreshMediaCacheInfo());
+  }, [refreshMediaCacheInfo]);
+
+  const cacheMediaOnDemand = useCallback(
+    async (file: FileAtt, channelId: string, dataUrl: string) => {
+      const key = getMediaCacheKey(file, channelId);
+      await putCachedMediaBlob(key, file.name, file.kind, dataUrl);
+      await refreshMediaCacheInfo();
+    },
+    [refreshMediaCacheInfo],
+  );
+
+  const loadMediaFromCache = useCallback(
+    async (file: FileAtt, channelId: string): Promise<string | null> => {
+      const key = getMediaCacheKey(file, channelId);
+      const entry = await getCachedMediaBlob(key);
+      if (entry) {
+        await refreshMediaCacheInfo();
+        return entry.dataUrl;
+      }
+      return null;
+    },
+    [refreshMediaCacheInfo],
+  );
+
+  const isMediaCachedLocally = useCallback(
+    (file: FileAtt, channelId: string): boolean => {
+      const key = getMediaCacheKey(file, channelId);
+      return cachedMediaKeys.has(key);
+    },
+    [cachedMediaKeys],
+  );
+
+  const clearOldMediaCache = useCallback(
+    async (keepMaxItems = 0) => {
+      const evicted = await pruneOldMediaCache(keepMaxItems);
+      await refreshMediaCacheInfo();
+      toast(
+        evicted > 0
+          ? `${evicted} ältere Mediendatei(en) aus lokalem Speicher entfernt`
+          : 'Lokaler Medien-Speicher ist bereits aufgeräumt',
+      );
+      return evicted;
+    },
+    [refreshMediaCacheInfo, toast],
+  );
 
   const setDraft = useCallback((channelId: string, text: string) => {
     setDrafts((prev) => {
@@ -740,10 +856,20 @@ export function useChat({
           const parsedMsgs = rawMsgs.map((m) =>
             parseChatMessage(m, userId, token ?? undefined),
           );
+          for (const parsed of parsedMsgs) {
+            const cmd = parsePinToggleCommand(parsed.text);
+            if (cmd) {
+              const roomMap = { ...(pinOverridesRef.current[targetIdStr] ?? {}) };
+              roomMap[cmd.targetMsgId] = cmd.important;
+              pinOverridesRef.current = { ...pinOverridesRef.current, [targetIdStr]: roomMap };
+              savePinOverrides(pinOverridesRef.current);
+            }
+          }
+          const roomOverrides = pinOverridesRef.current[targetIdStr];
           setChannels((prev) =>
             prev.map((c) => {
               if (c.id !== targetIdStr) return c;
-              const merged = mergeRoomMessages(c.messages, parsedMsgs);
+              const merged = mergeRoomMessages(c.messages, parsedMsgs, roomOverrides);
               if (merged === c.messages) return c;
               return { ...c, messages: merged };
             }),
@@ -928,7 +1054,7 @@ export function useChat({
   }, [isOffline, token, isSessionReady, outboxQueue.length, flushOutboxQueue]);
 
   // ── Messages & Attachments (postmessage with Optimistic UI, Offline Queue & Status Icons - AC 5 & AP 6) ──
-  const sendMessage = async (chId: string, text: string) => {
+  const sendMessage = async (chId: string, text: string, important = false) => {
     const target = channel(chId) ?? activeChannel;
     const cleanText = text.trim();
     if (!token || !cleanText || target.archived) return;
@@ -944,8 +1070,9 @@ export function useChat({
       senderId: userId,
       time: timeLabel,
       text: cleanText,
+      important,
       deliveryStatus: initialStatus,
-      rawPayload: { text: cleanText },
+      rawPayload: { text: cleanText, important },
     };
 
     setChannels((prev) =>
@@ -960,7 +1087,7 @@ export function useChat({
       createdAt: Date.now(),
       timeLabel,
       text: cleanText,
-      payload: { text: cleanText },
+      payload: { text: cleanText, important },
     };
 
     if (isOffline) {
@@ -972,6 +1099,7 @@ export function useChat({
       await chatApi.postMessage(token, {
         chatid: target.chatid,
         text: cleanText,
+        important,
       });
       updateOptimisticStatus(target.id, tempId, 'sent');
       await pollMessagesNow.current();
@@ -986,12 +1114,59 @@ export function useChat({
     }
   };
 
-  const attachFile = async (chId: string, selectedFile?: File) => {
+  /**
+   * AC 1 & AC 4: Allows any person in the room to mark a message as "Wichtig" or remove
+   * the mark. Updates immediately in local state & IndexedDB and broadcasts a lightweight
+   * pin toggle command to keep all room participants synchronized.
+   */
+  const toggleMessageImportant = async (chId: string, msgId: string, forceState?: boolean) => {
+    const target = channel(chId) ?? activeChannel;
+    const msg = target.messages.find((m) => m.id === msgId);
+    if (!msg) return;
+
+    const nextImportant = forceState !== undefined ? forceState : !msg.important;
+    const roomMap = { ...(pinOverridesRef.current[target.id] ?? {}) };
+    roomMap[msgId] = nextImportant;
+    pinOverridesRef.current = { ...pinOverridesRef.current, [target.id]: roomMap };
+    savePinOverrides(pinOverridesRef.current);
+
+    setChannels((prev) =>
+      prev.map((c) => {
+        if (c.id !== target.id) return c;
+        return {
+          ...c,
+          messages: c.messages.map((m) =>
+            m.id === msgId ? { ...m, important: nextImportant } : m,
+          ),
+        };
+      }),
+    );
+
+    toast(
+      nextImportant
+        ? 'Nachricht als „Wichtig“ angepinnt'
+        : 'Wichtig-Markierung entfernt',
+    );
+
+    // Broadcast room-wide toggle for confirmed server messages on non-archived rooms
+    if (token && !target.archived && !msg.clientTempId && !isOffline) {
+      const cmdText = buildPinToggleCommand(msgId, nextImportant);
+      await chatApi
+        .postMessage(token, {
+          chatid: target.chatid,
+          text: cmdText,
+        })
+        .catch(() => {});
+    }
+  };
+
+  const attachFile = async (chId: string, selectedFile?: File, captionText?: string) => {
     const target = channel(chId) ?? activeChannel;
     if (!token || target.archived) return;
 
     const tempId = `temp-file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const timeLabel = formatNowTime();
+    const cleanCaption = captionText?.trim() || undefined;
     let metaText = '';
     let photoBase64: string | undefined;
     let fileBase64: string | undefined;
@@ -1002,7 +1177,8 @@ export function useChat({
         const base64 = await fileToBase64(selectedFile);
         const isImg = selectedFile.type.startsWith('image/');
         const sizeLabel = formatFileSize(selectedFile.size);
-        metaText = `[ATTACHMENT::${selectedFile.name}::${sizeLabel}::${isImg ? 'img' : 'pdf'}]`;
+        const header = `[ATTACHMENT::${selectedFile.name}::${sizeLabel}::${isImg ? 'img' : 'pdf'}]`;
+        metaText = cleanCaption ? `${header} ${cleanCaption}` : header;
         photoBase64 = isImg ? base64 : undefined;
         fileBase64 = !isImg ? base64 : undefined;
         optimisticFile = {
@@ -1011,11 +1187,14 @@ export function useChat({
           kind: isImg ? 'img' : 'pdf',
           url: base64,
         };
+        // Cache self-uploaded media directly in the LRU media_blobs store
+        await cacheMediaOnDemand(optimisticFile, target.id, base64);
       } else {
         const n = target.messages.filter((m) => m.file && m.from === 'self').length + 1;
         const fname = `Notizen_${n}.pdf`;
         const fsize = `${120 + n * 37} KB`;
-        metaText = `[ATTACHMENT::${fname}::${fsize}::pdf]`;
+        const header = `[ATTACHMENT::${fname}::${fsize}::pdf]`;
+        metaText = cleanCaption ? `${header} ${cleanCaption}` : header;
         fileBase64 = 'data:application/pdf;base64,JVBERi0xLjQKJcfs...';
         optimisticFile = { name: fname, size: fsize, kind: 'pdf' };
       }
@@ -1028,6 +1207,7 @@ export function useChat({
         from: 'self',
         senderId: userId,
         time: timeLabel,
+        text: cleanCaption,
         file: optimisticFile,
         deliveryStatus: initialStatus,
         rawPayload: payload,
@@ -1046,6 +1226,7 @@ export function useChat({
         chatid: target.chatid,
         createdAt: Date.now(),
         timeLabel,
+        text: cleanCaption,
         file: optimisticFile,
         payload,
       };
@@ -1657,11 +1838,19 @@ export function useChat({
     openModuleMain,
     joinRoomById,
     sendMessage,
+    toggleMessageImportant,
     attachFile,
     retryMessage,
     outboxQueue,
     flushingOutbox,
     flushOutboxQueue,
+    mediaCacheStats,
+    cachedMediaKeys,
+    cacheMediaOnDemand,
+    loadMediaFromCache,
+    isMediaCachedLocally,
+    clearOldMediaCache,
+    refreshMediaCacheInfo,
     inviteState,
     sendInvite,
     withdrawInvite,

@@ -1,11 +1,14 @@
-import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
   AlertCircle,
   BatteryFull,
   Bell,
+  Camera,
   Check,
   CheckCheck,
+  ChevronDown,
   ChevronLeft,
+  ChevronUp,
   Clock,
   FileText,
   Image,
@@ -14,6 +17,8 @@ import {
   Mail,
   MessagesCircle,
   Paperclip,
+  Pin,
+  PinOff,
   RotateCcw,
   SendHorizontal,
   Signal,
@@ -22,6 +27,8 @@ import {
 } from 'lucide-react';
 import type { Channel, Msg, ScreenId } from '../data/catalog';
 import { useAuthContext, useServerState, useUI } from '../context/AppContext';
+import { formatFileSize } from '../utils/roomParser';
+import { CameraModal, type CapturedPhoto } from './CameraModal';
 
 export const LOGO_SRC = '/assets/hey-logo.png';
 
@@ -311,15 +318,166 @@ function MessageStatusBadge({
   }
 }
 
+const LONG_PRESS_MS = 450;
+
+function jumpToChatMessage(msgId: string) {
+  const el = document.getElementById(`msg-${msgId}`);
+  if (!el) return;
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  el.classList.remove('jump-highlight');
+  // Force reflow so repeated clicks re-trigger the highlight animation
+  void el.offsetWidth;
+  el.classList.add('jump-highlight');
+  window.setTimeout(() => {
+    el.classList.remove('jump-highlight');
+  }, 1500);
+}
+
+/**
+ * AC 3 & AC 4: Compact pinned important messages bar below the chat header.
+ * Clicking jumps to the message or expands the full list of important messages in the room,
+ * allowing any user in the room to unpin/remove important messages.
+ */
+export function PinnedMessagesBar({ channel }: { channel: Channel }) {
+  const { toggleMessageImportant } = useServerState();
+  const [expanded, setExpanded] = useState(false);
+
+  const importantMsgs = channel.messages.filter((m) => Boolean(m.important));
+  if (importantMsgs.length === 0) return null;
+
+  const latest = importantMsgs[importantMsgs.length - 1]!;
+  const latestSender = latest.from === 'self' ? 'Du' : latest.from;
+  const latestSummary = latest.text || (latest.file ? `📎 ${latest.file.name}` : 'Wichtige Nachricht');
+
+  return (
+    <div className="pinned-bar-wrap">
+      <div className="pinned-bar-row">
+        <button
+          type="button"
+          className="pinned-bar-main"
+          onClick={() => {
+            if (importantMsgs.length === 1) {
+              jumpToChatMessage(latest.id);
+            } else {
+              setExpanded((v) => !v);
+            }
+          }}
+          title={
+            importantMsgs.length === 1
+              ? 'Zur wichtigen Nachricht springen'
+              : 'Alle wichtigen Nachrichten anzeigen'
+          }
+        >
+          <span className="pinned-bar-icon">
+            <Pin size={14} strokeWidth={2.5} />
+          </span>
+          <span className="pinned-bar-content">
+            <span className="pinned-bar-title">
+              Wichtige Nachricht{importantMsgs.length > 1 ? `en (${importantMsgs.length})` : ''} ·{' '}
+              {latestSender}
+            </span>
+            <span className="pinned-bar-preview">{latestSummary}</span>
+          </span>
+        </button>
+
+        {importantMsgs.length > 1 ? (
+          <button
+            type="button"
+            className="pinned-bar-toggle-btn"
+            onClick={() => setExpanded((v) => !v)}
+            aria-expanded={expanded}
+            aria-label={expanded ? 'Liste einklappen' : 'Alle wichtigen Nachrichten anzeigen'}
+          >
+            <span>{expanded ? 'Schließen' : `Alle (${importantMsgs.length})`}</span>
+            {expanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+          </button>
+        ) : (
+          !channel.archived && (
+            <button
+              type="button"
+              className="pinned-bar-unpin-btn"
+              title="Wichtig-Markierung entfernen"
+              aria-label="Wichtig-Markierung entfernen"
+              onClick={() => void toggleMessageImportant(channel.id, latest.id, false)}
+            >
+              <PinOff size={14} strokeWidth={2.3} />
+            </button>
+          )
+        )}
+      </div>
+
+      {expanded && (
+        <div className="pinned-list-dropdown" role="region" aria-label="Alle wichtigen Nachrichten">
+          {[...importantMsgs].reverse().map((m) => {
+            const sender = m.from === 'self' ? 'Du' : m.from;
+            const summary = m.text || (m.file ? `📎 ${m.file.name}` : 'Wichtige Nachricht');
+            return (
+              <div key={m.id} className="pinned-list-item">
+                <button
+                  type="button"
+                  className="pinned-list-jump"
+                  onClick={() => {
+                    setExpanded(false);
+                    jumpToChatMessage(m.id);
+                  }}
+                >
+                  <div className="pinned-list-meta">
+                    <strong>{sender}</strong>
+                    <span>· {m.time}</span>
+                  </div>
+                  <div className="pinned-list-text">{summary}</div>
+                </button>
+                {!channel.archived && (
+                  <button
+                    type="button"
+                    className="pinned-list-remove"
+                    title="Aus wichtigen Nachrichten entfernen"
+                    aria-label={`Wichtige Nachricht von ${sender} entfernen`}
+                    onClick={() => void toggleMessageImportant(channel.id, m.id, false)}
+                  >
+                    <PinOff size={14} strokeWidth={2.3} />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ChatArea({ channel, dateLabel = 'Heute' }: { channel: Channel; dateLabel?: string }) {
   const { openFile, typing } = useUI();
-  const { retryMessage } = useServerState();
+  const { retryMessage, toggleMessageImportant } = useServerState();
   const ref = useRef<HTMLDivElement>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressTriggeredRef = useRef<boolean>(false);
+  const [actionMsgId, setActionMsgId] = useState<string | null>(null);
   const isTyping = typing === channel.id;
 
   useEffect(() => {
     ref.current?.scrollTo({ top: ref.current.scrollHeight, behavior: 'smooth' });
   }, [channel.messages.length, channel.id, isTyping]);
+
+  const clearLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
+  const startLongPress = (msgId: string) => {
+    if (channel.archived) return;
+    clearLongPress();
+    longPressTriggeredRef.current = false;
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTriggeredRef.current = true;
+      setActionMsgId((prev) => (prev === msgId ? null : msgId));
+    }, LONG_PRESS_MS);
+  };
+
+  useEffect(() => () => clearLongPress(), []);
 
   return (
     <div
@@ -329,6 +487,9 @@ export function ChatArea({ channel, dateLabel = 'Heute' }: { channel: Channel; d
       aria-live="polite"
       aria-label={`Nachrichten in ${channel.name}`}
       style={channel.archived ? { background: '#f9fafb' } : undefined}
+      onClick={() => {
+        if (actionMsgId) setActionMsgId(null);
+      }}
     >
       {channel.messages.length === 0 ? (
         <div className="empty-chat">
@@ -344,10 +505,34 @@ export function ChatArea({ channel, dateLabel = 'Heute' }: { channel: Channel; d
       {channel.messages.map((m) => {
         const self = m.from === 'self';
         const statusCls = self && m.deliveryStatus ? ` status-${m.deliveryStatus}` : '';
+        const impCls = m.important ? ' is-important' : '';
+        const isActionOpen = actionMsgId === m.id;
+
         return (
-          <div key={m.id} className={`msg ${self ? 'self' : 'other'}${statusCls}`}>
+          <div
+            key={m.id}
+            id={`msg-${m.id}`}
+            className={`msg ${self ? 'self' : 'other'}${statusCls}${impCls}`}
+            onPointerDown={() => startLongPress(m.id)}
+            onPointerUp={clearLongPress}
+            onPointerLeave={clearLongPress}
+            onPointerCancel={clearLongPress}
+            onContextMenu={(e) => {
+              if (channel.archived) return;
+              e.preventDefault();
+              clearLongPress();
+              setActionMsgId((prev) => (prev === m.id ? null : m.id));
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="msg-meta">
               {m.dozent && <span className="badge-dozent">Dozent</span>}
+              {m.important && (
+                <span className="badge-important" title="Als wichtig markierte Nachricht">
+                  <Pin size={10} strokeWidth={2.6} />
+                  <span>Wichtig</span>
+                </span>
+              )}
               <span>
                 {self ? 'Du' : m.from} · {m.time}
               </span>
@@ -355,11 +540,28 @@ export function ChatArea({ channel, dateLabel = 'Heute' }: { channel: Channel; d
                 <MessageStatusBadge msg={m} channelId={channel.id} onRetry={retryMessage} />
               )}
             </div>
-            {m.text && <div className="msg-bubble">{m.text}</div>}
+            {m.text && (
+              <div
+                className="msg-bubble"
+                title={
+                  channel.archived
+                    ? undefined
+                    : 'Gedrückt halten (oder Rechtsklick), um als „Wichtig“ zu markieren'
+                }
+              >
+                {m.text}
+              </div>
+            )}
             {m.file && (
               <button
                 className="msg-file"
-                onClick={() => openFile(m.file!, self ? 'dir' : m.from, channel.id)}
+                onClick={() => {
+                  if (longPressTriggeredRef.current) {
+                    longPressTriggeredRef.current = false;
+                    return;
+                  }
+                  openFile(m.file!, self ? 'dir' : m.from, channel.id);
+                }}
               >
                 <span className="msg-file-icon">
                   {m.file.kind === 'img' ? <Image size={18} /> : <FileText size={18} />}
@@ -372,6 +574,31 @@ export function ChatArea({ channel, dateLabel = 'Heute' }: { channel: Channel; d
                   </span>
                 </span>
               </button>
+            )}
+            {isActionOpen && !channel.archived && (
+              <div className="msg-longpress-popover" role="menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={`msg-pin-action-btn${m.important ? ' unpin' : ''}`}
+                  onClick={() => {
+                    void toggleMessageImportant(channel.id, m.id);
+                    setActionMsgId(null);
+                  }}
+                >
+                  {m.important ? (
+                    <>
+                      <PinOff size={14} strokeWidth={2.4} />
+                      <span>Wichtig-Markierung entfernen</span>
+                    </>
+                  ) : (
+                    <>
+                      <Pin size={14} strokeWidth={2.4} />
+                      <span>Als „Wichtig“ markieren</span>
+                    </>
+                  )}
+                </button>
+              </div>
             )}
           </div>
         );
@@ -392,11 +619,17 @@ export function ChatArea({ channel, dateLabel = 'Heute' }: { channel: Channel; d
 export function InputBar({ channel }: { channel: Channel }) {
   const { sendMessage, attachFile, getDraft, setDraft } = useServerState();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [galleryPhotoPreview, setGalleryPhotoPreview] = useState<CapturedPhoto | null>(null);
+  const [sendAsImportant, setSendAsImportant] = useState(false);
   const text = getDraft(channel.id);
 
   if (channel.archived) {
     return (
       <div className="input-bar disabled">
+        <button className="round-btn ghost" disabled aria-label="Kamera">
+          <Camera size={20} />
+        </button>
         <button className="round-btn ghost" disabled aria-label="Datei anhängen">
           <Paperclip size={20} />
         </button>
@@ -411,49 +644,102 @@ export function InputBar({ channel }: { channel: Channel }) {
   const send = () => {
     if (!text.trim()) return;
     const toSend = text.trim();
+    const isImp = sendAsImportant;
     setDraft(channel.id, '');
-    void sendMessage(channel.id, toSend);
+    setSendAsImportant(false);
+    void sendMessage(channel.id, toSend, isImp);
   };
 
   return (
-    <form
-      className="input-bar"
-      onSubmit={(e) => {
-        e.preventDefault();
-        send();
-      }}
-    >
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="image/*,.pdf,.doc,.docx,.txt,.zip"
-        style={{ display: 'none' }}
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) {
-            void attachFile(channel.id, f);
-          }
-          e.target.value = '';
+    <>
+      <form
+        className="input-bar"
+        onSubmit={(e) => {
+          e.preventDefault();
+          send();
         }}
-      />
-      <button
-        type="button"
-        className="round-btn ghost"
-        aria-label="Datei anhängen"
-        onClick={() => fileInputRef.current?.click()}
       >
-        <Paperclip size={20} />
-      </button>
-      <input
-        type="text"
-        placeholder="Nachricht schreiben…"
-        value={text}
-        onChange={(e) => setDraft(channel.id, e.target.value)}
-        aria-label="Nachricht"
-      />
-      <button type="submit" className="round-btn solid" aria-label="Senden">
-        <SendHorizontal size={18} />
-      </button>
-    </form>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*,.pdf,.doc,.docx,.txt,.zip"
+          style={{ display: 'none' }}
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            if (!f) return;
+            // AC 1: For image files, open the preview modal first so the user can inspect, add a caption, or discard
+            if (f.type.startsWith('image/')) {
+              const reader = new FileReader();
+              reader.onload = () => {
+                setGalleryPhotoPreview({
+                  file: f,
+                  previewUrl: typeof reader.result === 'string' ? reader.result : '',
+                  sizeLabel: formatFileSize(f.size),
+                });
+              };
+              reader.readAsDataURL(f);
+            } else {
+              void attachFile(channel.id, f);
+            }
+          }}
+        />
+        <button
+          type="button"
+          className="round-btn ghost"
+          aria-label="Kamera öffnen"
+          title="Foto direkt mit Kamera aufnehmen"
+          onClick={() => setCameraOpen(true)}
+        >
+          <Camera size={20} />
+        </button>
+        <button
+          type="button"
+          className="round-btn ghost"
+          aria-label="Datei anhängen"
+          title="Datei oder Bild aus Galerie anhängen"
+          onClick={() => fileInputRef.current?.click()}
+        >
+          <Paperclip size={20} />
+        </button>
+        <button
+          type="button"
+          className={`round-btn ghost pin-toggle-btn${sendAsImportant ? ' active' : ''}`}
+          aria-label={sendAsImportant ? 'Als wichtig senden aktiv' : 'Als wichtig markieren'}
+          aria-pressed={sendAsImportant}
+          title={
+            sendAsImportant
+              ? 'Wird als wichtige Nachricht gesendet (Klicken zum Deaktivieren)'
+              : 'Nachricht direkt als „Wichtig“ senden'
+          }
+          onClick={() => setSendAsImportant((v) => !v)}
+        >
+          <Pin size={18} />
+        </button>
+        <input
+          type="text"
+          placeholder={sendAsImportant ? 'Wichtige Nachricht schreiben…' : 'Nachricht schreiben…'}
+          value={text}
+          onChange={(e) => setDraft(channel.id, e.target.value)}
+          aria-label="Nachricht"
+        />
+        <button type="submit" className="round-btn solid" aria-label="Senden">
+          <SendHorizontal size={18} />
+        </button>
+      </form>
+      {(cameraOpen || galleryPhotoPreview) && (
+        <CameraModal
+          channelName={channel.name}
+          initialCaptured={galleryPhotoPreview}
+          onClose={() => {
+            setCameraOpen(false);
+            setGalleryPhotoPreview(null);
+          }}
+          onSendPhoto={async (file, captionText) => {
+            await attachFile(channel.id, file, captionText);
+          }}
+        />
+      )}
+    </>
   );
 }

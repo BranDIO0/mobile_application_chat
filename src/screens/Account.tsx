@@ -1,8 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronRight, Eye, EyeOff, LogOut, Settings as SettingsIcon } from 'lucide-react';
+import {
+  ChevronRight,
+  Eye,
+  EyeOff,
+  HardDrive,
+  LogOut,
+  Settings as SettingsIcon,
+  Trash2,
+} from 'lucide-react';
 import { formatError } from '../api/client';
 import { MainHeader, SubHeader, TabBar, clickable } from '../components/Layout';
 import { useAuthContext, useServerState, useUI } from '../context/AppContext';
+import { formatFileSize } from '../utils/roomParser';
 
 function LogoutButton({ className, showIcon = false }: { className: string; showIcon?: boolean }) {
   const { logout } = useAuthContext();
@@ -218,7 +227,12 @@ export function Settings() {
     userId,
     deleteAccount,
   } = useAuthContext();
-  const { simulatedOffline, setSimulatedOffline } = useServerState();
+  const {
+    simulatedOffline,
+    setSimulatedOffline,
+    mediaCacheStats,
+    clearOldMediaCache,
+  } = useServerState();
   const [deleting, setDeleting] = useState(false);
   const [tokenVisible, setTokenVisible] = useState(false);
 
@@ -396,6 +410,45 @@ export function Settings() {
           <span className="s-val">
             {shortName} <Chev />
           </span>
+        </div>
+
+        <div className="sec">Medien-Speicher & Cache (LRU / TTL)</div>
+        <div
+          className="setting-row"
+          style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8, padding: '12px 18px' }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <HardDrive size={19} color="var(--navy)" />
+            <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
+              <span className="s-label" style={{ fontWeight: 600 }}>
+                Lokaler Medien-Cache ({mediaCacheStats.count} / {mediaCacheStats.maxItems} Dateien)
+              </span>
+              <span style={{ fontSize: 11.5, color: 'var(--g500)' }}>
+                Belegt: {formatFileSize(mediaCacheStats.totalBytes)} von max. 15 MB · Auto-Löschung
+                nach 14 Tagen
+              </span>
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button
+              type="button"
+              className="media-storage-clear-btn"
+              style={{ flex: 1 }}
+              disabled={mediaCacheStats.count === 0}
+              onClick={() => void clearOldMediaCache(5)}
+            >
+              <Trash2 size={14} />
+              <span>Ältere bereinigen (Top 5 behalten)</span>
+            </button>
+            <button
+              type="button"
+              className="media-storage-clear-btn"
+              disabled={mediaCacheStats.count === 0}
+              onClick={() => void clearOldMediaCache(0)}
+            >
+              <span>Alle leeren</span>
+            </button>
+          </div>
         </div>
 
         <div className="sec">Barrierefreiheit</div>

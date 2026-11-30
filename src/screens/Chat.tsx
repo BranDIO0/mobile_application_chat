@@ -8,6 +8,7 @@ import {
   EllipsisVertical,
   FileText,
   FolderKanban,
+  FolderOpen,
   Hash,
   LogOut,
   PauseCircle,
@@ -20,7 +21,14 @@ import {
   Users,
   WifiOff,
 } from 'lucide-react';
-import { ChatArea, InputBar, MainHeader, SubHeader, TabBar } from '../components/Layout';
+import {
+  ChatArea,
+  InputBar,
+  MainHeader,
+  PinnedMessagesBar,
+  SubHeader,
+  TabBar,
+} from '../components/Layout';
 import type { Channel } from '../data/catalog';
 import { CATEGORIES, slugifyName } from '../data/catalog';
 import { useAuthContext, useServerState, useUI } from '../context/AppContext';
@@ -577,6 +585,14 @@ export function ChatView() {
           </span>
         }
       >
+        <button
+          className="icon-btn"
+          aria-label="Dateien & Medien im Raum"
+          title="Geteilte Fotos & Dateien anzeigen"
+          onClick={() => navigate('media')}
+        >
+          <FolderOpen size={21} />
+        </button>
         <button className="icon-btn" aria-label="Mitglieder" onClick={() => navigate('invite')}>
           <UserPlus size={22} />
         </button>
@@ -584,12 +600,14 @@ export function ChatView() {
           <EllipsisVertical size={22} />
         </button>
       </SubHeader>
+      <PinnedMessagesBar channel={ch} />
       <ChatArea channel={ch} />
       <InputBar channel={ch} />
       {menu && (
         <>
           <div className="menu-backdrop" onClick={() => setMenu(false)} />
           <div className="menu" role="menu">
+            {item(<FolderOpen size={18} />, 'Dateien & Medien im Raum', () => navigate('media'))}
             {item(<UserPlus size={18} />, 'Mitglieder einladen', () => navigate('invite'))}
             {mod &&
               item(<Plus size={18} />, 'Untergruppe erstellen', () => setSubgroupModal(mod.id))}
@@ -622,6 +640,7 @@ export function ChatView() {
 }
 
 export function Archive() {
+  const { navigate } = useUI();
   const { activeChannel, channels } = useServerState();
   const ch =
     activeChannel.archived
@@ -630,7 +649,16 @@ export function Archive() {
 
   return (
     <>
-      <SubHeader tone="chat" title={ch.name} sub="SS25 · Archiviert" />
+      <SubHeader tone="chat" title={ch.name} sub="SS25 · Archiviert">
+        <button
+          className="icon-btn"
+          aria-label="Dateien & Medien im Raum"
+          title="Geteilte Fotos & Dateien anzeigen"
+          onClick={() => navigate('media')}
+        >
+          <FolderOpen size={21} />
+        </button>
+      </SubHeader>
       <div className="archive-banner">
         <ArchiveIcon size={18} style={{ flexShrink: 0, marginTop: 1 }} />
         <div>
@@ -638,6 +666,7 @@ export function Archive() {
           Nur-Lese-Modus. Nachrichten und Dateien sind weiterhin abrufbar.
         </div>
       </div>
+      <PinnedMessagesBar channel={ch} />
       <ChatArea channel={ch} dateLabel="14. Juli 2025" />
       <InputBar channel={ch} />
     </>

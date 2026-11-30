@@ -4,7 +4,7 @@ import type { ScreenId } from './data/catalog';
 import { Notifications, Profile, Settings } from './screens/Account';
 import { Login, Onboarding, Register, Splash } from './screens/Auth';
 import { Archive, ChatView, Chats, ModuleModal, SubgroupModal } from './screens/Chat';
-import { Catalog, FileView, FreeGroup, Invitations, Invite } from './screens/Groups';
+import { Catalog, FileView, FreeGroup, Invitations, Invite, RoomMedia } from './screens/Groups';
 
 const SCREENS: Record<ScreenId, ComponentType> = {
   splash: Splash,
@@ -19,6 +19,7 @@ const SCREENS: Record<ScreenId, ComponentType> = {
   invite: Invite,
   invitations: Invitations,
   file: FileView,
+  media: RoomMedia,
   profile: Profile,
   settings: Settings,
   notifications: Notifications,

@@ -64,6 +64,28 @@ const CUSTOM_REGEX = /^(?:(?<sem>[A-Z]{2}\d{2})(?:::?|_))?CUSTOM(?:::?|_)(?<name
   */
 const ATTACHMENT_REGEX = /^\[ATTACHMENT::(?<name>[^:]+)::(?<size>[^:]+)::(?<kind>img|pdf)\](?:\s*(?<rest>.*))?$/is;
 
+/**
+  * Matches room-wide important/pin toggle command messages:
+  * [PIN_TOGGLE::12::1] (mark message #12 as important) or [PIN_TOGGLE::12::0] (remove important mark)
+  */
+const PIN_TOGGLE_REGEX = /^\[PIN_TOGGLE::(?<targetId>[^:]+)::(?<state>0|1)\]$/i;
+
+export function buildPinToggleCommand(targetMsgId: string, important: boolean): string {
+  return `[PIN_TOGGLE::${targetMsgId}::${important ? '1' : '0'}]`;
+}
+
+export function parsePinToggleCommand(
+  rawText?: string,
+): { targetMsgId: string; important: boolean } | null {
+  if (!rawText) return null;
+  const m = rawText.trim().match(PIN_TOGGLE_REGEX);
+  if (!m || !m.groups) return null;
+  return {
+    targetMsgId: m.groups.targetId,
+    important: m.groups.state === '1',
+  };
+}
+
 export function findModuleByToken(modToken: string, modules: Module[]): Module | undefined {
   const clean = modToken.trim().toLowerCase();
   const sanitized = sanitizeServerToken(modToken).toLowerCase();
@@ -383,40 +405,49 @@ export function parseChatMessage(m: ChatMessage, currentUserId: string, token?: 
 
   let text: string | undefined = (m.text ?? '').trim() || undefined;
   let file: FileAtt | undefined;
+  const photoid = m.photoid ?? undefined;
+  const fileid = m.fileid ?? undefined;
 
   if (text) {
     const attMatch = text.match(ATTACHMENT_REGEX);
     if (attMatch && attMatch.groups) {
       const kind = attMatch.groups.kind === 'img' ? 'img' : 'pdf';
       const url =
-        kind === 'img' && m.photoid
-          ? chatApi.photoUrl(m.photoid, token)
-          : m.fileid
-            ? chatApi.fileUrl(m.fileid, token)
+        kind === 'img' && photoid
+          ? chatApi.photoUrl(photoid, token)
+          : fileid
+            ? chatApi.fileUrl(fileid, token)
             : undefined;
       file = {
         name: attMatch.groups.name,
         size: attMatch.groups.size,
         kind,
         url,
+        photoid,
+        fileid,
+        timestamp: m.time,
       };
       text = attMatch.groups.rest?.trim() || undefined;
     }
   }
 
-  if (!file && m.photoid) {
+  if (!file && photoid) {
     file = {
       name: `Foto_${m.id}.jpg`,
       size: '420 KB',
       kind: 'img',
-      url: chatApi.photoUrl(m.photoid, token),
+      url: chatApi.photoUrl(photoid, token),
+      photoid,
+      timestamp: m.time,
     };
-  } else if (!file && m.fileid) {
+  } else if (!file && fileid) {
     file = {
       name: `Dokument_${m.id}.pdf`,
       size: '240 KB',
       kind: 'pdf',
-      url: chatApi.fileUrl(m.fileid, token),
+      url: chatApi.fileUrl(fileid, token),
+      fileid,
+      timestamp: m.time,
     };
   }
 
