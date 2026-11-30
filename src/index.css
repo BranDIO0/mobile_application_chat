@@ -821,6 +821,191 @@ button:not(:disabled), [role='button'] { cursor: pointer; }
 .modal-title { font-size: 20px; font-weight: 700; color: var(--g900); }
 .modal-sub { font-size: 13px; color: var(--g500); margin-top: -10px; }
 
+/* AC 1 & AC 2: Camera Capture & Permission Fallback Modal */
+.camera-sheet {
+  padding: 12px 18px 24px;
+  gap: 12px;
+}
+.camera-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.camera-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.camera-viewfinder-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  background: #0b1320;
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  border: 2px solid var(--line);
+  box-shadow: var(--shadow-md);
+}
+.camera-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.camera-loading-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: rgba(11, 19, 32, 0.78);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+}
+.camera-controls-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  padding: 6px 8px;
+  background: var(--surface);
+  border: 1.5px solid var(--line);
+  border-radius: var(--r-lg);
+}
+.camera-side-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  border: none;
+  background: transparent;
+  color: var(--g700);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 6px 10px;
+  border-radius: var(--r-md);
+}
+.camera-side-btn:hover:not(:disabled) {
+  background: var(--input);
+  color: var(--navy);
+}
+.camera-shutter-btn {
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  border: 3px solid var(--navy);
+  background: #fff;
+  padding: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.15s ease;
+}
+.camera-shutter-btn:hover:not(:disabled) {
+  transform: scale(1.05);
+}
+.camera-shutter-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+.camera-shutter-inner {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: var(--red);
+}
+.camera-sim-deny-btn {
+  border: none;
+  background: transparent;
+  color: var(--g500);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-decoration: underline;
+  padding: 2px 6px;
+}
+.camera-fallback-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  padding: 18px 16px;
+  background: var(--surface);
+  border: 2px solid var(--line);
+  border-radius: var(--r-lg);
+}
+.camera-fallback-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: var(--red-10);
+  color: var(--red);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.camera-fallback-box strong {
+  font-size: 15px;
+  color: var(--g900);
+}
+.camera-fallback-box p {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--g600);
+  line-height: 1.45;
+}
+.camera-fallback-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  margin-top: 6px;
+}
+.camera-preview-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.camera-preview-frame {
+  position: relative;
+  width: 100%;
+  max-height: 240px;
+  background: #0b1320;
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  border: 2px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.camera-preview-frame img {
+  max-width: 100%;
+  max-height: 236px;
+  object-fit: contain;
+  display: block;
+}
+.camera-preview-meta {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  display: flex;
+  justify-content: space-between;
+  background: rgba(16, 24, 40, 0.78);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 9999px;
+}
+.camera-preview-actions {
+  display: grid;
+  grid-template-columns: 1fr 1.3fr;
+  gap: 10px;
+}
+
 /* Dropdown menu */
 .menu-backdrop { position: absolute; inset: 0; z-index: 40; }
 .menu { position: absolute; top: 100px; right: 14px; z-index: 41; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: var(--shadow-lg); padding: 5px; min-width: 200px; animation: enterFade 0.15s ease-out; }

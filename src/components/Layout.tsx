@@ -1,8 +1,9 @@
-import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
   AlertCircle,
   BatteryFull,
   Bell,
+  Camera,
   Check,
   CheckCheck,
   ChevronLeft,
@@ -22,6 +23,7 @@ import {
 } from 'lucide-react';
 import type { Channel, Msg, ScreenId } from '../data/catalog';
 import { useAuthContext, useServerState, useUI } from '../context/AppContext';
+import { CameraModal } from './CameraModal';
 
 export const LOGO_SRC = '/assets/hey-logo.png';
 
@@ -392,11 +394,15 @@ export function ChatArea({ channel, dateLabel = 'Heute' }: { channel: Channel; d
 export function InputBar({ channel }: { channel: Channel }) {
   const { sendMessage, attachFile, getDraft, setDraft } = useServerState();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const text = getDraft(channel.id);
 
   if (channel.archived) {
     return (
       <div className="input-bar disabled">
+        <button className="round-btn ghost" disabled aria-label="Kamera">
+          <Camera size={20} />
+        </button>
         <button className="round-btn ghost" disabled aria-label="Datei anhängen">
           <Paperclip size={20} />
         </button>
@@ -416,44 +422,68 @@ export function InputBar({ channel }: { channel: Channel }) {
   };
 
   return (
-    <form
-      className="input-bar"
-      onSubmit={(e) => {
-        e.preventDefault();
-        send();
-      }}
-    >
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="image/*,.pdf,.doc,.docx,.txt,.zip"
-        style={{ display: 'none' }}
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) {
-            void attachFile(channel.id, f);
-          }
-          e.target.value = '';
+    <>
+      <form
+        className="input-bar"
+        onSubmit={(e) => {
+          e.preventDefault();
+          send();
         }}
-      />
-      <button
-        type="button"
-        className="round-btn ghost"
-        aria-label="Datei anhängen"
-        onClick={() => fileInputRef.current?.click()}
       >
-        <Paperclip size={20} />
-      </button>
-      <input
-        type="text"
-        placeholder="Nachricht schreiben…"
-        value={text}
-        onChange={(e) => setDraft(channel.id, e.target.value)}
-        aria-label="Nachricht"
-      />
-      <button type="submit" className="round-btn solid" aria-label="Senden">
-        <SendHorizontal size={18} />
-      </button>
-    </form>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*,.pdf,.doc,.docx,.txt,.zip"
+          style={{ display: 'none' }}
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) {
+              void attachFile(channel.id, f);
+            }
+            e.target.value = '';
+          }}
+        />
+        <button
+          type="button"
+          className="round-btn ghost"
+          aria-label="Kamera öffnen"
+          title="Foto direkt mit Kamera aufnehmen"
+          onClick={() => setCameraOpen(true)}
+        >
+          <Camera size={20} />
+        </button>
+        <button
+          type="button"
+          className="round-btn ghost"
+          aria-label="Datei anhängen"
+          title="Datei oder Bild aus Galerie anhängen"
+          onClick={() => fileInputRef.current?.click()}
+        >
+          <Paperclip size={20} />
+        </button>
+        <input
+          type="text"
+          placeholder="Nachricht schreiben…"
+          value={text}
+          onChange={(e) => setDraft(channel.id, e.target.value)}
+          aria-label="Nachricht"
+        />
+        <button type="submit" className="round-btn solid" aria-label="Senden">
+          <SendHorizontal size={18} />
+        </button>
+      </form>
+      {cameraOpen && (
+        <CameraModal
+          channelName={channel.name}
+          onClose={() => setCameraOpen(false)}
+          onSendPhoto={async (file, captionText) => {
+            await attachFile(channel.id, file);
+            if (captionText) {
+              await sendMessage(channel.id, captionText);
+            }
+          }}
+        />
+      )}
+    </>
   );
 }
