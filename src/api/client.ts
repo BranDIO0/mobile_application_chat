@@ -96,6 +96,8 @@ function buildRequestUrlAndInit(
   if (accessToken) {
     headers['X-Access-Token'] = accessToken;
   }
+  // AC 1: Every request must execute with cache: 'no-store' because the HSE server sends
+  // an Expires header 1 year in the future, which would otherwise serve stale cached responses.
   const init: RequestInit = { method, headers, cache: 'no-store' };
 
   if (method === 'GET') {

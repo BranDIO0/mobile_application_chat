@@ -96,6 +96,22 @@ export function mergeRoomMessages(existing: Msg[], incomingServerMsgs: Msg[]): M
   return [...sortedConfirmed, ...remainingOptimistic];
 }
 
+/**
+ * AC 1: Computes the highest confirmed numeric server message ID in a room
+ * (ignoring local optimistic `temp-...` messages) to pass as `fromid` to `getmessages`.
+ */
+export function getHighestServerMessageId(messages: Msg[]): number {
+  let maxId = 0;
+  for (const m of messages) {
+    if (m.clientTempId) continue;
+    const numId = Number(m.id);
+    if (Number.isFinite(numId) && numId > maxId) {
+      maxId = numId;
+    }
+  }
+  return maxId;
+}
+
 export const MOCK_ARCHIVED_INVITATIONS: Invitation[] = [
   {
     id: 'arch-1',
@@ -246,6 +262,7 @@ export function useChat({
 
   const localChannelsRef = useRef<Map<string, Channel>>(new Map());
   const localModulesRef = useRef<Map<string, Module>>(new Map());
+  const highestIdByRoomRef = useRef<Map<number, number>>(new Map());
 
   const [inviteMap, setInviteMap] = useState<Record<string, InviteState>>({});
   const [invitations, setInvitations] = useState<Invitation[]>(() =>
@@ -260,6 +277,7 @@ export function useChat({
     const useMock = mode === 'mock';
     localChannelsRef.current.clear();
     localModulesRef.current.clear();
+    highestIdByRoomRef.current.clear();
     setChannels([]);
     setServerRooms([]);
     setInviteMap({});
@@ -440,7 +458,18 @@ export function useChat({
       messages: [],
     };
 
-  // ── Load & Poll Messages (getmessages) for activeChannel ──
+  // Keep highestIdByRoomRef synchronized with any already loaded room messages
+  useEffect(() => {
+    for (const c of channels) {
+      const highest = getHighestServerMessageId(c.messages);
+      const prev = highestIdByRoomRef.current.get(c.chatid) ?? 0;
+      if (highest > prev) {
+        highestIdByRoomRef.current.set(c.chatid, highest);
+      }
+    }
+  }, [channels]);
+
+  // ── Load & Poll Messages (getmessages) sequentially without overlapping (AC 1 & AC 3) ──
   const pollMessagesNow = useRef<() => Promise<void>>(async () => {});
   const activeChatId = activeChannel.chatid;
 
@@ -448,17 +477,41 @@ export function useChat({
     if (!token || !isSessionReady) return;
     const targetChatId = activeChatId;
     const targetIdStr = String(targetChatId);
-    let lastId = 0;
     let cancelled = false;
+    let inFlight = false;
+    let timerId: number | null = null;
+
+    const clearScheduledTimer = () => {
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+        timerId = null;
+      }
+    };
+
+    const scheduleNext = () => {
+      if (cancelled) return;
+      clearScheduledTimer();
+      timerId = window.setTimeout(() => {
+        void poll();
+      }, POLL_INTERVAL_MS);
+    };
 
     const poll = async () => {
-      if (!token || !isSessionReady) return;
+      if (cancelled || !token || !isSessionReady) return;
+      // AC 3: Prevent overlapping requests if a poll or manual refresh is already in flight
+      if (inFlight) return;
+      inFlight = true;
+      clearScheduledTimer();
+
       try {
-        const res = await chatApi.getMessages(token, targetChatId, lastId);
+        // AC 1: Incremental polling using the highest locally known message ID as `fromid`
+        const fromId = highestIdByRoomRef.current.get(targetChatId) ?? 0;
+        const res = await chatApi.getMessages(token, targetChatId, fromId);
         if (cancelled) return;
         const rawMsgs = res.messages ?? [];
         if (rawMsgs.length > 0) {
-          lastId = Math.max(lastId, ...rawMsgs.map((m) => Number(m.id)));
+          const newestServerId = Math.max(fromId, ...rawMsgs.map((m) => Number(m.id)));
+          highestIdByRoomRef.current.set(targetChatId, newestServerId);
           const parsedMsgs = rawMsgs.map((m) =>
             parseChatMessage(m, userId, token ?? undefined),
           );
@@ -472,17 +525,20 @@ export function useChat({
           );
         }
       } catch {
-        // Ignore transient polling errors
+        // Error backoff will be expanded in AP 4
+      } finally {
+        inFlight = false;
+        // AC 3: Schedule the next poll ONLY after the current request has completed
+        scheduleNext();
       }
     };
 
     pollMessagesNow.current = poll;
-    poll();
+    void poll();
 
-    const timer = window.setInterval(poll, POLL_INTERVAL_MS);
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      clearScheduledTimer();
     };
   }, [token, isSessionReady, userId, activeChatId]);
 
@@ -491,14 +547,21 @@ export function useChat({
   useEffect(() => {
     if (screen !== 'archive' || !token || !isSessionReady || archivedChatId === undefined) return;
     const archIdStr = String(archivedChatId);
+    const fromId = highestIdByRoomRef.current.get(archivedChatId) ?? 0;
     chatApi
-      .getMessages(token, archivedChatId, 0)
+      .getMessages(token, archivedChatId, fromId)
       .then((res) => {
-        const parsed = (res.messages ?? []).map((m) =>
+        const rawMsgs = res.messages ?? [];
+        if (rawMsgs.length === 0) return;
+        const newestId = Math.max(fromId, ...rawMsgs.map((m) => Number(m.id)));
+        highestIdByRoomRef.current.set(archivedChatId, newestId);
+        const parsed = rawMsgs.map((m) =>
           parseChatMessage(m, userId, token ?? undefined),
         );
         setChannels((prev) =>
-          prev.map((c) => (c.id === archIdStr ? { ...c, messages: parsed } : c)),
+          prev.map((c) =>
+            c.id === archIdStr ? { ...c, messages: mergeRoomMessages(c.messages, parsed) } : c,
+          ),
         );
       })
       .catch(() => {});
