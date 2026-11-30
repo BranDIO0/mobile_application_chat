@@ -21,7 +21,14 @@ import {
   Users,
   WifiOff,
 } from 'lucide-react';
-import { ChatArea, InputBar, MainHeader, SubHeader, TabBar } from '../components/Layout';
+import {
+  ChatArea,
+  InputBar,
+  MainHeader,
+  PinnedMessagesBar,
+  SubHeader,
+  TabBar,
+} from '../components/Layout';
 import type { Channel } from '../data/catalog';
 import { CATEGORIES, slugifyName } from '../data/catalog';
 import { useAuthContext, useServerState, useUI } from '../context/AppContext';
@@ -593,6 +600,7 @@ export function ChatView() {
           <EllipsisVertical size={22} />
         </button>
       </SubHeader>
+      <PinnedMessagesBar channel={ch} />
       <ChatArea channel={ch} />
       <InputBar channel={ch} />
       {menu && (
@@ -658,6 +666,7 @@ export function Archive() {
           Nur-Lese-Modus. Nachrichten und Dateien sind weiterhin abrufbar.
         </div>
       </div>
+      <PinnedMessagesBar channel={ch} />
       <ChatArea channel={ch} dateLabel="14. Juli 2025" />
       <InputBar channel={ch} />
     </>

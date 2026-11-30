@@ -6,7 +6,9 @@ import {
   Camera,
   Check,
   CheckCheck,
+  ChevronDown,
   ChevronLeft,
+  ChevronUp,
   Clock,
   FileText,
   Image,
@@ -317,6 +319,133 @@ function MessageStatusBadge({
 }
 
 const LONG_PRESS_MS = 450;
+
+function jumpToChatMessage(msgId: string) {
+  const el = document.getElementById(`msg-${msgId}`);
+  if (!el) return;
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  el.classList.remove('jump-highlight');
+  // Force reflow so repeated clicks re-trigger the highlight animation
+  void el.offsetWidth;
+  el.classList.add('jump-highlight');
+  window.setTimeout(() => {
+    el.classList.remove('jump-highlight');
+  }, 1500);
+}
+
+/**
+ * AC 3 & AC 4: Compact pinned important messages bar below the chat header.
+ * Clicking jumps to the message or expands the full list of important messages in the room,
+ * allowing any user in the room to unpin/remove important messages.
+ */
+export function PinnedMessagesBar({ channel }: { channel: Channel }) {
+  const { toggleMessageImportant } = useServerState();
+  const [expanded, setExpanded] = useState(false);
+
+  const importantMsgs = channel.messages.filter((m) => Boolean(m.important));
+  if (importantMsgs.length === 0) return null;
+
+  const latest = importantMsgs[importantMsgs.length - 1]!;
+  const latestSender = latest.from === 'self' ? 'Du' : latest.from;
+  const latestSummary = latest.text || (latest.file ? `📎 ${latest.file.name}` : 'Wichtige Nachricht');
+
+  return (
+    <div className="pinned-bar-wrap">
+      <div className="pinned-bar-row">
+        <button
+          type="button"
+          className="pinned-bar-main"
+          onClick={() => {
+            if (importantMsgs.length === 1) {
+              jumpToChatMessage(latest.id);
+            } else {
+              setExpanded((v) => !v);
+            }
+          }}
+          title={
+            importantMsgs.length === 1
+              ? 'Zur wichtigen Nachricht springen'
+              : 'Alle wichtigen Nachrichten anzeigen'
+          }
+        >
+          <span className="pinned-bar-icon">
+            <Pin size={14} strokeWidth={2.5} />
+          </span>
+          <span className="pinned-bar-content">
+            <span className="pinned-bar-title">
+              Wichtige Nachricht{importantMsgs.length > 1 ? `en (${importantMsgs.length})` : ''} ·{' '}
+              {latestSender}
+            </span>
+            <span className="pinned-bar-preview">{latestSummary}</span>
+          </span>
+        </button>
+
+        {importantMsgs.length > 1 ? (
+          <button
+            type="button"
+            className="pinned-bar-toggle-btn"
+            onClick={() => setExpanded((v) => !v)}
+            aria-expanded={expanded}
+            aria-label={expanded ? 'Liste einklappen' : 'Alle wichtigen Nachrichten anzeigen'}
+          >
+            <span>{expanded ? 'Schließen' : `Alle (${importantMsgs.length})`}</span>
+            {expanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+          </button>
+        ) : (
+          !channel.archived && (
+            <button
+              type="button"
+              className="pinned-bar-unpin-btn"
+              title="Wichtig-Markierung entfernen"
+              aria-label="Wichtig-Markierung entfernen"
+              onClick={() => void toggleMessageImportant(channel.id, latest.id, false)}
+            >
+              <PinOff size={14} strokeWidth={2.3} />
+            </button>
+          )
+        )}
+      </div>
+
+      {expanded && (
+        <div className="pinned-list-dropdown" role="region" aria-label="Alle wichtigen Nachrichten">
+          {[...importantMsgs].reverse().map((m) => {
+            const sender = m.from === 'self' ? 'Du' : m.from;
+            const summary = m.text || (m.file ? `📎 ${m.file.name}` : 'Wichtige Nachricht');
+            return (
+              <div key={m.id} className="pinned-list-item">
+                <button
+                  type="button"
+                  className="pinned-list-jump"
+                  onClick={() => {
+                    setExpanded(false);
+                    jumpToChatMessage(m.id);
+                  }}
+                >
+                  <div className="pinned-list-meta">
+                    <strong>{sender}</strong>
+                    <span>· {m.time}</span>
+                  </div>
+                  <div className="pinned-list-text">{summary}</div>
+                </button>
+                {!channel.archived && (
+                  <button
+                    type="button"
+                    className="pinned-list-remove"
+                    title="Aus wichtigen Nachrichten entfernen"
+                    aria-label={`Wichtige Nachricht von ${sender} entfernen`}
+                    onClick={() => void toggleMessageImportant(channel.id, m.id, false)}
+                  >
+                    <PinOff size={14} strokeWidth={2.3} />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function ChatArea({ channel, dateLabel = 'Heute' }: { channel: Channel; dateLabel?: string }) {
   const { openFile, typing } = useUI();
