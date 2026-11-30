@@ -64,6 +64,28 @@ const CUSTOM_REGEX = /^(?:(?<sem>[A-Z]{2}\d{2})(?:::?|_))?CUSTOM(?:::?|_)(?<name
   */
 const ATTACHMENT_REGEX = /^\[ATTACHMENT::(?<name>[^:]+)::(?<size>[^:]+)::(?<kind>img|pdf)\](?:\s*(?<rest>.*))?$/is;
 
+/**
+  * Matches room-wide important/pin toggle command messages:
+  * [PIN_TOGGLE::12::1] (mark message #12 as important) or [PIN_TOGGLE::12::0] (remove important mark)
+  */
+const PIN_TOGGLE_REGEX = /^\[PIN_TOGGLE::(?<targetId>[^:]+)::(?<state>0|1)\]$/i;
+
+export function buildPinToggleCommand(targetMsgId: string, important: boolean): string {
+  return `[PIN_TOGGLE::${targetMsgId}::${important ? '1' : '0'}]`;
+}
+
+export function parsePinToggleCommand(
+  rawText?: string,
+): { targetMsgId: string; important: boolean } | null {
+  if (!rawText) return null;
+  const m = rawText.trim().match(PIN_TOGGLE_REGEX);
+  if (!m || !m.groups) return null;
+  return {
+    targetMsgId: m.groups.targetId,
+    important: m.groups.state === '1',
+  };
+}
+
 export function findModuleByToken(modToken: string, modules: Module[]): Module | undefined {
   const clean = modToken.trim().toLowerCase();
   const sanitized = sanitizeServerToken(modToken).toLowerCase();

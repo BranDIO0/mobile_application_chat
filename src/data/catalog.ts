@@ -45,6 +45,7 @@ export type Msg = {
     text?: string;
     photo?: string;
     file?: string;
+    important?: boolean;
   };
 };
 

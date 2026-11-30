@@ -678,6 +678,11 @@ button:not(:disabled), [role='button'] { cursor: pointer; }
 .round-btn { width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex-shrink: 0; border: none; }
 .round-btn.ghost { background: transparent; color: var(--g600); }
 .round-btn.ghost:hover { background: var(--input); }
+.round-btn.pin-toggle-btn.active {
+  background: var(--red-10);
+  color: var(--red);
+  border: 1.5px solid rgba(227, 0, 57, 0.35);
+}
 .round-btn.solid { background: var(--navy); color: #fff; }
 .input-bar.disabled input { color: var(--g400); border-color: var(--g300); }
 .input-bar.disabled .round-btn { opacity: 0.4; cursor: default; }

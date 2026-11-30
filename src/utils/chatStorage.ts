@@ -9,6 +9,7 @@ const STORE_MEDIA = 'media_blobs';
 
 const DRAFTS_STORAGE_KEY = 'hey_chat_drafts_v1';
 const LAST_CHANNEL_KEY_PREFIX = 'hey_last_channel_';
+const PIN_OVERRIDES_STORAGE_KEY = 'hey_chat_pin_overrides_v1';
 
 /**
  * WhatsApp / Telegram style media cache limits:
@@ -39,6 +40,7 @@ export interface QueuedOutboxItem {
     text?: string;
     photo?: string;
     file?: string;
+    important?: boolean;
   };
 }
 
@@ -428,6 +430,23 @@ export function saveLastActiveChannelId(scopeKey: string, channelId: string): vo
   }
 }
 
+export function loadPinOverrides(): Record<string, Record<string, boolean>> {
+  try {
+    const raw = localStorage.getItem(PIN_OVERRIDES_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, Record<string, boolean>>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function savePinOverrides(overrides: Record<string, Record<string, boolean>>): void {
+  try {
+    localStorage.setItem(PIN_OVERRIDES_STORAGE_KEY, JSON.stringify(overrides));
+  } catch {
+    // ignore
+  }
+}
+
 /**
  * Privacy requirement on Logout:
  * Wipes IndexedDB message cache, outbox queue, media blobs, room drafts, and last active channel state
@@ -436,6 +455,7 @@ export function saveLastActiveChannelId(scopeKey: string, channelId: string): vo
 export async function wipeAllLocalChatStorage(): Promise<void> {
   try {
     localStorage.removeItem(DRAFTS_STORAGE_KEY);
+    localStorage.removeItem(PIN_OVERRIDES_STORAGE_KEY);
     const keysToRemove: string[] = [];
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);

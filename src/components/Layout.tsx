@@ -15,6 +15,7 @@ import {
   Mail,
   MessagesCircle,
   Paperclip,
+  Pin,
   RotateCcw,
   SendHorizontal,
   Signal,
@@ -397,6 +398,7 @@ export function InputBar({ channel }: { channel: Channel }) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [galleryPhotoPreview, setGalleryPhotoPreview] = useState<CapturedPhoto | null>(null);
+  const [sendAsImportant, setSendAsImportant] = useState(false);
   const text = getDraft(channel.id);
 
   if (channel.archived) {
@@ -419,8 +421,10 @@ export function InputBar({ channel }: { channel: Channel }) {
   const send = () => {
     if (!text.trim()) return;
     const toSend = text.trim();
+    const isImp = sendAsImportant;
     setDraft(channel.id, '');
-    void sendMessage(channel.id, toSend);
+    setSendAsImportant(false);
+    void sendMessage(channel.id, toSend, isImp);
   };
 
   return (
@@ -475,9 +479,23 @@ export function InputBar({ channel }: { channel: Channel }) {
         >
           <Paperclip size={20} />
         </button>
+        <button
+          type="button"
+          className={`round-btn ghost pin-toggle-btn${sendAsImportant ? ' active' : ''}`}
+          aria-label={sendAsImportant ? 'Als wichtig senden aktiv' : 'Als wichtig markieren'}
+          aria-pressed={sendAsImportant}
+          title={
+            sendAsImportant
+              ? 'Wird als wichtige Nachricht gesendet (Klicken zum Deaktivieren)'
+              : 'Nachricht direkt als „Wichtig“ senden'
+          }
+          onClick={() => setSendAsImportant((v) => !v)}
+        >
+          <Pin size={18} />
+        </button>
         <input
           type="text"
-          placeholder="Nachricht schreiben…"
+          placeholder={sendAsImportant ? 'Wichtige Nachricht schreiben…' : 'Nachricht schreiben…'}
           value={text}
           onChange={(e) => setDraft(channel.id, e.target.value)}
           aria-label="Nachricht"
