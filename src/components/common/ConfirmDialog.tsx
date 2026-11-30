@@ -38,7 +38,9 @@ export function ConfirmDialog({
       visible={visible}
       transparent
       animationType="fade"
-      onRequestClose={() => !busy && onClose()}
+      onRequestClose={() => {
+        if (!busy) onClose();
+      }}
     >
       <Pressable style={styles.backdrop} onPress={() => !busy && onClose()}>
         <Pressable

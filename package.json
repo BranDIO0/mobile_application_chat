@@ -4,7 +4,8 @@
   "private": true,
   "main": "index.ts",
   "scripts": {
-    "start": "expo start",
+    "start": "node scripts/start-expo.mjs",
+    "start:tunnel": "expo start --tunnel",
     "dev": "expo start --web",
     "android": "expo start --android",
     "ios": "expo start --ios",
@@ -14,28 +15,28 @@
     "lint": "oxlint"
   },
   "dependencies": {
-    "@expo/metro-runtime": "~5.0.5",
-    "@react-native-async-storage/async-storage": "2.1.2",
-    "expo": "~53.0.9",
-    "expo-camera": "~16.1.6",
-    "expo-document-picker": "~13.1.5",
-    "expo-file-system": "~18.1.10",
-    "expo-haptics": "~14.1.4",
-    "expo-image-picker": "~16.1.4",
-    "expo-sharing": "~13.1.5",
-    "expo-status-bar": "~2.2.3",
+    "@expo/metro-runtime": "~58.0.17",
+    "@react-native-async-storage/async-storage": "2.2.0",
+    "expo": "^58.1.0",
+    "expo-camera": "~58.0.14",
+    "expo-document-picker": "~58.0.5",
+    "expo-file-system": "~58.0.15",
+    "expo-haptics": "~58.0.8",
+    "expo-image-picker": "~58.0.10",
+    "expo-sharing": "~58.0.24",
+    "expo-status-bar": "~58.0.5",
     "lucide-react-native": "^0.511.0",
-    "react": "19.0.0",
-    "react-dom": "19.0.0",
-    "react-native": "0.79.2",
-    "react-native-safe-area-context": "5.4.0",
-    "react-native-svg": "15.11.2",
-    "react-native-web": "^0.20.0"
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-native": "0.88.1",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-svg": "15.16.0",
+    "react-native-web": "^0.21.4"
   },
   "devDependencies": {
     "@babel/core": "^7.25.2",
-    "@types/react": "~19.0.10",
+    "@types/react": "~19.3.0",
     "oxlint": "^1.81.0",
-    "typescript": "~5.8.3"
+    "typescript": "~6.0.3"
   }
 }

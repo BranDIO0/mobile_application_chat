@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { FileText, Image as ImageIcon, MessageCircle, Pin, PinOff } from 'lucide-react-native';
@@ -31,7 +31,7 @@ export function ChatArea({
   const { openFile, typing } = useUI();
   const { retryMessage, toggleMessageImportant } = useServerState();
   const { colors, fs, highContrast } = useTheme();
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const msgPositionsRef = useRef<Record<string, number>>({});
   const [actionMsgId, setActionMsgId] = useState<string | null>(null);
   const isTyping = typing === channel.id;

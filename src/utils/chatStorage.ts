@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as FileSystem from 'expo-file-system';
+import * as FileSystem from 'expo-file-system/legacy';
 import type { ServerMode } from '../api/mockServer';
 import type { Channel, FileAtt, Module } from '../data/catalog';
 import {
