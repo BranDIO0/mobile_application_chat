@@ -57,6 +57,13 @@ import {
   sanitizeServerToken,
   syncModulesWithServerRooms,
 } from '../utils/roomParser';
+import {
+  formatSemesterLabel,
+  getActiveSemesterCode,
+  loadSemesterConfig,
+  saveSemesterConfig,
+  type SemesterConfig,
+} from '../utils/semesterConfig';
 
 export type Member = { id: string; role: string; hash?: string };
 export type InviteState = { pending: string[]; members: Member[] };
@@ -336,13 +343,20 @@ export function useChat({
   setSubgroupModal,
   setModuleModalOpen,
 }: UseChatOptions) {
-  const [modules, setModules] = useState<Module[]>(() =>
-    INITIAL_MODULES.map((m) => ({
-      ...m,
-      participants: isMockModeEnabled() ? m.participants : 0,
-      joined: isMockModeEnabled() ? m.joined : false,
-    })),
+  const [semesterConfig, setSemesterConfigState] = useState<SemesterConfig>(() =>
+    loadSemesterConfig(),
   );
+  const activeSemesterCode = getActiveSemesterCode(semesterConfig);
+  const activeSemesterLabel = formatSemesterLabel(activeSemesterCode);
+
+  const [modules, setModules] = useState<Module[]>(() => {
+    const initialSem = getActiveSemesterCode(loadSemesterConfig());
+    return INITIAL_MODULES.map((m) => ({
+      ...m,
+      participants: isMockModeEnabled() && initialSem === 'WS26' ? m.participants : 0,
+      joined: isMockModeEnabled() && initialSem === 'WS26' ? m.joined : false,
+    }));
+  });
   const [channels, setChannels] = useState<Channel[]>([]);
   const [serverRooms, setServerRooms] = useState<ChatRoom[]>([]);
   const [profiles, setProfiles] = useState<UserProfile[]>([]);
@@ -600,24 +614,41 @@ export function useChat({
           : 'list-slow';
 
   /** Resets cached server state when switching between Live, Backup, and Mock server modes. */
-  const resetServerStateForMode = useCallback((mode: ServerMode) => {
-    const useMock = mode === 'mock';
-    localChannelsRef.current.clear();
-    localModulesRef.current.clear();
-    highestIdByRoomRef.current.clear();
-    setChannels([]);
-    setServerRooms([]);
-    setInviteMap({});
-    setInvitations(useMock ? MOCK_ARCHIVED_INVITATIONS : []);
-    setNotifs(useMock ? MOCK_INITIAL_NOTIFS : []);
-    setModules(
-      INITIAL_MODULES.map((m) => ({
-        ...m,
-        participants: useMock ? m.participants : 0,
-        joined: useMock ? m.joined : false,
-      })),
-    );
-  }, []);
+  const resetServerStateForMode = useCallback(
+    (mode: ServerMode) => {
+      const useMock = mode === 'mock';
+      localChannelsRef.current.clear();
+      localModulesRef.current.clear();
+      highestIdByRoomRef.current.clear();
+      setChannels([]);
+      setServerRooms([]);
+      setInviteMap({});
+      setInvitations(useMock ? MOCK_ARCHIVED_INVITATIONS : []);
+      setNotifs(useMock ? MOCK_INITIAL_NOTIFS : []);
+      setModules(
+        INITIAL_MODULES.map((m) => ({
+          ...m,
+          participants: useMock && activeSemesterCode === 'WS26' ? m.participants : 0,
+          joined: useMock && activeSemesterCode === 'WS26' ? m.joined : false,
+        })),
+      );
+    },
+    [activeSemesterCode],
+  );
+
+  const updateSemesterConfig = useCallback(
+    (next: SemesterConfig) => {
+      const prevCode = getActiveSemesterCode(semesterConfig);
+      const nextCode = getActiveSemesterCode(next);
+      saveSemesterConfig(next);
+      setSemesterConfigState(next);
+      if (prevCode !== nextCode) {
+        // When a new semester begins, clear local active module overrides so previous semester modules archive cleanly
+        localModulesRef.current.clear();
+      }
+    },
+    [semesterConfig],
+  );
 
   /** Privacy requirement: wipes all cached chats, messages, drafts, and outbox items on logout. */
   const wipeLocalCacheOnLogout = useCallback(async () => {
@@ -656,7 +687,7 @@ export function useChat({
         setDisplayName(myProfile.nickname);
       }
 
-      // Sync modules (including dynamically created server modules)
+      // Sync modules (including dynamically created server modules) for the active semester
       const baseMods = [
         ...INITIAL_MODULES,
         ...Array.from(localModulesRef.current.values()).filter(
@@ -668,6 +699,7 @@ export function useChat({
         baseMods,
         isMockModeEnabled(),
         userId,
+        activeSemesterCode,
       ).map((m) => {
         const localMod = localModulesRef.current.get(m.id);
         if (localMod && localMod.joined) {
@@ -697,18 +729,37 @@ export function useChat({
         const parsed: Channel[] = joinedRooms.map((r) => {
           const idStr = String(r.chatid);
           const localCh = localChannelsRef.current.get(idStr);
-          const ch = parseChatRoom(r, msgMap.get(idStr) ?? [], syncedMods, userId);
+          const ch = parseChatRoom(
+            r,
+            msgMap.get(idStr) ?? [],
+            syncedMods,
+            userId,
+            activeSemesterCode,
+          );
           return {
             ...ch,
             isOwner: Boolean(ch.isOwner || localCh?.isOwner || ownerMap.get(idStr)),
           };
         });
-        // Preserve locally created/joined channels even if the server's getchats response is delayed
+        // Preserve locally created/joined channels even if the server's getchats response is delayed,
+        // re-parsing against activeSemesterCode so semester switches immediately archive old local rooms
         for (const [localId, localCh] of localChannelsRef.current.entries()) {
           if (!parsed.some((c) => c.id === localId)) {
+            const reparsed = parseChatRoom(
+              {
+                chatid: localCh.chatid,
+                chatname: localCh.rawName,
+                visibility: localCh.visibility ?? 'public',
+                role: 'owner',
+              },
+              msgMap.get(localId) ?? localCh.messages,
+              syncedMods,
+              userId,
+              activeSemesterCode,
+            );
             parsed.push({
-              ...localCh,
-              messages: msgMap.get(localId) ?? localCh.messages,
+              ...reparsed,
+              isOwner: Boolean(localCh.isOwner || reparsed.isOwner),
             });
           }
         }
@@ -770,7 +821,15 @@ export function useChat({
     } finally {
       setLoadingRooms(false);
     }
-  }, [token, isSessionReady, userId, setDisplayName, setActiveChannelId, toast]);
+  }, [
+    token,
+    isSessionReady,
+    userId,
+    activeSemesterCode,
+    setDisplayName,
+    setActiveChannelId,
+    toast,
+  ]);
 
   useEffect(() => {
     if (!token || !isSessionReady) return;
@@ -1392,14 +1451,14 @@ export function useChat({
         }
       }
       for (const r of serverRooms) {
-        const parsed = parseChatRoom(r, [], modules, userId);
+        const parsed = parseChatRoom(r, [], modules, userId, activeSemesterCode);
         if (parsed.moduleId === moduleId && parsed.subtype !== 'main' && !byId.has(parsed.chatid)) {
           byId.set(parsed.chatid, { id: parsed.id, chatid: parsed.chatid, name: parsed.name });
         }
       }
       return Array.from(byId.values());
     },
-    [channels, serverRooms, modules, userId],
+    [channels, serverRooms, modules, userId, activeSemesterCode],
   );
 
   const leaveChannel = async (chId: string) => {
@@ -1512,7 +1571,7 @@ export function useChat({
       isOwner: true,
     };
 
-    const rawName = buildModuleMainRoomName(newMod);
+    const rawName = buildModuleMainRoomName(newMod, activeSemesterCode);
     try {
       const res = await chatApi.createChat(token, rawName);
       const newChatId = Number(res.chatid);
@@ -1541,6 +1600,7 @@ export function useChat({
         name: 'Hauptkanal',
         icon: '💬',
         moduleId: newMod.id,
+        semesterCode: activeSemesterCode,
         subtype: 'main',
         members: 1,
         visibility: 'public',
@@ -1569,7 +1629,7 @@ export function useChat({
   ): Promise<string | undefined> => {
     const mod = modules.find((m) => m.id === moduleId);
     if (!mod || !token) return undefined;
-    const rawName = buildSubgroupRoomName(mod, name, type);
+    const rawName = buildSubgroupRoomName(mod, name, type, activeSemesterCode);
     try {
       const res = await chatApi.createChat(token, rawName);
       const newChatId = Number(res.chatid);
@@ -1583,6 +1643,7 @@ export function useChat({
         name: name.trim(),
         icon: '💬',
         moduleId,
+        semesterCode: activeSemesterCode,
         subtype,
         members: 1,
         visibility: 'public',
@@ -1696,7 +1757,7 @@ export function useChat({
       }
 
       const existingServerRoom = latestRooms.find((r) => {
-        const parsed = parseChatRoom(r, [], modules);
+        const parsed = parseChatRoom(r, [], modules, userId, activeSemesterCode);
         return !parsed.archived && parsed.moduleId === id && parsed.subtype === 'main';
       });
 
@@ -1710,7 +1771,7 @@ export function useChat({
           await chatApi.joinChat(token, newChatId);
         }
       } else {
-        rawName = buildModuleMainRoomName(m);
+        rawName = buildModuleMainRoomName(m, activeSemesterCode);
         const res = await chatApi.createChat(token, rawName);
         newChatId = Number(res.chatid);
       }
@@ -1732,6 +1793,7 @@ export function useChat({
         name: 'Hauptkanal',
         icon: '💬',
         moduleId: id,
+        semesterCode: activeSemesterCode,
         subtype: 'main',
         members: Math.max(1, m.participants + 1),
         visibility: 'public',
@@ -1941,6 +2003,10 @@ export function useChat({
   };
 
   return {
+    semesterConfig,
+    updateSemesterConfig,
+    activeSemesterCode,
+    activeSemesterLabel,
     modules,
     setModules,
     channels,

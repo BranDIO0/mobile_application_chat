@@ -25,7 +25,8 @@ import { initials, useAuthContext, useServerState, useUI } from '../context/AppC
 import { buildCustomGroupRoomName, formatFileSize } from '../utils/roomParser';
 
 export function Catalog() {
-  const { modules, joinModule, openModuleMain, canCreateModule } = useServerState();
+  const { modules, joinModule, openModuleMain, canCreateModule, activeSemesterLabel } =
+    useServerState();
   const { setModuleModalOpen, setSubgroupModal } = useUI();
   const { mockMode } = useAuthContext();
   const [q, setQ] = useState('');
@@ -43,7 +44,7 @@ export function Catalog() {
           <Search size={18} />
           <input
             type="search"
-            placeholder="Fach suchen… (WS 26/27)"
+            placeholder={`Fach suchen… (${activeSemesterLabel})`}
             value={q}
             onChange={(e) => setQ(e.target.value)}
             aria-label="Fach suchen"

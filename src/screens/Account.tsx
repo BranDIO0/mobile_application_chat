@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Calendar,
   ChevronRight,
   Eye,
   EyeOff,
   GraduationCap,
   HardDrive,
   LogOut,
+  RotateCcw,
   Settings as SettingsIcon,
   ShieldCheck,
   Trash2,
@@ -16,6 +18,12 @@ import { MainHeader, SubHeader, TabBar, clickable } from '../components/Layout';
 import { useAuthContext, useServerState, useUI } from '../context/AppContext';
 import type { UserRole } from '../hooks/useAuth';
 import { formatFileSize } from '../utils/roomParser';
+import {
+  DEFAULT_SEMESTER_CONFIG,
+  MONTH_NAMES_DE,
+  computeSemesterCodeForDate,
+  formatSemesterLabel,
+} from '../utils/semesterConfig';
 
 function LogoutButton({ className, showIcon = false }: { className: string; showIcon?: boolean }) {
   const { logout } = useAuthContext();
@@ -82,7 +90,8 @@ function LogoutButton({ className, showIcon = false }: { className: string; show
 
 export function Profile() {
   const { displayName, setDisplayName, userId, mockMode, userRole } = useAuthContext();
-  const { modules, channels, openChannel } = useServerState();
+  const { modules, channels, openChannel, activeSemesterCode, activeSemesterLabel } =
+    useServerState();
   const { navigate, toast } = useUI();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(displayName);
@@ -146,7 +155,7 @@ export function Profile() {
               {roleChipLabel}
             </span>
             <span className="profile-chip">Informatik B.Sc.</span>
-            <span className="profile-chip">WS 26/27</span>
+            <span className="profile-chip">{activeSemesterLabel}</span>
           </div>
         </div>
         <div className="stat-row">
@@ -185,7 +194,7 @@ export function Profile() {
               <div className="list-info">
                 <span className="name">{m.full}</span>
                 <span className="sub">
-                  WS26 · Hauptkanal
+                  {activeSemesterCode} · Hauptkanal
                   {subCount ? ` + ${subCount} Untergruppe${subCount > 1 ? 'n' : ''}` : ''}
                 </span>
               </div>
@@ -253,9 +262,15 @@ export function Settings() {
     setSimulatedOffline,
     mediaCacheStats,
     clearOldMediaCache,
+    semesterConfig,
+    updateSemesterConfig,
+    activeSemesterCode,
+    activeSemesterLabel,
   } = useServerState();
   const [deleting, setDeleting] = useState(false);
   const [tokenVisible, setTokenVisible] = useState(false);
+
+  const autoDetectedSem = computeSemesterCodeForDate(undefined, semesterConfig);
 
   const set = (k: keyof typeof s) => (v: boolean) => setSettings({ ...s, [k]: v });
   const shortName = displayName
@@ -467,6 +482,278 @@ export function Settings() {
                 <strong>nur eigene Räume löschen</strong> (keine Modul-Erstellung).
               </>
             )}
+          </div>
+        </div>
+
+        <div className="sec">Semester-Zeitraum & Auto-Archivierung</div>
+        <div
+          style={{
+            padding: '12px 18px',
+            background: '#fff',
+            borderBottom: '1px solid var(--line)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 700, color: 'var(--navy)' }}>
+              <Calendar size={16} />
+              <span>Aktives Semester: {activeSemesterLabel} ({activeSemesterCode})</span>
+            </span>
+            <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--g500)' }}>
+              {semesterConfig.mode === 'auto' ? 'Automatisch' : 'Manuell / Simulation'}
+            </span>
+          </div>
+
+          <div
+            role="radiogroup"
+            aria-label="Aktives Semester auswählen oder Semesterwechsel simulieren"
+            style={{
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr 1fr 1fr',
+              gap: 4,
+              background: 'var(--input)',
+              padding: 4,
+              borderRadius: 'var(--r-md)',
+              border: '1.5px solid var(--line)',
+            }}
+          >
+            {(
+              [
+                {
+                  id: 'auto',
+                  label: `Auto (${autoDetectedSem})`,
+                  active: semesterConfig.mode === 'auto',
+                  onSelect: () => {
+                    const next = { ...semesterConfig, mode: 'auto' as const };
+                    updateSemesterConfig(next);
+                    toast(`Automatische Semester-Erkennung aktiv (${formatSemesterLabel(autoDetectedSem)})`);
+                  },
+                },
+                {
+                  id: 'WS26',
+                  label: 'WS 26/27',
+                  active: semesterConfig.mode === 'manual' && semesterConfig.manualSemester === 'WS26',
+                  onSelect: () => {
+                    const next = { ...semesterConfig, mode: 'manual' as const, manualSemester: 'WS26' };
+                    updateSemesterConfig(next);
+                    toast('Aktives Semester: WS 26/27 (SS25-Kurse archiviert)');
+                  },
+                },
+                {
+                  id: 'SS27',
+                  label: 'SS 27 (Neu)',
+                  active: semesterConfig.mode === 'manual' && semesterConfig.manualSemester === 'SS27',
+                  onSelect: () => {
+                    const next = { ...semesterConfig, mode: 'manual' as const, manualSemester: 'SS27' };
+                    updateSemesterConfig(next);
+                    toast('Neues Semester SS 27 gestartet · Alle WS26-Module + Unterräume archiviert!');
+                  },
+                },
+                {
+                  id: 'SS25',
+                  label: 'SS 25',
+                  active: semesterConfig.mode === 'manual' && semesterConfig.manualSemester === 'SS25',
+                  onSelect: () => {
+                    const next = { ...semesterConfig, mode: 'manual' as const, manualSemester: 'SS25' };
+                    updateSemesterConfig(next);
+                    toast('Aktives Semester: SS 25');
+                  },
+                },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                role="radio"
+                aria-checked={opt.active}
+                onClick={opt.onSelect}
+                style={{
+                  padding: '6px 4px',
+                  borderRadius: 8,
+                  border: 'none',
+                  fontSize: 11,
+                  fontWeight: 700,
+                  background: opt.active ? 'var(--navy)' : 'transparent',
+                  color: opt.active ? '#fff' : 'var(--g600)',
+                  transition: 'all 0.15s',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr',
+              gap: 10,
+              paddingTop: 4,
+            }}
+          >
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <label htmlFor="ss-start-day" style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--g700)' }}>
+                Beginn Sommersemester (SSXX)
+              </label>
+              <div style={{ display: 'flex', gap: 4 }}>
+                <select
+                  id="ss-start-day"
+                  aria-label="Starttag Sommersemester"
+                  value={semesterConfig.ssStartDay}
+                  onChange={(e) => {
+                    const next = {
+                      ...semesterConfig,
+                      ssStartDay: Number(e.target.value),
+                    };
+                    updateSemesterConfig(next);
+                    toast(`SSXX-Beginn auf ${e.target.value}. ${MONTH_NAMES_DE[semesterConfig.ssStartMonth - 1]} gesetzt`);
+                  }}
+                  style={{
+                    width: 56,
+                    padding: '6px 6px',
+                    borderRadius: 8,
+                    border: '1.5px solid var(--line)',
+                    background: 'var(--input)',
+                    fontSize: 12,
+                    fontWeight: 600,
+                  }}
+                >
+                  {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+                    <option key={d} value={d}>
+                      {d}.
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Startmonat Sommersemester"
+                  value={semesterConfig.ssStartMonth}
+                  onChange={(e) => {
+                    const m = Number(e.target.value);
+                    const next = {
+                      ...semesterConfig,
+                      ssStartMonth: m,
+                    };
+                    updateSemesterConfig(next);
+                    toast(`SSXX-Beginn auf ${semesterConfig.ssStartDay}. ${MONTH_NAMES_DE[m - 1]} gesetzt`);
+                  }}
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    padding: '6px 6px',
+                    borderRadius: 8,
+                    border: '1.5px solid var(--line)',
+                    background: 'var(--input)',
+                    fontSize: 12,
+                    fontWeight: 600,
+                  }}
+                >
+                  {MONTH_NAMES_DE.map((name, idx) => (
+                    <option key={name} value={idx + 1}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <label htmlFor="ws-start-day" style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--g700)' }}>
+                Beginn Wintersemester (WSXX)
+              </label>
+              <div style={{ display: 'flex', gap: 4 }}>
+                <select
+                  id="ws-start-day"
+                  aria-label="Starttag Wintersemester"
+                  value={semesterConfig.wsStartDay}
+                  onChange={(e) => {
+                    const next = {
+                      ...semesterConfig,
+                      wsStartDay: Number(e.target.value),
+                    };
+                    updateSemesterConfig(next);
+                    toast(`WSXX-Beginn auf ${e.target.value}. ${MONTH_NAMES_DE[semesterConfig.wsStartMonth - 1]} gesetzt`);
+                  }}
+                  style={{
+                    width: 56,
+                    padding: '6px 6px',
+                    borderRadius: 8,
+                    border: '1.5px solid var(--line)',
+                    background: 'var(--input)',
+                    fontSize: 12,
+                    fontWeight: 600,
+                  }}
+                >
+                  {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+                    <option key={d} value={d}>
+                      {d}.
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Startmonat Wintersemester"
+                  value={semesterConfig.wsStartMonth}
+                  onChange={(e) => {
+                    const m = Number(e.target.value);
+                    const next = {
+                      ...semesterConfig,
+                      wsStartMonth: m,
+                    };
+                    updateSemesterConfig(next);
+                    toast(`WSXX-Beginn auf ${semesterConfig.wsStartDay}. ${MONTH_NAMES_DE[m - 1]} gesetzt`);
+                  }}
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    padding: '6px 6px',
+                    borderRadius: 8,
+                    border: '1.5px solid var(--line)',
+                    background: 'var(--input)',
+                    fontSize: 12,
+                    fontWeight: 600,
+                  }}
+                >
+                  {MONTH_NAMES_DE.map((name, idx) => (
+                    <option key={name} value={idx + 1}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <span style={{ fontSize: 11, color: 'var(--g500)', lineHeight: 1.35 }}>
+              Zu Semesterbeginn werden alle Module + Unterräume älterer Semester automatisch ins Archiv (Nur-Lese-Modus) verschoben.
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                updateSemesterConfig(DEFAULT_SEMESTER_CONFIG);
+                toast('Standard-Zeitraum wiederhergestellt (28. Feb. = SSXX · 31. Aug. = WSXX)');
+              }}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+                padding: '5px 8px',
+                borderRadius: 8,
+                border: '1px solid var(--line)',
+                background: 'var(--input)',
+                color: 'var(--navy)',
+                fontSize: 11,
+                fontWeight: 700,
+                whiteSpace: 'nowrap',
+                flexShrink: 0,
+              }}
+              title="Auf Standardwerte (28. Februar / 31. August) zurücksetzen"
+            >
+              <RotateCcw size={12} />
+              <span>Standard</span>
+            </button>
           </div>
         </div>
         {serverMode === 'live' && (

@@ -33,6 +33,7 @@ import type { Channel } from '../data/catalog';
 import { CATEGORIES, slugifyName } from '../data/catalog';
 import { useAuthContext, useServerState, useUI } from '../context/AppContext';
 import { buildModuleMainRoomName, buildSubgroupRoomName } from '../utils/roomParser';
+import { formatSemesterLabel } from '../utils/semesterConfig';
 
 function renderChannelIcon(c: Channel) {
   if (c.archived) {
@@ -144,13 +145,12 @@ function TreeGroup({
     );
   };
 
-  // Separate main channel and sorted subchannels for modules
+  // Separate main channel and sorted subchannels for modules (both active and archived)
   const mainChannel = items.find(
     (c) =>
-      !c.archived &&
-      (c.subtype === 'main' ||
-        c.name.toLowerCase() === 'hauptkanal' ||
-        /[:_]MAIN$/i.test(c.rawName)),
+      c.subtype === 'main' ||
+      c.name.toLowerCase() === 'hauptkanal' ||
+      /[:_]MAIN$/i.test(c.rawName),
   );
   const subChannels = mainChannel
     ? sortChannelsByType(items.filter((c) => c.id !== mainChannel.id))
@@ -247,11 +247,33 @@ export function Chats() {
     navigate,
   } = useUI();
   const { mockMode, userRole } = useAuthContext();
-  const { modules, channels, activeChannel, canCreateModule } = useServerState();
+  const {
+    modules,
+    channels,
+    activeChannel,
+    canCreateModule,
+    activeSemesterLabel,
+  } = useServerState();
 
   const joined = modules.filter((m) => m.joined);
   const custom = channels.filter((c) => !c.moduleId && !c.archived);
   const archived = channels.filter((c) => c.archived);
+
+  // AC 3 & AC 4: Group archived channels by their original module + semester (e.g. "Mathe 1 (SS 25)" or "Mathe 1 (WS 26/27)")
+  const archivedGroupsMap = new Map<string, { id: string; title: string; items: Channel[] }>();
+  for (const ch of archived) {
+    const grpId = ch.archivedModuleId ?? `arch_${ch.semesterCode ?? 'OLD'}_${ch.id}`;
+    const grpTitle =
+      ch.archivedModuleTitle ??
+      `${ch.name} (${formatSemesterLabel(ch.semesterCode ?? 'SS25')})`;
+    const existing = archivedGroupsMap.get(grpId);
+    if (existing) {
+      existing.items.push(ch);
+    } else {
+      archivedGroupsMap.set(grpId, { id: grpId, title: grpTitle, items: [ch] });
+    }
+  }
+  const archivedGroups = Array.from(archivedGroupsMap.values());
 
   const ws26Count = joined.length;
   const customCount = custom.length;
@@ -271,7 +293,7 @@ export function Chats() {
             className={`segmented-btn${tab === 'ws26' ? ' active' : ''}`}
             onClick={() => setTab('ws26')}
           >
-            <span>WS 26/27</span>
+            <span>{activeSemesterLabel}</span>
             <span className="seg-badge">{ws26Count}</span>
           </button>
           <button
@@ -292,7 +314,7 @@ export function Chats() {
               className={`segmented-btn${tab === 'archive' ? ' active' : ''}`}
               onClick={() => setTab('archive')}
             >
-              <span>Archiv (SS25)</span>
+              <span>Archiv</span>
               {archiveCount > 0 && <span className="seg-badge">{archiveCount}</span>}
             </button>
           )}
@@ -373,7 +395,7 @@ export function Chats() {
         {tab === 'archive' && (
           <div className="archive-info-pill">
             <ArchiveIcon size={14} />
-            <span>Sommersemester 2025 · Nur-Lese-Modus</span>
+            <span>Archivierte Semester · Nur-Lese-Modus</span>
           </div>
         )}
       </div>
@@ -393,7 +415,7 @@ export function Chats() {
             ))}
             {joined.length === 0 && (
               <div className="tree-empty-state">
-                <p>Du bist noch keinem Kurs im WS 26/27 beigetreten.</p>
+                <p>Du bist noch keinem Kurs im {activeSemesterLabel} beigetreten.</p>
                 <button
                   type="button"
                   className="btn-primary sm"
@@ -433,8 +455,10 @@ export function Chats() {
 
         {tab === 'archive' && (
           <>
-            {archived.length > 0 ? (
-              <TreeGroup id="archive" title="Archiv SS25" items={archived} muted />
+            {archivedGroups.length > 0 ? (
+              archivedGroups.map((grp) => (
+                <TreeGroup key={grp.id} id={grp.id} title={grp.title} items={grp.items} muted />
+              ))
             ) : (
               <div className="tree-empty-state">
                 <p>Keine archivierten Kurse vorhanden.</p>
@@ -560,6 +584,7 @@ export function ChatView() {
     isSyncing,
     lastSyncedAt,
     nextRetryDelayMs,
+    activeSemesterCode,
   } = useServerState();
   const mod = moduleOf(ch);
   const [menu, setMenu] = useState(false);
@@ -629,7 +654,7 @@ export function ChatView() {
         title={ch.name}
         sub={
           <span className="chat-sub-row">
-            <span>{`${mod ? `${mod.short} · WS26` : 'Eigene Gruppe'} · #${ch.chatid} · ${ch.members} Teiln.`}</span>
+            <span>{`${mod ? `${mod.short} · ${ch.semesterCode ?? activeSemesterCode}` : 'Eigene Gruppe'} · #${ch.chatid} · ${ch.members} Teiln.`}</span>
             <span className={`sync-pill ${pillClass}`} title={syncTitle} aria-label={syncTitle}>
               {pollingMode === 'offline' ? (
                 <>
@@ -747,10 +772,13 @@ export function Archive() {
     activeChannel.archived
       ? activeChannel
       : (channels.find((c) => c.archived) ?? activeChannel);
+  const semCode = ch.semesterCode ?? 'SS25';
+  const semLabel = formatSemesterLabel(semCode);
+  const headerTitle = ch.archivedModuleTitle ? `${ch.name} (${ch.archivedModuleTitle})` : ch.name;
 
   return (
     <>
-      <SubHeader tone="chat" title={ch.name} sub="SS25 · Archiviert">
+      <SubHeader tone="chat" title={headerTitle} sub={`${semCode} · Archiviert`}>
         <button
           className="icon-btn"
           aria-label="Dateien & Medien im Raum"
@@ -763,12 +791,12 @@ export function Archive() {
       <div className="archive-banner">
         <ArchiveIcon size={18} style={{ flexShrink: 0, marginTop: 1 }} />
         <div>
-          <strong>Archivierter Kurs — SS25</strong>
+          <strong>Archivierter Kurs — {semLabel}</strong>
           Nur-Lese-Modus. Nachrichten und Dateien sind weiterhin abrufbar.
         </div>
       </div>
       <PinnedMessagesBar channel={ch} />
-      <ChatArea channel={ch} dateLabel="14. Juli 2025" />
+      <ChatArea channel={ch} dateLabel={`Archiv (${semLabel})`} />
       <InputBar channel={ch} />
     </>
   );
@@ -776,7 +804,7 @@ export function Archive() {
 
 export function SubgroupModal() {
   const { subgroupModal, setSubgroupModal, navigate } = useUI();
-  const { modules, activeChannel, createSubgroup } = useServerState();
+  const { modules, activeChannel, createSubgroup, activeSemesterCode } = useServerState();
   const joinedMods = modules.filter((m) => m.joined);
   const initialModId =
     joinedMods.find((m) => m.id === subgroupModal)?.id ??
@@ -793,7 +821,12 @@ export function SubgroupModal() {
   const close = () => setSubgroupModal(null);
   const currentMod = modules.find((m) => m.id === selectedModId) ?? joinedMods[0];
   if (!currentMod) return null;
-  const previewName = buildSubgroupRoomName(currentMod, name.trim() || 'Name', type);
+  const previewName = buildSubgroupRoomName(
+    currentMod,
+    name.trim() || 'Name',
+    type,
+    activeSemesterCode,
+  );
 
   return (
     <div
@@ -816,7 +849,7 @@ export function SubgroupModal() {
       >
         <div className="modal-handle" aria-hidden />
         <h2 id="sg-modal-title" className="modal-title">Untergruppe erstellen</h2>
-        <div className="modal-sub">in {currentMod.short} · WS26</div>
+        <div className="modal-sub">in {currentMod.short} · {activeSemesterCode}</div>
 
         <div className="field">
           <label htmlFor="sg-mod">Zugehöriges Modul (Kurs) *</label>
@@ -893,7 +926,7 @@ export function SubgroupModal() {
 
 export function ModuleModal() {
   const { moduleModalOpen, setModuleModalOpen } = useUI();
-  const { createModule } = useServerState();
+  const { createModule, activeSemesterCode } = useServerState();
   const [shortName, setShortName] = useState('');
   const [fullName, setFullName] = useState('');
   const [code, setCode] = useState('');
@@ -916,7 +949,7 @@ export function ModuleModal() {
     category,
     joined: true,
   };
-  const previewServerName = buildModuleMainRoomName(previewMod);
+  const previewServerName = buildModuleMainRoomName(previewMod, activeSemesterCode);
 
   return (
     <div
