@@ -2,18 +2,15 @@ import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
-  Linking,
   Platform,
   Pressable,
   ScrollView,
-  Share,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
-import * as FileSystem from 'expo-file-system/legacy';
-import * as Sharing from 'expo-sharing';
 import {
+  AlertCircle,
   Check,
   CloudDownload,
   Download,
@@ -22,10 +19,15 @@ import {
   Share2,
 } from 'lucide-react-native';
 import { chatApi } from '../../api/chatApi';
-import { getAccessToken } from '../../api/client';
 import { SubHeader } from '../../components/Layout';
 import { useAuthContext, useServerState, useUI } from '../../context/AppContext';
 import { useTheme } from '../../theme/theme';
+import { inspectDownloadedBase64, resolveMimeType } from '../../utils/fileToBase64';
+import {
+  fetchMediaOnDemand,
+  saveMediaToDevice,
+  shareMediaFile,
+} from '../../utils/mediaDownload';
 
 export function FileView() {
   const { openFileState, toast } = useUI();
@@ -49,7 +51,10 @@ export function FileView() {
   const [resolvedUrl, setResolvedUrl] = useState<string | null>(() =>
     file.url && file.url.startsWith('data:') ? file.url : null,
   );
+  const [localFileUri, setLocalFileUri] = useState<string | null>(null);
   const [loadingOnDemand, setLoadingOnDemand] = useState<boolean>(false);
+  const [busyAction, setBusyAction] = useState<'save' | 'share' | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [fromLocalCache, setFromLocalCache] = useState<boolean>(() =>
     Boolean(file.url && file.url.startsWith('data:')),
   );
@@ -65,20 +70,39 @@ export function FileView() {
 
   useEffect(() => {
     let cancelled = false;
+
     const loadOnDemand = async () => {
-      if (file.url && file.url.startsWith('data:')) {
-        setResolvedUrl(file.url);
+      setLoadError(null);
+      setLocalFileUri(null);
+
+      // 1. Direct inline data URL (optimistic upload or Mockup mode)
+      const inlineDataUrl =
+        file.url?.startsWith('data:')
+          ? file.url
+          : serverMediaUrl?.startsWith('data:')
+            ? serverMediaUrl
+            : null;
+      if (inlineDataUrl) {
+        setResolvedUrl(inlineDataUrl);
         setFromLocalCache(true);
-        await cacheMediaOnDemand(file, channelId, file.url);
+        await cacheMediaOnDemand(file, channelId, inlineDataUrl);
         return;
       }
 
+      // 2. Local LRU cache (ignore corrupted non-binary entries from earlier bug)
       const cachedDataUrl = await loadMediaFromCache(file, channelId);
       if (cancelled) return;
       if (cachedDataUrl) {
-        setResolvedUrl(cachedDataUrl);
-        setFromLocalCache(true);
-        return;
+        const b64Part = cachedDataUrl.split(',')[1] ?? '';
+        const check = inspectDownloadedBase64(
+          b64Part,
+          resolveMimeType(cachedDataUrl, file.name, isImg),
+        );
+        if (check.ok) {
+          setResolvedUrl(check.dataUrl);
+          setFromLocalCache(true);
+          return;
+        }
       }
 
       if (!serverMediaUrl || isOffline) {
@@ -87,50 +111,30 @@ export function FileView() {
         return;
       }
 
+      // 3. On-demand download from server (getphoto / getfile)
       setLoadingOnDemand(true);
       try {
-        if (Platform.OS === 'web') {
-          const headers: Record<string, string> = {};
-          if (serverMode === 'live') {
-            const accessTok = getAccessToken();
-            if (accessTok) headers['X-Access-Token'] = accessTok;
-          }
-          const res = await fetch(serverMediaUrl, { headers });
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const blob = await res.blob();
-          const dataUrl = await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(String(reader.result));
-            reader.onerror = () => reject(reader.error);
-            reader.readAsDataURL(blob);
-          });
-          if (cancelled) return;
-          setResolvedUrl(dataUrl);
-          setFromLocalCache(true);
-          await cacheMediaOnDemand(file, channelId, dataUrl);
-        } else {
-          const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-          const dest = `${FileSystem.cacheDirectory}dl_${Date.now()}_${safeName}`;
-          const headers: Record<string, string> = {};
-          if (serverMode === 'live') {
-            const accessTok = getAccessToken();
-            if (accessTok) headers['X-Access-Token'] = accessTok;
-          }
-          const dl = await FileSystem.downloadAsync(serverMediaUrl, dest, { headers });
-          if (cancelled) return;
-          const b64 = await FileSystem.readAsStringAsync(dl.uri, {
-            encoding: FileSystem.EncodingType.Base64,
-          });
-          const mime = isImg ? 'image/jpeg' : 'application/pdf';
-          const dataUrl = `data:${mime};base64,${b64}`;
-          setResolvedUrl(dataUrl);
-          setFromLocalCache(true);
-          await cacheMediaOnDemand(file, channelId, dataUrl);
-        }
-      } catch {
+        const result = await fetchMediaOnDemand({
+          serverMediaUrl,
+          fileName: file.name,
+          isImg,
+          serverMode,
+        });
+        if (cancelled) return;
+        setLocalFileUri(result.localFileUri);
+        setResolvedUrl(result.dataUrl);
+        setFromLocalCache(true);
+        await cacheMediaOnDemand(file, channelId, result.dataUrl);
+      } catch (err) {
+        console.warn('[HEy! Media] On-Demand-Download fehlgeschlagen:', err);
         if (!cancelled) {
-          setResolvedUrl(serverMediaUrl);
+          setResolvedUrl(null);
           setFromLocalCache(false);
+          setLoadError(
+            err instanceof Error
+              ? err.message
+              : 'Datei konnte nicht vom Server geladen werden.',
+          );
         }
       } finally {
         if (!cancelled) setLoadingOnDemand(false);
@@ -142,46 +146,75 @@ export function FileView() {
     };
   }, [file, channelId, isImg, serverMediaUrl, isOffline, serverMode, loadMediaFromCache, cacheMediaOnDemand]);
 
-  const handleDownloadOrShare = async () => {
-    const targetUrl = resolvedUrl ?? serverMediaUrl;
-    if (!targetUrl || targetUrl === '#') {
-      toast(isOffline ? 'Offline: Datei nicht im lokalen Cache' : `${file.name} bereit`);
+  const handleSaveToDevice = async () => {
+    if (busyAction || loadingOnDemand) return;
+    const sourceUrl = resolvedUrl ?? serverMediaUrl;
+    if (!sourceUrl || sourceUrl === '#') {
+      toast(isOffline ? 'Offline: Datei nicht im lokalen Cache' : `${file.name} nicht verfügbar`);
       return;
     }
 
-    if (Platform.OS === 'web') {
-      void Linking.openURL(targetUrl).catch(() => {});
-      toast(`${file.name} geöffnet (${isImg ? 'getphoto' : 'getfile'})`);
-      return;
-    }
-
+    setBusyAction('save');
     try {
-      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-      const targetPath = `${FileSystem.cacheDirectory}${safeName}`;
-      if (targetUrl.startsWith('data:')) {
-        const b64 = targetUrl.split(',')[1] ?? '';
-        await FileSystem.writeAsStringAsync(targetPath, b64, {
-          encoding: FileSystem.EncodingType.Base64,
-        });
-      } else {
-        await FileSystem.downloadAsync(targetUrl, targetPath);
-      }
-      if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(targetPath);
-      } else {
-        await Share.share({ message: file.name, url: targetPath });
-      }
-    } catch {
-      toast(`${file.name} konnte nicht geteilt werden`);
+      const res = await saveMediaToDevice({
+        sourceUrl,
+        localFileUri,
+        fileName: file.name,
+        isImg,
+        serverMode,
+      });
+      if (res.newLocalUri) setLocalFileUri(res.newLocalUri);
+      if (res.savedMessage) toast(res.savedMessage);
+    } catch (err) {
+      console.warn('[HEy! Media] Speichern fehlgeschlagen:', err);
+      toast(
+        err instanceof Error
+          ? err.message
+          : `${file.name} konnte nicht gespeichert werden`,
+      );
+    } finally {
+      setBusyAction(null);
     }
   };
+
+  const handleShare = async () => {
+    if (busyAction || loadingOnDemand) return;
+    const sourceUrl = resolvedUrl ?? serverMediaUrl;
+    if (!sourceUrl || sourceUrl === '#') {
+      toast(isOffline ? 'Offline: Datei nicht im lokalen Cache' : `${file.name} nicht verfügbar`);
+      return;
+    }
+    if (Platform.OS === 'web') {
+      await handleSaveToDevice();
+      return;
+    }
+
+    setBusyAction('share');
+    try {
+      const uri = await shareMediaFile({
+        sourceUrl,
+        localFileUri,
+        fileName: file.name,
+        isImg,
+        serverMode,
+      });
+      if (uri) setLocalFileUri(uri);
+    } catch (err) {
+      console.warn('[HEy! Media] Teilen fehlgeschlagen:', err);
+      toast(`${file.name} konnte nicht geteilt werden`);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const previewImageUri = Platform.OS !== 'web' && localFileUri ? localFileUri : resolvedUrl;
 
   return (
     <View style={[styles.flex1, { backgroundColor: colors.bg }]}>
       <SubHeader title={file.name}>
         <Pressable
-          disabled={loadingOnDemand}
-          onPress={() => void handleDownloadOrShare()}
+          disabled={loadingOnDemand || Boolean(busyAction)}
+          onPress={() => void handleSaveToDevice()}
           style={styles.roundIconBtn}
           accessibilityLabel="Herunterladen"
         >
@@ -199,9 +232,9 @@ export function FileView() {
               On-Demand-Abruf · Wird im LRU-Medien-Cache abgelegt
             </Text>
           </View>
-        ) : isImg && resolvedUrl && resolvedUrl !== '#' ? (
+        ) : isImg && previewImageUri && previewImageUri !== '#' ? (
           <Image
-            source={{ uri: resolvedUrl }}
+            source={{ uri: previewImageUri }}
             style={[
               styles.filePreviewImg,
               { borderColor: colors.line, backgroundColor: colors.surface, borderRadius: radii.lg },
@@ -234,6 +267,15 @@ export function FileView() {
             </View>
           </View>
         )}
+
+        {loadError ? (
+          <View style={[styles.cacheBadge, { backgroundColor: colors.red10 }]}>
+            <AlertCircle size={13} color={colors.red} strokeWidth={2.5} />
+            <Text style={{ fontSize: fs(12), fontWeight: '700', color: colors.red }}>
+              {loadError}
+            </Text>
+          </View>
+        ) : null}
 
         <Text style={{ fontSize: fs(16), fontWeight: '700', color: colors.g900, textAlign: 'center' }}>
           {file.name}
@@ -275,21 +317,52 @@ export function FileView() {
 
         <View style={{ width: '100%', gap: 10, marginTop: 12 }}>
           <Pressable
-            disabled={loadingOnDemand}
-            onPress={() => void handleDownloadOrShare()}
-            style={[styles.btnPrimary, { backgroundColor: colors.red, borderRadius: radii.md }]}
+            disabled={loadingOnDemand || Boolean(busyAction)}
+            onPress={() => void handleSaveToDevice()}
+            style={[
+              styles.btnPrimary,
+              {
+                backgroundColor: colors.red,
+                borderRadius: radii.md,
+                opacity: loadingOnDemand || busyAction ? 0.65 : 1,
+              },
+            ]}
           >
-            <Download size={18} color="#ffffff" />
+            {busyAction === 'save' ? (
+              <ActivityIndicator size="small" color="#ffffff" />
+            ) : (
+              <Download size={18} color="#ffffff" />
+            )}
             <Text style={{ color: '#ffffff', fontWeight: '700', fontSize: fs(14) }}>
-              Herunterladen / Öffnen
+              {busyAction === 'save'
+                ? 'Speichere…'
+                : Platform.OS === 'web'
+                  ? 'Herunterladen'
+                  : isImg
+                    ? 'In Galerie speichern'
+                    : 'Auf Gerät speichern'}
             </Text>
           </Pressable>
           <Pressable
-            onPress={() => void handleDownloadOrShare()}
-            style={[styles.btnSecondary, { backgroundColor: colors.input, borderRadius: radii.md }]}
+            disabled={loadingOnDemand || Boolean(busyAction)}
+            onPress={() => void handleShare()}
+            style={[
+              styles.btnSecondary,
+              {
+                backgroundColor: colors.input,
+                borderRadius: radii.md,
+                opacity: loadingOnDemand || busyAction ? 0.65 : 1,
+              },
+            ]}
           >
-            <Share2 size={18} color={colors.g900} />
-            <Text style={{ color: colors.g900, fontWeight: '600', fontSize: fs(14) }}>Teilen</Text>
+            {busyAction === 'share' ? (
+              <ActivityIndicator size="small" color={colors.g900} />
+            ) : (
+              <Share2 size={18} color={colors.g900} />
+            )}
+            <Text style={{ color: colors.g900, fontWeight: '600', fontSize: fs(14) }}>
+              {busyAction === 'share' ? 'Öffne Teilen…' : 'Teilen'}
+            </Text>
           </Pressable>
         </View>
       </ScrollView>
