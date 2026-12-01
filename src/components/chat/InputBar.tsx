@@ -6,7 +6,11 @@ import { Camera, Paperclip, Pin, SendHorizontal } from 'lucide-react-native';
 import type { Channel } from '../../data/catalog';
 import { useServerState, useUI } from '../../context/AppContext';
 import { useTheme } from '../../theme/theme';
-import { uriToBase64DataUrl } from '../../utils/fileToBase64';
+import {
+  pickWebFile,
+  uriToBase64DataUrl,
+  webFileToAttachment,
+} from '../../utils/fileToBase64';
 import { CameraModal } from '../CameraModal';
 
 /**
@@ -53,6 +57,14 @@ export function InputBar({ channel }: { channel: Channel }) {
 
   const handlePickDocument = async () => {
     try {
+      if (Platform.OS === 'web') {
+        const picked = await pickWebFile('image/*,application/pdf,.pdf');
+        if (!picked) return;
+        const att = await webFileToAttachment(picked);
+        await attachFile(channel.id, att);
+        return;
+      }
+
       const res = await DocumentPicker.getDocumentAsync({
         type: ['image/*', 'application/pdf'],
         copyToCacheDirectory: true,
@@ -63,14 +75,16 @@ export function InputBar({ channel }: { channel: Channel }) {
         asset.mimeType ||
         (asset.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/jpeg');
       const dataUrl = await uriToBase64DataUrl(asset.uri, mime);
-      const sizeBytes = asset.size ?? Math.round((dataUrl.length * 3) / 4);
+      const sizeBytes =
+        asset.size ?? Math.round(((dataUrl.split(',')[1]?.length ?? 0) * 3) / 4);
       await attachFile(channel.id, {
         name: asset.name,
         mimeType: mime,
         sizeBytes,
         base64DataUrl: dataUrl,
       });
-    } catch {
+    } catch (err) {
+      console.warn('[HEy! Upload] Dateiauswahl fehlgeschlagen:', err);
       toast('Datei konnte nicht ausgewählt werden');
     }
   };

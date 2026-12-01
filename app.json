@@ -45,6 +45,12 @@
         {
           "photosPermission": "HEy! Chat benötigt Zugriff auf deine Galerie zum Teilen von Bildern."
         }
+      ],
+      [
+        "expo-media-library",
+        {
+          "savePhotosPermission": "HEy! Chat benötigt Zugriff, um heruntergeladene Chat-Fotos in deiner Galerie zu speichern."
+        }
       ]
     ]
   }

@@ -5,7 +5,13 @@ import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Camera, CameraOff, ImagePlus, SwitchCamera, X } from 'lucide-react-native';
 import { formatFileSize } from '../utils/roomParser';
-import { uriToBase64DataUrl, type SelectedAttachment } from '../utils/fileToBase64';
+import {
+  normalizeBase64DataUrl,
+  pickWebFile,
+  uriToBase64DataUrl,
+  webFileToAttachment,
+  type SelectedAttachment,
+} from '../utils/fileToBase64';
 import { useTheme } from '../theme/theme';
 import { CameraPreview, type CapturedPhoto } from './camera/CameraPreview';
 
@@ -53,16 +59,17 @@ export function CameraModal({
     setErrorMsg(null);
     try {
       const pic = await cameraRef.current.takePictureAsync({
-        quality: 0.75,
+        quality: 0.55,
         base64: true,
       });
       if (!pic?.uri) {
         throw new Error('Kein Foto aufgenommen.');
       }
-      const dataUrl = pic.base64
-        ? `data:image/jpeg;base64,${pic.base64}`
+      const rawDataUrl = pic.base64
+        ? normalizeBase64DataUrl(pic.base64, 'image/jpeg')
         : await uriToBase64DataUrl(pic.uri, 'image/jpeg');
-      const approxBytes = Math.round((dataUrl.length * 3) / 4);
+      const dataUrl = await uriToBase64DataUrl(rawDataUrl, 'image/jpeg');
+      const approxBytes = Math.round(((dataUrl.split(',')[1]?.length ?? 0) * 3) / 4);
       const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
       const fileName = `Foto_${stamp}.jpg`;
       setCaptured({
@@ -85,18 +92,31 @@ export function CameraModal({
   const handlePickFromGallery = async () => {
     setErrorMsg(null);
     try {
+      if (Platform.OS === 'web') {
+        const picked = await pickWebFile('image/*');
+        if (!picked) return;
+        const att = await webFileToAttachment(picked);
+        setCaptured({
+          attachment: att,
+          previewUri: att.base64DataUrl,
+          sizeLabel: formatFileSize(att.sizeBytes),
+        });
+        return;
+      }
+
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
-        quality: 0.8,
+        quality: 0.6,
         base64: true,
       });
       if (result.canceled || !result.assets?.[0]) return;
       const asset = result.assets[0];
       const mime = asset.mimeType || 'image/jpeg';
       const dataUrl = asset.base64
-        ? `data:${mime};base64,${asset.base64}`
+        ? normalizeBase64DataUrl(asset.base64, mime)
         : await uriToBase64DataUrl(asset.uri, mime);
-      const sizeBytes = asset.fileSize ?? Math.round((dataUrl.length * 3) / 4);
+      const sizeBytes =
+        Math.round(((dataUrl.split(',')[1]?.length ?? 0) * 3) / 4) || asset.fileSize || 0;
       const fileName = asset.fileName || `Bild_${Date.now()}.jpg`;
       setCaptured({
         attachment: {

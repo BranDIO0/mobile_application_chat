@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { FileText, FolderOpen, HardDrive, Image as ImageIcon, Trash2 } from 'lucide-react-native';
 import { SubHeader } from '../../components/Layout';
 import type { FileAtt } from '../../data/catalog';
 import { useServerState, useUI } from '../../context/AppContext';
 import { useTheme } from '../../theme/theme';
+import { getMediaCacheKey } from '../../utils/chatStorage';
 import { formatFileSize } from '../../utils/roomParser';
 
 interface RoomAttachmentItem {
@@ -21,12 +22,15 @@ export function RoomMedia() {
     activeChannel: ch,
     moduleOf,
     isMediaCachedLocally,
+    loadMediaFromCache,
     mediaCacheStats,
     clearOldMediaCache,
   } = useServerState();
   const { colors, fs, radii } = useTheme();
   const mod = moduleOf(ch);
   const [activeTab, setActiveTab] = useState<'photos' | 'docs'>('photos');
+  const [thumbMap, setThumbMap] = useState<Record<string, string>>({});
+  const loadedKeysRef = useRef<Set<string>>(new Set());
 
   const allAttachments: RoomAttachmentItem[] = ch.messages
     .filter((m): m is typeof m & { file: FileAtt } => Boolean(m.file))
@@ -42,6 +46,33 @@ export function RoomMedia() {
   const photos = allAttachments.filter((a) => a.file.kind === 'img');
   const docs = allAttachments.filter((a) => a.file.kind !== 'img');
   const displayed = activeTab === 'photos' ? photos : docs;
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadCachedThumbs = async () => {
+      const updates: Record<string, string> = {};
+      for (const m of ch.messages) {
+        const f = m.file;
+        if (!f || f.kind !== 'img' || f.url?.startsWith('data:')) continue;
+        const key = getMediaCacheKey(f, ch.id);
+        if (loadedKeysRef.current.has(key)) continue;
+        if (!isMediaCachedLocally(f, ch.id)) continue;
+        loadedKeysRef.current.add(key);
+        const cachedData = await loadMediaFromCache(f, ch.id);
+        if (cachedData && cachedData.startsWith('data:image/')) {
+          updates[key] = cachedData;
+        }
+      }
+      if (!cancelled && Object.keys(updates).length > 0) {
+        setThumbMap((prev) => ({ ...prev, ...updates }));
+      }
+    };
+    void loadCachedThumbs();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ch.id, ch.messages.length]);
 
   return (
     <View style={[styles.flex1, { backgroundColor: colors.bg }]}>
@@ -119,9 +150,10 @@ export function RoomMedia() {
           <View style={styles.photoGrid}>
             {photos.map((item) => {
               const cached = isMediaCachedLocally(item.file, ch.id);
-              const hasInlinePreview = Boolean(
-                cached || (item.file.url && item.file.url.startsWith('data:')),
-              );
+              const cacheKey = getMediaCacheKey(item.file, ch.id);
+              const thumbUri = item.file.url?.startsWith('data:')
+                ? item.file.url
+                : thumbMap[cacheKey] ?? null;
               return (
                 <Pressable
                   key={`${item.msgId}-${item.file.name}`}
@@ -138,9 +170,9 @@ export function RoomMedia() {
                   ]}
                 >
                   <View style={[styles.photoThumb, { backgroundColor: colors.chatBg }]}>
-                    {hasInlinePreview && item.file.url ? (
+                    {thumbUri ? (
                       <Image
-                        source={{ uri: item.file.url }}
+                        source={{ uri: thumbUri }}
                         style={{ width: '100%', height: '100%' }}
                         resizeMode="cover"
                       />
