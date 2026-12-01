@@ -7,6 +7,10 @@ import { emitAppEvent, getItemSync, removeItemSync, setItemSync } from '../utils
 export const DIRECT_LIVE_URL = 'https://www2.hs-esslingen.de/~chkohl/chat';
 export const DIRECT_BACKUP_URL = 'https://api.chat.throin.de';
 
+/** Same-origin Metro dev proxy paths (see metro.config.js) avoiding Web CORS issues. */
+const WEB_LIVE_PROXY_URL = '/api-proxy';
+const WEB_BACKUP_PROXY_URL = '/api-backup-proxy';
+
 const ACCESS_TOKEN_KEY = 'hse_chat_access_token';
 const SIMULATE_OFFLINE_KEY = 'hse_chat_simulate_offline';
 
@@ -42,8 +46,23 @@ export function setAccessToken(token: string): void {
   }
 }
 
+function shouldUseWebDevProxy(): boolean {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') return false;
+  const host = window.location.hostname;
+  return (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host.startsWith('192.168.') ||
+    host.startsWith('10.')
+  );
+}
+
 export function getActiveBaseUrl(): string {
-  return getServerMode() === 'backup' ? DIRECT_BACKUP_URL : DIRECT_LIVE_URL;
+  const isBackup = getServerMode() === 'backup';
+  if (shouldUseWebDevProxy()) {
+    return isBackup ? WEB_BACKUP_PROXY_URL : WEB_LIVE_PROXY_URL;
+  }
+  return isBackup ? DIRECT_BACKUP_URL : DIRECT_LIVE_URL;
 }
 
 /** Error thrown for every non-2xx response. `code` is the HTTP status (e.g. 451–469). */
@@ -107,9 +126,15 @@ function buildRequestUrlAndInit(
   let url = `${baseUrl}/`;
   const headers: Record<string, string> = {
     Accept: 'application/json',
-    'Cache-Control': 'no-cache, no-store, must-revalidate',
-    Pragma: 'no-cache',
   };
+  // The HSE Live Apache server only allows "X-Access-Token, Content-Type" in
+  // Access-Control-Allow-Headers. Sending Cache-Control / Pragma on Web breaks
+  // CORS preflight ("Failed to fetch"). On Web, fetch's `cache: 'no-store'`
+  // already bypasses the HTTP cache without extra request headers.
+  if (Platform.OS !== 'web') {
+    headers['Cache-Control'] = 'no-cache, no-store, must-revalidate';
+    headers.Pragma = 'no-cache';
+  }
   if (accessToken) {
     headers['X-Access-Token'] = accessToken;
   }
@@ -144,9 +169,12 @@ export async function request<T = ApiResponse>(
   name: string,
   params: Params = {},
 ): Promise<T> {
+  if (isSimulatedOffline()) {
+    throw new Error('Offline-Modus-Simulation ist aktiv (siehe Einstellungen).');
+  }
   const webOffline =
     Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.onLine === false;
-  if (isSimulatedOffline() || webOffline) {
+  if (webOffline) {
     throw new Error('Failed to fetch: Offline mode active');
   }
 
@@ -159,7 +187,13 @@ export async function request<T = ApiResponse>(
   const accessToken = mode === 'live' ? getAccessToken() : '';
   const { url, init } = buildRequestUrlAndInit(baseUrl, method, name, params, accessToken);
 
-  const res = await fetch(url, init);
+  let res: Response;
+  try {
+    res = await fetch(url, init);
+  } catch (err) {
+    console.warn('[HEy! API] Netzwerkfehler:', method, name, url, err);
+    throw err;
+  }
   const text = await res.text();
 
   let data: ApiResponse;
