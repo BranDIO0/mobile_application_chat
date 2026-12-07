@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Copy, MessageCircle, Pin, PinOff } from 'lucide-react-native';
+import { CheckSquare, Copy, MessageCircle, Pin, PinOff } from 'lucide-react-native';
 import type { Channel, Msg } from '../../data/catalog';
 import { useServerState, useUI } from '../../context/AppContext';
 import { useTheme } from '../../theme/theme';
@@ -18,11 +18,19 @@ export function ChatArea({
   dateLabel = 'Heute',
   highlightedMsgId,
   jumpNonce,
+  isSelecting = false,
+  selectedIds,
+  onEnterSelection,
+  onToggleSelect,
 }: {
   channel: Channel;
   dateLabel?: string;
   highlightedMsgId?: string | null;
   jumpNonce?: number;
+  isSelecting?: boolean;
+  selectedIds?: ReadonlySet<string>;
+  onEnterSelection?: (msgId: string) => void;
+  onToggleSelect?: (msgId: string) => void;
 }) {
   const { openFile, toast, typing } = useUI();
   const { retryMessage, toggleMessageImportant } = useServerState();
@@ -60,9 +68,13 @@ export function ChatArea({
 
   const handleOpenMenu = useCallback(
     (msg: Msg) => {
+      if (isSelecting) {
+        onToggleSelect?.(msg.id);
+        return;
+      }
       setMenuTarget({ channelId: channel.id, msgId: msg.id });
     },
-    [channel.id],
+    [channel.id, isSelecting, onToggleSelect],
   );
 
   const handleCopyMessage = useCallback(
@@ -87,6 +99,17 @@ export function ChatArea({
         icon: <Copy size={18} color={colors.g700} strokeWidth={2.2} />,
         onPress: () => {
           void handleCopyMessage(menuMessage);
+        },
+      });
+    }
+
+    if (onEnterSelection) {
+      actions.push({
+        id: 'select',
+        label: 'Markieren',
+        icon: <CheckSquare size={18} color={colors.g700} strokeWidth={2.2} />,
+        onPress: () => {
+          onEnterSelection(menuMessage.id);
         },
       });
     }
@@ -117,6 +140,7 @@ export function ChatArea({
     colors.warn,
     handleCopyMessage,
     menuMessage,
+    onEnterSelection,
     toggleMessageImportant,
   ]);
 
@@ -158,9 +182,12 @@ export function ChatArea({
             message={m}
             channelId={channel.id}
             isHighlighted={highlightedMsgId === m.id}
-            isMenuTarget={activeMenuMsgId === m.id}
+            isMenuTarget={!isSelecting && activeMenuMsgId === m.id}
+            isSelecting={isSelecting}
+            isSelected={Boolean(selectedIds?.has(m.id))}
             onLayoutY={handleLayoutY}
             onOpenMenu={handleOpenMenu}
+            onToggleSelect={onToggleSelect}
             onOpenFile={openFile}
             onRetry={retryMessage}
           />
@@ -181,7 +208,7 @@ export function ChatArea({
       </ScrollView>
 
       <MessageContextMenu
-        message={menuMessage}
+        message={isSelecting ? null : menuMessage}
         actions={menuActions}
         emptyHint={
           channel.archived

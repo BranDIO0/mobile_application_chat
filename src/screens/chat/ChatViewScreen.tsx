@@ -11,9 +11,18 @@ import {
   VolumeX,
   WifiOff,
 } from 'lucide-react-native';
-import { ChatArea, InputBar, PinnedMessagesBar, SubHeader } from '../../components/Layout';
+import {
+  ChatArea,
+  InputBar,
+  PinnedMessagesBar,
+  SelectionActionBar,
+  SubHeader,
+} from '../../components/Layout';
 import { useAuthContext, useServerState, useUI } from '../../context/AppContext';
+import { useMessageSelection } from '../../hooks/chat/useMessageSelection';
 import { useTheme } from '../../theme/theme';
+import { copyTextToClipboard } from '../../utils/clipboard';
+import { formatMessagesForCopy } from '../../utils/messageFormatting';
 import { ChatActionConfirm } from './ChatActionConfirm';
 import { isSubroomChannel } from './channelHelpers';
 
@@ -34,6 +43,7 @@ export function ChatView() {
   } = useServerState();
   const { colors, fs } = useTheme();
   const mod = moduleOf(ch);
+  const selection = useMessageSelection(ch);
   const [menu, setMenu] = useState(false);
   const [jumpState, setJumpState] = useState<{ msgId: string | null; nonce: number }>({
     msgId: null,
@@ -64,6 +74,19 @@ export function ChatView() {
       : 'Raum löschen';
 
   const showOutagePill = pollingMode === 'offline' || pollingMode === 'backoff';
+
+  const handleCopySelected = async () => {
+    const formatted = formatMessagesForCopy(selection.selectedMessages);
+    if (!formatted) return;
+    const count = selection.selectedCount;
+    const ok = await copyTextToClipboard(formatted);
+    if (ok) {
+      toast(count === 1 ? 'Nachricht kopiert' : `${count} Nachrichten kopiert`);
+      selection.clearSelection();
+    } else {
+      toast('Kopieren fehlgeschlagen');
+    }
+  };
 
   const menuItem = (icon: ReactNode, label: string, fn: () => void, danger = false) => (
     <Pressable
@@ -145,8 +168,21 @@ export function ChatView() {
         channel={ch}
         highlightedMsgId={jumpState.msgId}
         jumpNonce={jumpState.nonce}
+        isSelecting={selection.isSelecting}
+        selectedIds={selection.selectedIds}
+        onEnterSelection={selection.enterSelectionMode}
+        onToggleSelect={selection.toggleSelect}
       />
-      <InputBar channel={ch} />
+      {selection.isSelecting ? (
+        <SelectionActionBar
+          count={selection.selectedCount}
+          canCopy={Boolean(formatMessagesForCopy(selection.selectedMessages))}
+          onCopy={() => void handleCopySelected()}
+          onCancel={selection.clearSelection}
+        />
+      ) : (
+        <InputBar channel={ch} />
+      )}
 
       <Modal visible={menu} transparent animationType="fade" onRequestClose={() => setMenu(false)}>
         <Pressable style={styles.menuBackdrop} onPress={() => setMenu(false)}>

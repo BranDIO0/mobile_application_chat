@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import {
+  Check,
   Ellipsis,
   FileText,
   Image as ImageIcon,
@@ -28,8 +29,11 @@ interface MessageBubbleProps {
   channelId: string;
   isHighlighted?: boolean;
   isMenuTarget?: boolean;
+  isSelecting?: boolean;
+  isSelected?: boolean;
   onLayoutY?: (msgId: string, y: number) => void;
   onOpenMenu: (msg: Msg) => void;
+  onToggleSelect?: (msgId: string) => void;
   onOpenFile: (file: FileAtt, sender: string, channelId: string) => void;
   onRetry: (channelId: string, msgId: string) => void;
 }
@@ -44,8 +48,11 @@ export function MessageBubble({
   channelId,
   isHighlighted = false,
   isMenuTarget = false,
+  isSelecting = false,
+  isSelected = false,
   onLayoutY,
   onOpenMenu,
+  onToggleSelect,
   onOpenFile,
   onRetry,
 }: MessageBubbleProps) {
@@ -54,9 +61,13 @@ export function MessageBubble({
 
   const self = m.from === 'self';
   const isWeb = Platform.OS === 'web';
-  const showHoverBtn = isWeb && (hovered || isMenuTarget);
+  const showHoverBtn = isWeb && !isSelecting && (hovered || isMenuTarget);
 
   const handleLongPress = () => {
+    if (isSelecting) {
+      onToggleSelect?.(m.id);
+      return;
+    }
     triggerMenuHaptic();
     onOpenMenu(m);
   };
@@ -67,7 +78,11 @@ export function MessageBubble({
         onMouseLeave: () => setHovered(false),
         onContextMenu: (e) => {
           e.preventDefault();
-          onOpenMenu(m);
+          if (isSelecting) {
+            onToggleSelect?.(m.id);
+          } else {
+            onOpenMenu(m);
+          }
         },
       }
     : {};
@@ -90,13 +105,38 @@ export function MessageBubble({
     </Pressable>
   ) : null;
 
+  const selectionHighlight = highContrast
+    ? 'rgba(0, 18, 32, 0.14)'
+    : 'rgba(0, 43, 73, 0.09)';
+
   return (
-    <View
+    <Pressable
+      disabled={!isSelecting}
+      onPress={() => onToggleSelect?.(m.id)}
       onLayout={(e) => onLayoutY?.(m.id, e.nativeEvent.layout.y)}
-      style={[styles.rowOuter, self ? styles.rowSelf : styles.rowOther]}
+      accessibilityRole={isSelecting ? 'checkbox' : undefined}
+      accessibilityState={isSelecting ? { checked: isSelected } : undefined}
+      style={[
+        styles.rowOuter,
+        isSelecting && styles.rowSelecting,
+        isSelected && { backgroundColor: selectionHighlight, borderRadius: 14 },
+      ]}
       {...(webRowProps as Record<string, unknown>)}
     >
-      <View style={[styles.msgWrap, self ? styles.msgSelf : styles.msgOther]}>
+      {isSelecting && (
+        <View
+          style={[
+            styles.selectCheck,
+            isSelected
+              ? { backgroundColor: colors.navy, borderColor: colors.navy }
+              : { backgroundColor: colors.surface, borderColor: colors.g400 },
+          ]}
+        >
+          {isSelected && <Check size={13} color="#ffffff" strokeWidth={3} />}
+        </View>
+      )}
+      <View style={[styles.rowContent, self ? styles.rowSelf : styles.rowOther]}>
+        <View style={[styles.msgWrap, self ? styles.msgSelf : styles.msgOther]}>
         <View style={styles.msgMetaRow}>
           {m.dozent && (
             <View
@@ -143,6 +183,7 @@ export function MessageBubble({
 
           <Pressable
             delayLongPress={400}
+            onPress={isSelecting ? () => onToggleSelect?.(m.id) : undefined}
             onLongPress={handleLongPress}
             style={[styles.bubbleStack, { alignItems: self ? 'flex-end' : 'flex-start' }]}
           >
@@ -187,7 +228,13 @@ export function MessageBubble({
 
             {m.file ? (
               <Pressable
-                onPress={() => onOpenFile(m.file!, self ? 'dir' : m.from, channelId)}
+                onPress={() => {
+                  if (isSelecting) {
+                    onToggleSelect?.(m.id);
+                    return;
+                  }
+                  onOpenFile(m.file!, self ? 'dir' : m.from, channelId);
+                }}
                 onLongPress={handleLongPress}
                 delayLongPress={400}
                 style={[
@@ -228,13 +275,32 @@ export function MessageBubble({
           {!self && hoverTriggerBtn}
         </View>
       </View>
-    </View>
+      </View>
+    </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
   rowOuter: {
     width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  rowSelecting: {
+    gap: 10,
+    paddingHorizontal: 6,
+    paddingVertical: 5,
+  },
+  selectCheck: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rowContent: {
+    flex: 1,
   },
   rowSelf: {
     alignItems: 'flex-end',

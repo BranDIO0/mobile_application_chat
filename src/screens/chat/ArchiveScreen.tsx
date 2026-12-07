@@ -1,13 +1,22 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Archive as ArchiveIcon, FolderOpen } from 'lucide-react-native';
-import { ChatArea, InputBar, PinnedMessagesBar, SubHeader } from '../../components/Layout';
+import {
+  ChatArea,
+  InputBar,
+  PinnedMessagesBar,
+  SelectionActionBar,
+  SubHeader,
+} from '../../components/Layout';
 import { useServerState, useUI } from '../../context/AppContext';
+import { useMessageSelection } from '../../hooks/chat/useMessageSelection';
 import { useTheme } from '../../theme/theme';
+import { copyTextToClipboard } from '../../utils/clipboard';
+import { formatMessagesForCopy } from '../../utils/messageFormatting';
 import { formatSemesterLabel } from '../../utils/semesterConfig';
 
 export function Archive() {
-  const { navigate } = useUI();
+  const { navigate, toast } = useUI();
   const { activeChannel, channels } = useServerState();
   const { colors, fs } = useTheme();
   const [jumpState, setJumpState] = useState<{ msgId: string | null; nonce: number }>({
@@ -18,9 +27,23 @@ export function Archive() {
   const ch = activeChannel.archived
     ? activeChannel
     : (channels.find((c) => c.archived) ?? activeChannel);
+  const selection = useMessageSelection(ch);
   const semCode = ch.semesterCode ?? 'SS25';
   const semLabel = formatSemesterLabel(semCode);
   const headerTitle = ch.archivedModuleTitle ? `${ch.name} (${ch.archivedModuleTitle})` : ch.name;
+
+  const handleCopySelected = async () => {
+    const formatted = formatMessagesForCopy(selection.selectedMessages);
+    if (!formatted) return;
+    const count = selection.selectedCount;
+    const ok = await copyTextToClipboard(formatted);
+    if (ok) {
+      toast(count === 1 ? 'Nachricht kopiert' : `${count} Nachrichten kopiert`);
+      selection.clearSelection();
+    } else {
+      toast('Kopieren fehlgeschlagen');
+    }
+  };
 
   return (
     <View style={[styles.flex1, { backgroundColor: '#f9fafb' }]}>
@@ -60,8 +83,21 @@ export function Archive() {
         dateLabel={`Archiv (${semLabel})`}
         highlightedMsgId={jumpState.msgId}
         jumpNonce={jumpState.nonce}
+        isSelecting={selection.isSelecting}
+        selectedIds={selection.selectedIds}
+        onEnterSelection={selection.enterSelectionMode}
+        onToggleSelect={selection.toggleSelect}
       />
-      <InputBar channel={ch} />
+      {selection.isSelecting ? (
+        <SelectionActionBar
+          count={selection.selectedCount}
+          canCopy={Boolean(formatMessagesForCopy(selection.selectedMessages))}
+          onCopy={() => void handleCopySelected()}
+          onCancel={selection.clearSelection}
+        />
+      ) : (
+        <InputBar channel={ch} />
+      )}
     </View>
   );
 }

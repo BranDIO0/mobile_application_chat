@@ -9,3 +9,4 @@ export { MessageStatusBadge } from './chat/MessageStatusBadge';
 export { PinnedMessagesBar } from './chat/PinnedMessagesBar';
 export { ChatArea } from './chat/ChatArea';
 export { InputBar } from './chat/InputBar';
+export { SelectionActionBar } from './chat/SelectionActionBar';
