@@ -13,7 +13,7 @@ const TABS = [
 ] as const;
 
 export function TabBar({ active }: { active: ScreenId }) {
-  const { tab, settings } = useUI();
+  const { tab, settings, stuckTracker } = useUI();
   const { invitations, notifs } = useServerState();
   const { colors, fs } = useTheme();
   const insets = useSafeAreaInsets();
@@ -38,7 +38,11 @@ export function TabBar({ active }: { active: ScreenId }) {
         return (
           <Pressable
             key={id}
-            onPress={() => tab(id)}
+            onPress={() => {
+              // Repeated taps on the selected tab do not change screens, but may signal confusion.
+              if (on) stuckTracker.repeatToggle(`navigation-tab:${id}`);
+              else tab(id);
+            }}
             accessibilityRole="tab"
             accessibilityLabel={label}
             accessibilityState={{ selected: on }}

@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { INITIAL_MODULES, TAFEL, type FileAtt, type ScreenId } from '../data/catalog';
+import { useStuckDetection } from '../hooks/useStuckDetection';
 import { getItemSync, setItemSync } from '../utils/platformStorage';
 
 export type Dir = 'push' | 'pop' | 'fade';
@@ -12,6 +13,7 @@ export interface AppSettings {
   fontSizeScale: FontSizeScale;
   showTabLabels: boolean;
   reducedMotion: boolean;
+  contextualHelp: boolean;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -19,6 +21,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   fontSizeScale: '100',
   showTabLabels: true,
   reducedMotion: false,
+  contextualHelp: true,
 };
 
 /**
@@ -27,7 +30,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
  * - Global modals (SubgroupModal, ModuleModal) & toast messages
  * - Persistent accessibility settings, onboarding progress, muted subrooms, and tree collapse state
  */
-export function useUIState() {
+export function useUIState(sessionKey: string | null, cooldownScope: string) {
   const [stack, setStack] = useState<ScreenId[]>(['splash']);
   const [dir, setDir] = useState<Dir>('fade');
   const [navKey, setNavKey] = useState(0);
@@ -134,6 +137,9 @@ export function useUIState() {
   }, []);
 
   const screen = stack[stack.length - 1]!;
+  const { stuckTracker, stuckSignal, dismissStuckPrompt } = useStuckDetection(
+    sessionKey, screen, activeChatTab, settings.contextualHelp, cooldownScope,
+  );
   const bump = useCallback((d: Dir) => {
     setDir(d);
     setNavKey((k) => k + 1);
@@ -199,6 +205,9 @@ export function useUIState() {
 
   return {
     screen,
+    stuckTracker,
+    stuckSignal,
+    dismissStuckPrompt,
     stack,
     dir,
     navKey,

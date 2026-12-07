@@ -12,6 +12,7 @@ import { TreeGroup } from './TreeGroup';
 
 export function Chats() {
   const {
+    stuckTracker,
     collapseAll,
     expandAll,
     collapsed,
@@ -39,6 +40,12 @@ export function Chats() {
   const [longPressedSubroom, setLongPressedSubroom] = useState<Channel | null>(null);
   const [confirmDeleteSubroom, setConfirmDeleteSubroom] = useState<Channel | null>(null);
   const [collapsedSemesters, setCollapsedSemesters] = useState<string[]>([]);
+
+  /** Count repeated taps on the selected category separately from actual navigation. */
+  const selectCategory = (next: typeof tab) => {
+    if (next === tab) stuckTracker.repeatToggle(`chat-tab:${next}`);
+    else setTab(next);
+  };
 
   const joined = modules.filter((m) => m.joined);
   const custom = channels.filter((c) => !c.moduleId && !c.archived);
@@ -105,7 +112,7 @@ export function Chats() {
       <View style={[styles.chatFilterBar, { backgroundColor: colors.navy }]}>
         <View style={styles.segmentedControl}>
           <Pressable
-            onPress={() => setTab('ws26')}
+            onPress={() => selectCategory('ws26')}
             style={[styles.segBtn, tab === 'ws26' && { backgroundColor: colors.red }]}
           >
             <Text
@@ -124,7 +131,7 @@ export function Chats() {
           </Pressable>
 
           <Pressable
-            onPress={() => setTab('custom')}
+            onPress={() => selectCategory('custom')}
             style={[styles.segBtn, tab === 'custom' && { backgroundColor: colors.red }]}
           >
             <Text
@@ -146,7 +153,7 @@ export function Chats() {
 
           {(mockMode || archiveCount > 0) && (
             <Pressable
-              onPress={() => setTab('archive')}
+              onPress={() => selectCategory('archive')}
               style={[styles.segBtn, tab === 'archive' && { backgroundColor: colors.red }]}
             >
               <Text
@@ -303,13 +310,14 @@ export function Chats() {
               archivedSemesterSections.map((sec) => (
                 <View key={sec.semCode} style={{ marginBottom: 6 }}>
                   <Pressable
-                    onPress={() =>
+                    onPress={() => {
+                      stuckTracker.repeatToggle(`semester:${sec.semCode}`);
                       setCollapsedSemesters((prev) =>
                         prev.includes(sec.semCode)
                           ? prev.filter((code) => code !== sec.semCode)
                           : [...prev, sec.semCode],
-                      )
-                    }
+                      );
+                    }}
                     accessibilityRole="button"
                     accessibilityLabel={sec.heading}
                     accessibilityState={{ expanded: !collapsedSemesters.includes(sec.semCode) }}

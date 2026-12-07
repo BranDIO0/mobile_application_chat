@@ -28,7 +28,7 @@ export function Settings() {
   const { colors, fs, radii } = useTheme();
   const [deleting, setDeleting] = useState(false);
 
-  const setFlag = (k: 'highContrast' | 'showTabLabels' | 'reducedMotion') => (v: boolean) =>
+  const setFlag = (k: 'highContrast' | 'showTabLabels' | 'reducedMotion' | 'contextualHelp') => (v: boolean) =>
     setSettings({ ...s, [k]: v });
 
   const shortName = displayName
@@ -230,6 +230,31 @@ export function Settings() {
           <Switch
             value={s.reducedMotion}
             onValueChange={setFlag('reducedMotion')}
+            trackColor={{ false: colors.g300, true: colors.navy }}
+            thumbColor="#ffffff"
+          />
+        </View>
+
+        {/* Persist the help preference with the existing accessibility settings. */}
+        <View
+          style={[
+            styles.settingRow,
+            { backgroundColor: colors.surface, borderBottomColor: colors.line },
+          ]}
+        >
+          <View style={{ flex: 1, paddingRight: 10 }}>
+            <Text style={{ fontSize: fs(14), color: colors.g900, fontWeight: '500' }}>
+              Kontextsensitive Hilfe
+            </Text>
+            <Text style={{ fontSize: fs(11), color: colors.g600 }}>
+              Hilfe bei wiederholtem Tippen oder häufigem Bildschirmwechsel anbieten.
+              Nach dem Schließen bleibt der Hinweis 10 Minuten ausgeblendet.
+            </Text>
+          </View>
+          <Switch
+            accessibilityLabel="Kontextsensitive Hilfe"
+            value={s.contextualHelp}
+            onValueChange={setFlag('contextualHelp')}
             trackColor={{ false: colors.g300, true: colors.navy }}
             thumbColor="#ffffff"
           />

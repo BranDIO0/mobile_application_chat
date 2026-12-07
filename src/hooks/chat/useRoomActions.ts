@@ -49,6 +49,7 @@ interface UseRoomActionsParams {
   back: () => void;
   markOb: (step: number) => void;
   toast: (text: string) => void;
+  onActionComplete: () => void;
   reloadRooms: () => Promise<void>;
 }
 
@@ -68,7 +69,7 @@ export function useRoomActions(params: UseRoomActionsParams) {
     modules, setModules, channels, setChannels, serverRooms, setServerRooms,
     setProfiles, setInviteMap, localChannelsRef, localModulesRef, channel,
     setActiveChannelId, setCollapsed, setSubgroupModal, setModuleModalOpen,
-    navigate, replace, back, markOb, toast, reloadRooms,
+    navigate, replace, back, markOb, toast, reloadRooms, onActionComplete,
   } = params;
   const openChannel = useCallback(
     (chId: string, push = true) => {
@@ -104,6 +105,7 @@ export function useRoomActions(params: UseRoomActionsParams) {
         localModulesRef.current.delete(target.moduleId);
       }
       setChannels((cs) => cs.filter((c) => c.id !== chId));
+      onActionComplete();
       toast(`${target.name} verlassen`);
       back();
       void reloadRooms();
@@ -155,6 +157,7 @@ export function useRoomActions(params: UseRoomActionsParams) {
         setChannels((cs) => cs.filter((c) => c.id !== chId));
         toast(`${target.name} gelöscht`);
       }
+      onActionComplete();
       if (navigateBack && screen === 'chat') back();
       void reloadRooms();
     } catch (e) {
@@ -232,6 +235,7 @@ export function useRoomActions(params: UseRoomActionsParams) {
       setChannels((cs) => [...cs.filter((c) => c.id !== newId), mainChannel]);
       setActiveChannelId(newId);
       setModuleModalOpen(false);
+      onActionComplete();
       markOb(1);
       toast(`Modul „${newMod.short}“ angelegt (#${newChatId})`);
       if (screen !== 'chat') navigate('chat');
@@ -275,6 +279,7 @@ export function useRoomActions(params: UseRoomActionsParams) {
       setChannels((cs) => [...cs.filter((c) => c.id !== newId), optimistic]);
       setActiveChannelId(newId);
       setSubgroupModal(null);
+      onActionComplete();
       markOb(2);
       toast(`${type} „${name.trim()}“ erstellt (#${newChatId})`);
       if (screen !== 'chat') navigate('chat');
@@ -331,6 +336,7 @@ export function useRoomActions(params: UseRoomActionsParams) {
       }
 
       setActiveChannelId(newId);
+      onActionComplete();
       replace('chat');
       toast(
         invitees.length
@@ -359,6 +365,7 @@ export function useRoomActions(params: UseRoomActionsParams) {
       setModules((ms) => ms.map((x) => (x.id === id ? { ...x, joined: true } : x)));
       setCollapsed((prev) => prev.filter((x) => x !== id));
       setActiveChannelId(existingMain.id);
+      onActionComplete();
       markOb(1);
       toast(`${m.full} geöffnet`);
       if (screen !== 'chat') navigate('chat');
@@ -421,6 +428,7 @@ export function useRoomActions(params: UseRoomActionsParams) {
       localChannelsRef.current.set(newId, joinedChannel);
       setChannels((cs) => [...cs.filter((c) => c.id !== newId), joinedChannel]);
       setActiveChannelId(newId);
+      onActionComplete();
       markOb(1);
       toast(`${m.full} beigetreten (#${newChatId})`);
       if (screen !== 'chat') navigate('chat');
@@ -451,6 +459,7 @@ export function useRoomActions(params: UseRoomActionsParams) {
     if (!token) return false;
     try {
       await chatApi.joinChat(token, targetChatId);
+      onActionComplete();
       setActiveChannelId(String(targetChatId));
       await reloadRooms();
       toast(`Raum #${targetChatId} beigetreten`);

@@ -24,6 +24,7 @@ interface UseInviteActionsParams {
   navigate: (id: ScreenId) => void;
   markOb: (step: number) => void;
   toast: (text: string) => void;
+  onActionComplete: () => void;
   reloadRooms: () => Promise<void>;
 }
 
@@ -48,6 +49,7 @@ export function useInviteActions({
   navigate,
   markOb,
   toast,
+  onActionComplete,
   reloadRooms,
 }: UseInviteActionsParams) {
   const inviteState = (chId: string): InviteState => {
@@ -139,6 +141,7 @@ export function useInviteActions({
         ...s,
         pending: s.pending.includes(cleanUser) ? s.pending : [...s.pending, cleanUser],
       }));
+      onActionComplete();
       markOb(3);
       toast(`Einladung an ${cleanUser} gesendet`);
       return null;
@@ -181,10 +184,12 @@ export function useInviteActions({
     try {
       if (accept) {
         await chatApi.joinChat(token, inv.chatid);
+        onActionComplete();
         await reloadRooms();
         toast(`${inv.channelName} beigetreten`);
       } else {
         await chatApi.rejectInvite(token, inv.chatid);
+        onActionComplete();
         toast('Einladung abgelehnt');
       }
     } catch (e) {

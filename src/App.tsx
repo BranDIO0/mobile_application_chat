@@ -10,7 +10,8 @@ import {
 } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Smartphone } from 'lucide-react-native';
-import { AppProvider, useUI } from './context/AppContext';
+import { ContextualHelp } from './components/help/ContextualHelp';
+import { AppProvider, useAuthContext, useUI } from './context/AppContext';
 import type { ScreenId } from './data/catalog';
 import { Notifications, Profile, Settings } from './screens/Account';
 import { Login, Onboarding, Register, Splash } from './screens/Auth';
@@ -46,6 +47,7 @@ const SCREENS: Record<ScreenId, ComponentType> = {
  */
 function AppShell() {
   const { screen, subgroupModal, moduleModalOpen, toastMsg } = useUI();
+  const { serverMode, userId, token } = useAuthContext();
   const { colors, fs, radii } = useTheme();
   const { width } = useWindowDimensions();
   const [dismissedDesktopNotice, setDismissedDesktopNotice] = useState(false);
@@ -103,6 +105,7 @@ function AppShell() {
       <View style={styles.screenContainer}>
         <Screen />
       </View>
+      <ContextualHelp key={`${serverMode}:${userId}:${token ?? "signed-out"}`} />
       {subgroupModal ? <SubgroupModal /> : null}
       {moduleModalOpen ? <ModuleModal /> : null}
       {toastMsg ? (

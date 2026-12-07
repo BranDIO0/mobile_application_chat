@@ -54,6 +54,7 @@ interface UseMessageActionsParams {
   pollMessagesNow: MutableRefObject<() => Promise<void>>;
   cacheMediaOnDemand: (file: FileAtt, channelId: string, dataUrl: string) => Promise<void>;
   toast: (text: string) => void;
+  onActionComplete: () => void;
 }
 
 /**
@@ -76,6 +77,7 @@ export function useMessageActions({
   pollMessagesNow,
   cacheMediaOnDemand,
   toast,
+  onActionComplete,
 }: UseMessageActionsParams) {
   const [drafts, setDrafts] = useState<Record<string, string>>(() => loadStoredDrafts());
   const [flushingOutbox, setFlushingOutbox] = useState<boolean>(false);
@@ -267,6 +269,7 @@ export function useMessageActions({
 
     try {
       await chatApi.postMessage(token, { chatid: target.chatid, text: serverText, important });
+      onActionComplete();
       updateOptimisticStatus(target.id, tempId, 'sent');
       await pollMessagesNow.current();
     } catch (e) {
@@ -401,6 +404,7 @@ export function useMessageActions({
       }
 
       await chatApi.postMessage(token, { chatid: target.chatid, ...payload });
+      onActionComplete();
       updateOptimisticStatus(target.id, tempId, 'sent');
       await pollMessagesNow.current();
       toast('Datei hochgeladen');
