@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Animated, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { Check, Ellipsis } from 'lucide-react-native';
+import { Ban, Check, Ellipsis, Forward } from 'lucide-react-native';
 import type { FileAtt, Msg } from '../../data/catalog';
 import { useSwipeToReply } from '../../hooks/chat/useSwipeToReply';
 import { useTheme } from '../../theme/theme';
@@ -69,11 +69,46 @@ export function MessageBubble({
   const [hovered, setHovered] = useState(false);
 
   const self = m.from === 'self';
+  const isDeleted = Boolean(m.deleted);
   const isWeb = Platform.OS === 'web';
-  const showHoverBtn = isWeb && !isSelecting && (hovered || isMenuTarget);
-  const swipeEnabled = Boolean(onReply) && !archived && !isSelecting && !reducedMotion;
+  const showHoverBtn = isWeb && !isSelecting && !isDeleted && (hovered || isMenuTarget);
+  const swipeEnabled = Boolean(onReply) && !archived && !isSelecting && !isDeleted && !reducedMotion;
 
   const { translateX, panHandlers } = useSwipeToReply(swipeEnabled, m, onReply);
+
+  if (isDeleted) {
+    return (
+      <View
+        onLayout={(e) => onLayoutY?.(m.id, e.nativeEvent.layout.y)}
+        style={[styles.rowOuter, self ? styles.rowSelf : styles.rowOther]}
+      >
+        <View style={[styles.msgWrap, self ? styles.msgSelf : styles.msgOther]}>
+          <MessageMetaRow message={m} channelId={channelId} onRetry={onRetry} />
+          <View
+            style={[
+              styles.deletedBubble,
+              {
+                backgroundColor: colors.surface,
+                borderColor: isHighlighted ? colors.red : colors.chatLine,
+                borderWidth: isHighlighted ? 2 : 1,
+              },
+            ]}
+          >
+            <Ban size={13} color={colors.chatMuted} strokeWidth={2.2} />
+            <Text
+              style={{
+                fontSize: fs(13),
+                fontStyle: 'italic',
+                color: colors.chatMuted,
+              }}
+            >
+              Diese Nachricht wurde gelöscht
+            </Text>
+          </View>
+        </View>
+      </View>
+    );
+  }
 
   const handleLongPress = () => {
     if (isSelecting) {
@@ -194,6 +229,24 @@ export function MessageBubble({
                     isHighlighted && { borderWidth: 2.5, borderColor: colors.red },
                   ]}
                 >
+                  {m.forwarded ? (
+                    <View style={styles.forwardedRow}>
+                      <Forward
+                        size={12}
+                        color={self ? 'rgba(255, 255, 255, 0.78)' : colors.chatMuted}
+                        strokeWidth={2.2}
+                      />
+                      <Text
+                        style={{
+                          fontSize: fs(11),
+                          fontStyle: 'italic',
+                          color: self ? 'rgba(255, 255, 255, 0.78)' : colors.chatMuted,
+                        }}
+                      >
+                        Weitergeleitet
+                      </Text>
+                    </View>
+                  ) : null}
                   {m.replyTo ? (
                     <ReplyQuoteBox
                       replyTo={m.replyTo}
@@ -322,5 +375,20 @@ const styles = StyleSheet.create({
     paddingHorizontal: 13,
     paddingVertical: 9,
     borderRadius: 16,
+  },
+  forwardedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginBottom: 3,
+  },
+  deletedBubble: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 14,
+    opacity: 0.85,
   },
 });

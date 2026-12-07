@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { CheckSquare, Copy, MessageCircle, Pin, PinOff, Reply } from 'lucide-react-native';
+import {
+  CheckSquare,
+  Copy,
+  Forward,
+  MessageCircle,
+  Pin,
+  PinOff,
+  Reply,
+  Trash2,
+} from 'lucide-react-native';
 import type { Channel, Msg } from '../../data/catalog';
 import { useAuthContext, useServerState, useUI } from '../../context/AppContext';
 import { useTheme } from '../../theme/theme';
@@ -24,6 +33,8 @@ export function ChatArea({
   onEnterSelection,
   onToggleSelect,
   onReplyMessage,
+  onForwardMessage,
+  onDeleteMessage,
   onJumpToMessage,
 }: {
   channel: Channel;
@@ -35,6 +46,8 @@ export function ChatArea({
   onEnterSelection?: (msgId: string) => void;
   onToggleSelect?: (msgId: string) => void;
   onReplyMessage?: (msg: Msg) => void;
+  onForwardMessage?: (msg: Msg) => void;
+  onDeleteMessage?: (msg: Msg) => void;
   onJumpToMessage?: (msgId: string) => void;
 }) {
   const { openFile, toast, typing } = useUI();
@@ -74,6 +87,7 @@ export function ChatArea({
 
   const handleOpenMenu = useCallback(
     (msg: Msg) => {
+      if (msg.deleted) return;
       if (isSelecting) {
         onToggleSelect?.(msg.id);
         return;
@@ -111,7 +125,7 @@ export function ChatArea({
   }, [menuMessage, userId]);
 
   const menuActions = useMemo<MessageMenuAction[]>(() => {
-    if (!menuMessage) return [];
+    if (!menuMessage || menuMessage.deleted) return [];
     const actions: MessageMenuAction[] = [];
 
     if (!channel.archived && onReplyMessage) {
@@ -133,6 +147,17 @@ export function ChatArea({
         icon: <Copy size={18} color={colors.g700} strokeWidth={2.2} />,
         onPress: () => {
           void handleCopyMessage(menuMessage);
+        },
+      });
+    }
+
+    if (onForwardMessage) {
+      actions.push({
+        id: 'forward',
+        label: 'Weiterleiten',
+        icon: <Forward size={18} color={colors.g700} strokeWidth={2.2} />,
+        onPress: () => {
+          onForwardMessage(menuMessage);
         },
       });
     }
@@ -165,16 +190,31 @@ export function ChatArea({
       });
     }
 
+    if (!channel.archived && menuMessage.from === 'self' && onDeleteMessage) {
+      actions.push({
+        id: 'delete',
+        label: 'Löschen',
+        icon: <Trash2 size={18} color={colors.red} strokeWidth={2.2} />,
+        danger: true,
+        onPress: () => {
+          onDeleteMessage(menuMessage);
+        },
+      });
+    }
+
     return actions;
   }, [
     channel.archived,
     channel.id,
     colors.g700,
     colors.navy,
+    colors.red,
     colors.warn,
     handleCopyMessage,
     menuMessage,
+    onDeleteMessage,
     onEnterSelection,
+    onForwardMessage,
     onReplyMessage,
     toggleMessageImportant,
   ]);

@@ -6,6 +6,10 @@ const REPLY_PREFIX_REGEX =
 const REACT_COMMAND_REGEX =
   /^\[REACT::(?<targetId>[^:\]]+)::(?<emoji>[^:\]]+)::(?<state>0|1)\]$/i;
 
+const DELETE_COMMAND_REGEX = /^\[MSG_DELETE::(?<targetId>[^:\]]+)\]$/i;
+
+const FORWARD_PREFIX_REGEX = /^\[FWD\]\s*(?<rest>[\s\S]*)$/i;
+
 /**
  * Sanitizes a single wire-protocol field so delimiter tokens (`::`, `]`)
  * and line breaks cannot corrupt prefix parsing.
@@ -126,4 +130,55 @@ export function applyReactionDelta(
   else delete next[emoji];
 
   return Object.keys(next).length > 0 ? next : undefined;
+}
+
+/**
+ * Encodes a forwarded-message prefix for `POST postmessage`.
+ */
+export function buildForwardPrefix(): string {
+  return '[FWD]';
+}
+
+/**
+ * Extracts an optional `[FWD]` prefix from raw message text.
+ */
+export function parseForwardPrefix(rawText?: string): { forwarded: boolean; rest: string } {
+  if (!rawText) return { forwarded: false, rest: '' };
+  const match = rawText.match(FORWARD_PREFIX_REGEX);
+  if (!match || !match.groups) return { forwarded: false, rest: rawText };
+  return { forwarded: true, rest: (match.groups.rest ?? '').trim() };
+}
+
+/**
+ * Encodes a soft-delete control command for `POST postmessage`.
+ */
+export function buildDeleteCommand(targetMsgId: string): string {
+  const id = sanitizeProtocolField(targetMsgId, 40);
+  return `[MSG_DELETE::${id}]`;
+}
+
+/**
+ * Parses a `[MSG_DELETE::<targetMsgId>]` control message.
+ */
+export function parseDeleteCommand(rawText?: string): { targetMsgId: string } | null {
+  if (!rawText) return null;
+  const match = rawText.trim().match(DELETE_COMMAND_REGEX);
+  if (!match || !match.groups) return null;
+  return { targetMsgId: match.groups.targetId.trim() };
+}
+
+/**
+ * Returns a tombstone version of a message with content, attachments, pin, and reactions stripped.
+ */
+export function markMessageDeleted(msg: Msg): Msg {
+  return {
+    ...msg,
+    deleted: true,
+    text: undefined,
+    file: undefined,
+    important: false,
+    replyTo: undefined,
+    reactions: undefined,
+    forwarded: false,
+  };
 }

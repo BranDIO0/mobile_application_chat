@@ -6,6 +6,7 @@ import type { UserRole } from '../useAuth';
 import { savePinOverrides } from '../../utils/chatStorage';
 import {
   saveReactionOverrides,
+  type DeletedOverridesMap,
   type ReactionOverridesMap,
 } from '../../utils/messageExtrasStorage';
 import { parseReactionCommand } from '../../utils/room/messageProtocol';
@@ -42,6 +43,7 @@ interface UseChatPollingParams {
   highestIdByRoomRef: MutableRefObject<Map<number, number>>;
   pinOverridesRef: MutableRefObject<Record<string, Record<string, boolean>>>;
   reactionOverridesRef: MutableRefObject<ReactionOverridesMap>;
+  deletedOverridesRef: MutableRefObject<DeletedOverridesMap>;
   reloadRooms: () => Promise<void>;
 }
 
@@ -72,6 +74,7 @@ export function useChatPolling({
   highestIdByRoomRef,
   pinOverridesRef,
   reactionOverridesRef,
+  deletedOverridesRef,
   reloadRooms,
 }: UseChatPollingParams) {
   const pollMessagesNow = useRef<() => Promise<void>>(async () => {});
@@ -166,10 +169,17 @@ export function useChatPolling({
           }
           const roomOverrides = pinOverridesRef.current[targetIdStr];
           const roomReactions = reactionOverridesRef.current[targetIdStr];
+          const roomDeleted = deletedOverridesRef.current[targetIdStr];
           setChannels((prev) =>
             prev.map((c) => {
               if (c.id !== targetIdStr) return c;
-              const merged = mergeRoomMessages(c.messages, parsedMsgs, roomOverrides, roomReactions);
+              const merged = mergeRoomMessages(
+                c.messages,
+                parsedMsgs,
+                roomOverrides,
+                roomReactions,
+                roomDeleted,
+              );
               return merged === c.messages ? c : { ...c, messages: merged };
             }),
           );
@@ -226,6 +236,7 @@ export function useChatPolling({
     highestIdByRoomRef,
     pinOverridesRef,
     reactionOverridesRef,
+    deletedOverridesRef,
     setChannels,
     setConsecutivePollErrors,
     setIsSyncing,

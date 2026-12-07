@@ -9,7 +9,7 @@ import {
   type Msg,
 } from '../../data/catalog';
 import type { ChatInvite, ChatMessage } from '../../types';
-import { parseReplyPrefix } from './messageProtocol';
+import { parseForwardPrefix, parseReplyPrefix } from './messageProtocol';
 import { CUSTOM_REGEX, MOD_REGEX } from './roomNameBuilder';
 
 const ATTACHMENT_REGEX =
@@ -52,6 +52,15 @@ export function parseChatMessage(m: ChatMessage, currentUserId: string, token?: 
     if (parsedReply.replyTo) {
       replyTo = parsedReply.replyTo;
       text = parsedReply.rest || undefined;
+    }
+  }
+
+  let forwarded = false;
+  if (text) {
+    const parsedFwd = parseForwardPrefix(text);
+    if (parsedFwd.forwarded) {
+      forwarded = true;
+      text = parsedFwd.rest || undefined;
     }
   }
 
@@ -111,6 +120,7 @@ export function parseChatMessage(m: ChatMessage, currentUserId: string, token?: 
     text,
     file,
     replyTo,
+    forwarded: forwarded || undefined,
     important: Boolean(m.important),
     deliveryStatus: isSelf ? 'synced' : undefined,
   };

@@ -47,6 +47,8 @@ export type Msg = {
   important?: boolean;
   replyTo?: ReplyReference;
   reactions?: Record<string, string[]>;
+  forwarded?: boolean;
+  deleted?: boolean;
   deliveryStatus?: MsgDeliveryStatus;
   clientTempId?: string;
   rawPayload?: {

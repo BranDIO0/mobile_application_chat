@@ -18,6 +18,8 @@ import {
   SelectionActionBar,
   SubHeader,
 } from '../../components/Layout';
+import { ForwardMessageModal } from '../../components/chat/ForwardMessageModal';
+import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { useAuthContext, useServerState, useUI } from '../../context/AppContext';
 import { useMessageSelection } from '../../hooks/chat/useMessageSelection';
 import { useTheme } from '../../theme/theme';
@@ -33,12 +35,15 @@ export function ChatView() {
   const { userRole } = useAuthContext();
   const {
     activeChannel: ch,
+    channels,
     moduleOf,
     leaveChannel,
     deleteChannel,
     canDeleteChannel,
     isChannelOwnedByUser,
     getModuleSubchannels,
+    forwardMessages,
+    deleteOwnMessages,
     pollingMode,
     nextRetryDelayMs,
     activeSemesterCode,
@@ -55,6 +60,8 @@ export function ChatView() {
     channelId: string;
     ref: ReplyReference;
   } | null>(null);
+  const [forwardTargets, setForwardTargets] = useState<Msg[] | null>(null);
+  const [deleteTargets, setDeleteTargets] = useState<Msg[] | null>(null);
   const activeReplyTarget = replyState?.channelId === ch.id ? replyState.ref : null;
   const [confirmation, setConfirmation] = useState<{
     action: 'leave' | 'delete';
@@ -97,6 +104,11 @@ export function ChatView() {
   const handleReplyMessage = (msg: Msg) => {
     setReplyState({ channelId: ch.id, ref: buildReplyReference(msg) });
   };
+
+  const canDeleteSelected =
+    !ch.archived &&
+    selection.selectedMessages.length > 0 &&
+    selection.selectedMessages.every((m) => m.from === 'self' && !m.deleted);
 
   const handleCopySelected = async () => {
     const formatted = formatMessagesForCopy(selection.selectedMessages);
@@ -188,13 +200,19 @@ export function ChatView() {
         onEnterSelection={selection.enterSelectionMode}
         onToggleSelect={selection.toggleSelect}
         onReplyMessage={handleReplyMessage}
+        onForwardMessage={(msg) => setForwardTargets([msg])}
+        onDeleteMessage={(msg) => setDeleteTargets([msg])}
         onJumpToMessage={handleJumpToMessage}
       />
       {selection.isSelecting ? (
         <SelectionActionBar
           count={selection.selectedCount}
           canCopy={Boolean(formatMessagesForCopy(selection.selectedMessages))}
+          canForward={selection.selectedMessages.length > 0}
+          canDelete={canDeleteSelected}
           onCopy={() => void handleCopySelected()}
+          onForward={() => setForwardTargets(selection.selectedMessages)}
+          onDelete={() => setDeleteTargets(selection.selectedMessages)}
           onCancel={selection.clearSelection}
         />
       ) : (
@@ -288,6 +306,45 @@ export function ChatView() {
           onClose={() => setConfirmation(null)}
         />
       )}
+
+      <ForwardMessageModal
+        messages={forwardTargets}
+        channels={channels}
+        currentChannelId={ch.id}
+        moduleOf={moduleOf}
+        onForwardToChannel={async (targetChannelId, msgs) => {
+          const ok = await forwardMessages(targetChannelId, msgs);
+          if (ok && selection.isSelecting) selection.clearSelection();
+          return ok;
+        }}
+        onClose={() => setForwardTargets(null)}
+      />
+
+      <ConfirmDialog
+        visible={Boolean(deleteTargets && deleteTargets.length > 0)}
+        icon={<Trash2 size={28} color={colors.red} />}
+        title={
+          (deleteTargets?.length ?? 0) > 1
+            ? `${deleteTargets?.length} Nachrichten löschen?`
+            : 'Nachricht löschen?'
+        }
+        description={
+          (deleteTargets?.length ?? 0) > 1
+            ? 'Diese Nachrichten werden für alle Nutzer in HEy! Chat als „Diese Nachricht wurde gelöscht“ angezeigt.'
+            : 'Diese Nachricht wird für alle Nutzer in HEy! Chat als „Diese Nachricht wurde gelöscht“ angezeigt.'
+        }
+        confirmLabel="Löschen"
+        busyLabel="Lösche…"
+        onConfirm={async () => {
+          if (!deleteTargets || deleteTargets.length === 0) return;
+          await deleteOwnMessages(
+            ch.id,
+            deleteTargets.map((m) => m.id),
+          );
+          if (selection.isSelecting) selection.clearSelection();
+        }}
+        onClose={() => setDeleteTargets(null)}
+      />
     </View>
   );
 }

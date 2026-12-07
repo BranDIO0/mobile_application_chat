@@ -23,7 +23,7 @@ export function useMessageSelection(channel: Channel) {
 
   const selectedMessages = useMemo<Msg[]>(() => {
     if (selectedIds.size === 0) return [];
-    return channel.messages.filter((m) => selectedIds.has(m.id));
+    return channel.messages.filter((m) => !m.deleted && selectedIds.has(m.id));
   }, [channel.messages, selectedIds]);
 
   const isSelecting = state?.channelId === channel.id && selectedIds.size > 0;

@@ -2,7 +2,12 @@ import { createElement, Fragment } from 'react';
 import { Platform, Text } from 'react-native';
 import { isSimulatedOffline } from '../../api/client';
 import type { Invitation, Msg, Notif } from '../../data/catalog';
-import { applyReactionDelta, parseReactionCommand } from '../../utils/room/messageProtocol';
+import {
+  applyReactionDelta,
+  markMessageDeleted,
+  parseDeleteCommand,
+  parseReactionCommand,
+} from '../../utils/room/messageProtocol';
 import { parsePinToggleCommand } from '../../utils/roomParser';
 
 export type Member = { id: string; role: string; hash?: string };
@@ -30,7 +35,8 @@ export function isSameMsgSignature(a: Msg, b: Msg): boolean {
   const textMatch = (a.text ?? '') === (b.text ?? '');
   const fileMatch = (a.file?.name ?? '') === (b.file?.name ?? '');
   const replyMatch = (a.replyTo?.msgId ?? '') === (b.replyTo?.msgId ?? '');
-  return textMatch && fileMatch && replyMatch;
+  const fwdMatch = Boolean(a.forwarded) === Boolean(b.forwarded);
+  return textMatch && fileMatch && replyMatch && fwdMatch;
 }
 
 export function isNetworkOrOfflineError(err: unknown): boolean {
@@ -54,15 +60,21 @@ export function isNetworkOrOfflineError(err: unknown): boolean {
 /**
  * Merges incoming server messages with existing room messages without duplicates,
  * replacing optimistic local self-messages (`temp-...`) with their confirmed server message
- * and applying room-wide `[PIN_TOGGLE::...]` and `[REACT::...]` control commands.
+ * and applying room-wide `[PIN_TOGGLE::...]`, `[REACT::...]`, and `[MSG_DELETE::...]` commands.
  */
 export function mergeRoomMessages(
   existing: Msg[],
   incomingServerMsgs: Msg[],
   roomPinOverrides?: Record<string, boolean>,
   roomReactionOverrides?: Record<string, Record<string, Record<string, boolean>>>,
+  roomDeletedOverrides?: Record<string, boolean>,
 ): Msg[] {
-  if (incomingServerMsgs.length === 0 && !roomPinOverrides && !roomReactionOverrides) {
+  if (
+    incomingServerMsgs.length === 0 &&
+    !roomPinOverrides &&
+    !roomReactionOverrides &&
+    !roomDeletedOverrides
+  ) {
     return existing;
   }
 
@@ -75,6 +87,7 @@ export function mergeRoomMessages(
     active: boolean;
     actorId: string;
   }> = [];
+  const deleteCommands: Array<{ targetMsgId: string; actorId: string }> = [];
 
   for (const m of existing) {
     if (!m.clientTempId) {
@@ -99,6 +112,15 @@ export function mergeRoomMessages(
       continue;
     }
 
+    const deleteCmd = parseDeleteCommand(serverMsg.text);
+    if (deleteCmd) {
+      deleteCommands.push({
+        targetMsgId: deleteCmd.targetMsgId,
+        actorId: (serverMsg.senderId || serverMsg.from || '').trim().toLowerCase(),
+      });
+      continue;
+    }
+
     const prevMsg = confirmedById.get(serverMsg.id);
     if (!prevMsg) {
       changed = true;
@@ -110,12 +132,19 @@ export function mergeRoomMessages(
           ? prevMsg.important
           : serverMsg.important;
 
-    confirmedById.set(serverMsg.id, {
-      ...serverMsg,
-      important: effectiveImportant,
-      reactions: prevMsg?.reactions ?? serverMsg.reactions,
-      deliveryStatus: serverMsg.from === 'self' ? 'synced' : undefined,
-    });
+    const mergedEntry: Msg = prevMsg?.deleted
+      ? markMessageDeleted({
+          ...serverMsg,
+          deliveryStatus: serverMsg.from === 'self' ? 'synced' : undefined,
+        })
+      : {
+          ...serverMsg,
+          important: effectiveImportant,
+          reactions: prevMsg?.reactions ?? serverMsg.reactions,
+          deliveryStatus: serverMsg.from === 'self' ? 'synced' : undefined,
+        };
+
+    confirmedById.set(serverMsg.id, mergedEntry);
 
     if (serverMsg.from === 'self') {
       const matchIdx = remainingOptimistic.findIndex(
@@ -134,7 +163,7 @@ export function mergeRoomMessages(
 
   for (const cmd of toggleCommands) {
     const target = confirmedById.get(cmd.targetMsgId);
-    if (target && target.important !== cmd.important) {
+    if (target && !target.deleted && target.important !== cmd.important) {
       confirmedById.set(cmd.targetMsgId, { ...target, important: cmd.important });
       changed = true;
     }
@@ -142,7 +171,7 @@ export function mergeRoomMessages(
 
   for (const cmd of reactionCommands) {
     const target = confirmedById.get(cmd.targetMsgId);
-    if (!target) continue;
+    if (!target || target.deleted) continue;
     const nextReactions = applyReactionDelta(target.reactions, cmd.emoji, cmd.actorId, cmd.active);
     if (JSON.stringify(nextReactions ?? null) !== JSON.stringify(target.reactions ?? null)) {
       confirmedById.set(cmd.targetMsgId, { ...target, reactions: nextReactions });
@@ -150,10 +179,20 @@ export function mergeRoomMessages(
     }
   }
 
+  for (const cmd of deleteCommands) {
+    const target = confirmedById.get(cmd.targetMsgId);
+    if (!target || target.deleted) continue;
+    const targetOwner = (target.senderId || target.from || '').trim().toLowerCase();
+    if (cmd.actorId && targetOwner && cmd.actorId === targetOwner) {
+      confirmedById.set(cmd.targetMsgId, markMessageDeleted(target));
+      changed = true;
+    }
+  }
+
   if (roomPinOverrides) {
     for (const [msgId, isImp] of Object.entries(roomPinOverrides)) {
       const target = confirmedById.get(msgId);
-      if (target && target.important !== isImp) {
+      if (target && !target.deleted && target.important !== isImp) {
         confirmedById.set(msgId, { ...target, important: isImp });
         changed = true;
       }
@@ -163,7 +202,7 @@ export function mergeRoomMessages(
   if (roomReactionOverrides) {
     for (const [msgId, emojiMap] of Object.entries(roomReactionOverrides)) {
       let target = confirmedById.get(msgId);
-      if (!target) continue;
+      if (!target || target.deleted) continue;
       let nextReactions = target.reactions;
       for (const [emoji, actorMap] of Object.entries(emojiMap)) {
         for (const [actorId, active] of Object.entries(actorMap)) {
@@ -173,6 +212,17 @@ export function mergeRoomMessages(
       if (JSON.stringify(nextReactions ?? null) !== JSON.stringify(target.reactions ?? null)) {
         target = { ...target, reactions: nextReactions };
         confirmedById.set(msgId, target);
+        changed = true;
+      }
+    }
+  }
+
+  if (roomDeletedOverrides) {
+    for (const [msgId, isDel] of Object.entries(roomDeletedOverrides)) {
+      if (!isDel) continue;
+      const target = confirmedById.get(msgId);
+      if (target && !target.deleted) {
+        confirmedById.set(msgId, markMessageDeleted(target));
         changed = true;
       }
     }

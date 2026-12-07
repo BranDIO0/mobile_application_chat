@@ -5,6 +5,7 @@ import type { Msg } from '../data/catalog';
  * Prefers the message body text and falls back to the attachment filename if no text exists.
  */
 export function getCopyableMessageText(msg: Msg): string {
+  if (msg.deleted) return '';
   const cleanText = msg.text?.trim();
   if (cleanText) return cleanText;
   if (msg.file?.name) return msg.file.name;

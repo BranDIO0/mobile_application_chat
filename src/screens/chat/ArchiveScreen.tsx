@@ -8,7 +8,9 @@ import {
   SelectionActionBar,
   SubHeader,
 } from '../../components/Layout';
+import { ForwardMessageModal } from '../../components/chat/ForwardMessageModal';
 import { useServerState, useUI } from '../../context/AppContext';
+import type { Msg } from '../../data/catalog';
 import { useMessageSelection } from '../../hooks/chat/useMessageSelection';
 import { useTheme } from '../../theme/theme';
 import { copyTextToClipboard } from '../../utils/clipboard';
@@ -17,12 +19,13 @@ import { formatSemesterLabel } from '../../utils/semesterConfig';
 
 export function Archive() {
   const { navigate, toast } = useUI();
-  const { activeChannel, channels } = useServerState();
+  const { activeChannel, channels, moduleOf, forwardMessages } = useServerState();
   const { colors, fs } = useTheme();
   const [jumpState, setJumpState] = useState<{ msgId: string | null; nonce: number }>({
     msgId: null,
     nonce: 0,
   });
+  const [forwardTargets, setForwardTargets] = useState<Msg[] | null>(null);
 
   const ch = activeChannel.archived
     ? activeChannel
@@ -93,18 +96,34 @@ export function Archive() {
         selectedIds={selection.selectedIds}
         onEnterSelection={selection.enterSelectionMode}
         onToggleSelect={selection.toggleSelect}
+        onForwardMessage={(msg) => setForwardTargets([msg])}
         onJumpToMessage={handleJumpToMessage}
       />
       {selection.isSelecting ? (
         <SelectionActionBar
           count={selection.selectedCount}
           canCopy={Boolean(formatMessagesForCopy(selection.selectedMessages))}
+          canForward={selection.selectedMessages.length > 0}
           onCopy={() => void handleCopySelected()}
+          onForward={() => setForwardTargets(selection.selectedMessages)}
           onCancel={selection.clearSelection}
         />
       ) : (
         <InputBar channel={ch} />
       )}
+
+      <ForwardMessageModal
+        messages={forwardTargets}
+        channels={channels}
+        currentChannelId={ch.id}
+        moduleOf={moduleOf}
+        onForwardToChannel={async (targetChannelId, msgs) => {
+          const ok = await forwardMessages(targetChannelId, msgs);
+          if (ok && selection.isSelecting) selection.clearSelection();
+          return ok;
+        }}
+        onClose={() => setForwardTargets(null)}
+      />
     </View>
   );
 }
