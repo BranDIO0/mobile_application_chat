@@ -19,7 +19,7 @@ export function PinnedMessagesBar({
   const { colors, fs } = useTheme();
   const [expanded, setExpanded] = useState(false);
 
-  const importantMsgs = channel.messages.filter((m) => Boolean(m.important));
+  const importantMsgs = channel.messages.filter((m) => Boolean(m.important) && !m.deleted);
   if (importantMsgs.length === 0) return null;
 
   const latest = importantMsgs[importantMsgs.length - 1]!;

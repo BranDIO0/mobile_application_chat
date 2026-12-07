@@ -1,26 +1,63 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Archive as ArchiveIcon, FolderOpen } from 'lucide-react-native';
-import { ChatArea, InputBar, PinnedMessagesBar, SubHeader } from '../../components/Layout';
+import {
+  ChatArea,
+  InputBar,
+  PinnedMessagesBar,
+  SelectionActionBar,
+  SubHeader,
+} from '../../components/Layout';
+import { ForwardMessageModal } from '../../components/chat/ForwardMessageModal';
 import { useServerState, useUI } from '../../context/AppContext';
+import type { Msg } from '../../data/catalog';
+import { useMessageSelection } from '../../hooks/chat/useMessageSelection';
 import { useTheme } from '../../theme/theme';
+import { copyTextToClipboard } from '../../utils/clipboard';
+import { formatMessagesForCopy } from '../../utils/messageFormatting';
 import { formatSemesterLabel } from '../../utils/semesterConfig';
 
 export function Archive() {
-  const { navigate } = useUI();
-  const { activeChannel, channels } = useServerState();
+  const { navigate, toast } = useUI();
+  const { activeChannel, channels, moduleOf, forwardMessages } = useServerState();
   const { colors, fs } = useTheme();
   const [jumpState, setJumpState] = useState<{ msgId: string | null; nonce: number }>({
     msgId: null,
     nonce: 0,
   });
+  const [forwardTargets, setForwardTargets] = useState<Msg[] | null>(null);
 
   const ch = activeChannel.archived
     ? activeChannel
     : (channels.find((c) => c.archived) ?? activeChannel);
+  const selection = useMessageSelection(ch);
   const semCode = ch.semesterCode ?? 'SS25';
   const semLabel = formatSemesterLabel(semCode);
   const headerTitle = ch.archivedModuleTitle ? `${ch.name} (${ch.archivedModuleTitle})` : ch.name;
+
+  const handleJumpToMessage = (msgId: string) => {
+    if (!ch.messages.some((m) => m.id === msgId)) {
+      toast('Originalnachricht nicht im Verlauf gefunden');
+      return;
+    }
+    setJumpState((prev) => ({ msgId, nonce: prev.nonce + 1 }));
+    setTimeout(() => {
+      setJumpState((prev) => (prev.msgId === msgId ? { ...prev, msgId: null } : prev));
+    }, 1600);
+  };
+
+  const handleCopySelected = async () => {
+    const formatted = formatMessagesForCopy(selection.selectedMessages);
+    if (!formatted) return;
+    const count = selection.selectedCount;
+    const ok = await copyTextToClipboard(formatted);
+    if (ok) {
+      toast(count === 1 ? 'Nachricht kopiert' : `${count} Nachrichten kopiert`);
+      selection.clearSelection();
+    } else {
+      toast('Kopieren fehlgeschlagen');
+    }
+  };
 
   return (
     <View style={[styles.flex1, { backgroundColor: '#f9fafb' }]}>
@@ -49,19 +86,44 @@ export function Archive() {
           </Text>
         </View>
       </View>
-      <PinnedMessagesBar
-        channel={ch}
-        onJumpToMessage={(msgId) => {
-          setJumpState((prev) => ({ msgId, nonce: prev.nonce + 1 }));
-        }}
-      />
+      <PinnedMessagesBar channel={ch} onJumpToMessage={handleJumpToMessage} />
       <ChatArea
         channel={ch}
         dateLabel={`Archiv (${semLabel})`}
         highlightedMsgId={jumpState.msgId}
         jumpNonce={jumpState.nonce}
+        isSelecting={selection.isSelecting}
+        selectedIds={selection.selectedIds}
+        onEnterSelection={selection.enterSelectionMode}
+        onToggleSelect={selection.toggleSelect}
+        onForwardMessage={(msg) => setForwardTargets([msg])}
+        onJumpToMessage={handleJumpToMessage}
       />
-      <InputBar channel={ch} />
+      {selection.isSelecting ? (
+        <SelectionActionBar
+          count={selection.selectedCount}
+          canCopy={Boolean(formatMessagesForCopy(selection.selectedMessages))}
+          canForward={selection.selectedMessages.length > 0}
+          onCopy={() => void handleCopySelected()}
+          onForward={() => setForwardTargets(selection.selectedMessages)}
+          onCancel={selection.clearSelection}
+        />
+      ) : (
+        <InputBar channel={ch} />
+      )}
+
+      <ForwardMessageModal
+        messages={forwardTargets}
+        channels={channels}
+        currentChannelId={ch.id}
+        moduleOf={moduleOf}
+        onForwardToChannel={async (targetChannelId, msgs) => {
+          const ok = await forwardMessages(targetChannelId, msgs);
+          if (ok && selection.isSelecting) selection.clearSelection();
+          return ok;
+        }}
+        onClose={() => setForwardTargets(null)}
+      />
     </View>
   );
 }

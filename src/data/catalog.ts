@@ -30,6 +30,12 @@ export type FileAtt = {
 
 export type MsgDeliveryStatus = 'sending' | 'queued' | 'sent' | 'synced' | 'failed';
 
+export type ReplyReference = {
+  msgId: string;
+  sender: string;
+  snippet: string;
+};
+
 export type Msg = {
   id: string;
   from: string; // 'self' or a user id / nickname
@@ -39,6 +45,10 @@ export type Msg = {
   text?: string;
   file?: FileAtt;
   important?: boolean;
+  replyTo?: ReplyReference;
+  reactions?: Record<string, string[]>;
+  forwarded?: boolean;
+  deleted?: boolean;
   deliveryStatus?: MsgDeliveryStatus;
   clientTempId?: string;
   rawPayload?: {

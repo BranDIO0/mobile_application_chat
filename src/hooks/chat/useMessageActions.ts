@@ -16,6 +16,7 @@ import {
   type FileAtt,
   type Msg,
   type MsgDeliveryStatus,
+  type ReplyReference,
 } from '../../data/catalog';
 import type { UserRole } from '../useAuth';
 import type { SelectedAttachment } from '../../utils/fileToBase64';
@@ -28,6 +29,7 @@ import {
   saveStoredDrafts,
   type QueuedOutboxItem,
 } from '../../utils/chatStorage';
+import { buildReplyPrefix } from '../../utils/room/messageProtocol';
 import { buildPinToggleCommand, formatFileSize } from '../../utils/roomParser';
 import { formatNowTime, isNetworkOrOfflineError } from './chatHelpers';
 
@@ -184,7 +186,12 @@ export function useMessageActions({
     return () => clearTimeout(timer);
   }, [isOffline, token, isSessionReady, outboxQueue.length, flushOutboxQueue]);
 
-  const sendMessage = async (chId: string, text: string, important = false) => {
+  const sendMessage = async (
+    chId: string,
+    text: string,
+    important = false,
+    replyTo?: ReplyReference,
+  ) => {
     const target = channel(chId) ?? activeChannel;
     const cleanText = text.trim();
     if (!token || !cleanText || target.archived) return;
@@ -193,10 +200,11 @@ export function useMessageActions({
     const timeLabel = formatNowTime();
     const initialStatus: MsgDeliveryStatus = isOffline ? 'queued' : 'sending';
     const isDozentMsg = userRole === 'dozent' || isDozentUser(userId);
+    const bodyWithReply = replyTo ? `${buildReplyPrefix(replyTo)} ${cleanText}` : cleanText;
     const serverText =
-      userRole === 'dozent' && !/^\[Dozent\]/i.test(cleanText)
-        ? `[Dozent] ${cleanText}`
-        : cleanText;
+      userRole === 'dozent' && !/^\[Dozent\]/i.test(bodyWithReply)
+        ? `[Dozent] ${bodyWithReply}`
+        : bodyWithReply;
 
     const optimisticMsg: Msg = {
       id: tempId,
@@ -206,6 +214,7 @@ export function useMessageActions({
       dozent: isDozentMsg,
       time: timeLabel,
       text: cleanText,
+      replyTo,
       important,
       deliveryStatus: initialStatus,
       rawPayload: { text: serverText, important },
@@ -223,6 +232,7 @@ export function useMessageActions({
       createdAt: Date.now(),
       timeLabel,
       text: cleanText,
+      replyTo,
       payload: { text: serverText, important },
     };
 

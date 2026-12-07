@@ -1,40 +1,70 @@
-import { useEffect, useRef, useState, type ComponentRef } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import * as Haptics from 'expo-haptics';
-import { FileText, Image as ImageIcon, MessageCircle, Pin, PinOff } from 'lucide-react-native';
-import type { Channel } from '../../data/catalog';
-import { useServerState, useUI } from '../../context/AppContext';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  CheckSquare,
+  Copy,
+  Forward,
+  MessageCircle,
+  Pin,
+  PinOff,
+  Reply,
+  Trash2,
+} from 'lucide-react-native';
+import type { Channel, Msg } from '../../data/catalog';
+import { useAuthContext, useServerState, useUI } from '../../context/AppContext';
 import { useTheme } from '../../theme/theme';
-import { MessageStatusBadge } from './MessageStatusBadge';
-
-function triggerLightHaptic() {
-  if (Platform.OS !== 'web') {
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-  }
-}
+import { copyTextToClipboard } from '../../utils/clipboard';
+import { getCopyableMessageText } from '../../utils/messageFormatting';
+import { EmojiQuickBar } from './EmojiQuickBar';
+import { MessageBubble } from './MessageBubble';
+import { MessageContextMenu, type MessageMenuAction } from './MessageContextMenu';
 
 /**
- * Scrollable chat message feed with native `Pressable onLongPress` (400 ms + Haptics)
- * to mark/unmark any message as "Wichtig".
+ * Scrollable chat message feed orchestrating message bubbles, jump-to-highlight scrolling,
+ * typing indicator, and the cross-platform message context menu.
  */
 export function ChatArea({
   channel,
   dateLabel = 'Heute',
   highlightedMsgId,
   jumpNonce,
+  isSelecting = false,
+  selectedIds,
+  onEnterSelection,
+  onToggleSelect,
+  onReplyMessage,
+  onForwardMessage,
+  onDeleteMessage,
+  onJumpToMessage,
 }: {
   channel: Channel;
   dateLabel?: string;
   highlightedMsgId?: string | null;
   jumpNonce?: number;
+  isSelecting?: boolean;
+  selectedIds?: ReadonlySet<string>;
+  onEnterSelection?: (msgId: string) => void;
+  onToggleSelect?: (msgId: string) => void;
+  onReplyMessage?: (msg: Msg) => void;
+  onForwardMessage?: (msg: Msg) => void;
+  onDeleteMessage?: (msg: Msg) => void;
+  onJumpToMessage?: (msgId: string) => void;
 }) {
-  const { openFile, typing } = useUI();
-  const { retryMessage, toggleMessageImportant } = useServerState();
-  const { colors, fs, highContrast } = useTheme();
+  const { openFile, toast, typing } = useUI();
+  const { userId } = useAuthContext();
+  const { retryMessage, toggleMessageImportant, toggleMessageReaction } = useServerState();
+  const { colors, fs } = useTheme();
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const msgPositionsRef = useRef<Record<string, number>>({});
-  const [actionMsgId, setActionMsgId] = useState<string | null>(null);
+  const [menuTarget, setMenuTarget] = useState<{ channelId: string; msgId: string } | null>(null);
   const isTyping = typing === channel.id;
+
+  const activeMenuMsgId = menuTarget?.channelId === channel.id ? menuTarget.msgId : null;
+
+  const menuMessage = useMemo(
+    () => (activeMenuMsgId ? (channel.messages.find((m) => m.id === activeMenuMsgId) ?? null) : null),
+    [channel.messages, activeMenuMsgId],
+  );
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -51,23 +81,156 @@ export function ChatArea({
     }
   }, [highlightedMsgId, jumpNonce]);
 
+  const handleLayoutY = useCallback((msgId: string, y: number) => {
+    msgPositionsRef.current[msgId] = y;
+  }, []);
+
+  const handleOpenMenu = useCallback(
+    (msg: Msg) => {
+      if (msg.deleted) return;
+      if (isSelecting) {
+        onToggleSelect?.(msg.id);
+        return;
+      }
+      setMenuTarget({ channelId: channel.id, msgId: msg.id });
+    },
+    [channel.id, isSelecting, onToggleSelect],
+  );
+
+  const handleCopyMessage = useCallback(
+    async (msg: Msg) => {
+      const content = getCopyableMessageText(msg);
+      if (!content) return;
+      const ok = await copyTextToClipboard(content);
+      toast(ok ? 'Nachricht kopiert' : 'Kopieren fehlgeschlagen');
+    },
+    [toast],
+  );
+
+  const handleToggleReaction = useCallback(
+    (msgId: string, emoji: string) => {
+      void toggleMessageReaction(channel.id, msgId, emoji);
+    },
+    [channel.id, toggleMessageReaction],
+  );
+
+  const activeMenuEmojis = useMemo(() => {
+    const set = new Set<string>();
+    if (!menuMessage?.reactions) return set;
+    const me = userId.trim().toLowerCase();
+    for (const [emoji, users] of Object.entries(menuMessage.reactions)) {
+      if (users.includes(me)) set.add(emoji);
+    }
+    return set;
+  }, [menuMessage, userId]);
+
+  const menuActions = useMemo<MessageMenuAction[]>(() => {
+    if (!menuMessage || menuMessage.deleted) return [];
+    const actions: MessageMenuAction[] = [];
+
+    if (!channel.archived && onReplyMessage) {
+      actions.push({
+        id: 'reply',
+        label: 'Antworten',
+        icon: <Reply size={18} color={colors.navy} strokeWidth={2.2} />,
+        onPress: () => {
+          onReplyMessage(menuMessage);
+        },
+      });
+    }
+
+    const copyableText = getCopyableMessageText(menuMessage);
+    if (copyableText) {
+      actions.push({
+        id: 'copy',
+        label: menuMessage.text?.trim() ? 'Kopieren' : 'Dateiname kopieren',
+        icon: <Copy size={18} color={colors.g700} strokeWidth={2.2} />,
+        onPress: () => {
+          void handleCopyMessage(menuMessage);
+        },
+      });
+    }
+
+    if (onForwardMessage) {
+      actions.push({
+        id: 'forward',
+        label: 'Weiterleiten',
+        icon: <Forward size={18} color={colors.g700} strokeWidth={2.2} />,
+        onPress: () => {
+          onForwardMessage(menuMessage);
+        },
+      });
+    }
+
+    if (onEnterSelection) {
+      actions.push({
+        id: 'select',
+        label: 'Markieren',
+        icon: <CheckSquare size={18} color={colors.g700} strokeWidth={2.2} />,
+        onPress: () => {
+          onEnterSelection(menuMessage.id);
+        },
+      });
+    }
+
+    if (!channel.archived) {
+      actions.push({
+        id: 'pin',
+        label: menuMessage.important
+          ? 'Wichtig-Markierung entfernen'
+          : 'Als „Wichtig“ markieren',
+        icon: menuMessage.important ? (
+          <PinOff size={18} color={colors.warn} strokeWidth={2.2} />
+        ) : (
+          <Pin size={18} color={colors.navy} strokeWidth={2.2} />
+        ),
+        onPress: () => {
+          void toggleMessageImportant(channel.id, menuMessage.id);
+        },
+      });
+    }
+
+    if (!channel.archived && menuMessage.from === 'self' && onDeleteMessage) {
+      actions.push({
+        id: 'delete',
+        label: 'Löschen',
+        icon: <Trash2 size={18} color={colors.red} strokeWidth={2.2} />,
+        danger: true,
+        onPress: () => {
+          onDeleteMessage(menuMessage);
+        },
+      });
+    }
+
+    return actions;
+  }, [
+    channel.archived,
+    channel.id,
+    colors.g700,
+    colors.navy,
+    colors.red,
+    colors.warn,
+    handleCopyMessage,
+    menuMessage,
+    onDeleteMessage,
+    onEnterSelection,
+    onForwardMessage,
+    onReplyMessage,
+    toggleMessageImportant,
+  ]);
+
   return (
-    <ScrollView
-      ref={scrollRef}
-      style={[
-        styles.chatArea,
-        { backgroundColor: channel.archived ? '#f9fafb' : colors.chatBg },
-      ]}
-      contentContainerStyle={styles.chatAreaContent}
-      keyboardShouldPersistTaps="handled"
-      onScrollBeginDrag={() => {
-        if (actionMsgId) setActionMsgId(null);
-      }}
-    >
-      <Pressable
-        style={{ flex: 1, gap: 10 }}
-        onPress={() => {
-          if (actionMsgId) setActionMsgId(null);
+    <View style={styles.root}>
+      <ScrollView
+        ref={scrollRef}
+        style={[
+          styles.chatArea,
+          { backgroundColor: channel.archived ? '#f9fafb' : colors.chatBg },
+        ]}
+        contentContainerStyle={styles.chatAreaContent}
+        keyboardShouldPersistTaps="handled"
+        onScrollBeginDrag={() => {
+          if (activeMenuMsgId) setMenuTarget(null);
         }}
       >
         {channel.messages.length === 0 ? (
@@ -88,214 +251,77 @@ export function ChatArea({
           </View>
         )}
 
-        {channel.messages.map((m) => {
-          const self = m.from === 'self';
-          const isActionOpen = actionMsgId === m.id;
-          const isHighlighted = highlightedMsgId === m.id;
-
-          return (
-            <View
-              key={m.id}
-              onLayout={(e) => {
-                msgPositionsRef.current[m.id] = e.nativeEvent.layout.y;
-              }}
-              style={[
-                styles.msgWrap,
-                self ? styles.msgSelf : styles.msgOther,
-              ]}
-            >
-              <View style={styles.msgMetaRow}>
-                {m.dozent && (
-                  <View
-                    style={[
-                      styles.badgeDozent,
-                      highContrast
-                        ? { backgroundColor: colors.red, borderColor: colors.red }
-                        : { backgroundColor: colors.red10, borderColor: 'rgba(227, 0, 57, 0.25)' },
-                    ]}
-                  >
-                    <Text
-                      style={{
-                        fontSize: fs(9),
-                        fontWeight: '700',
-                        color: highContrast ? '#ffffff' : '#b8002e',
-                        textTransform: 'uppercase',
-                      }}
-                    >
-                      Dozent
-                    </Text>
-                  </View>
-                )}
-                {m.important && (
-                  <View
-                    style={[
-                      styles.badgeImportant,
-                      { backgroundColor: colors.warnBg, borderColor: 'rgba(180, 83, 9, 0.35)' },
-                    ]}
-                  >
-                    <Pin size={10} color={colors.warn} strokeWidth={2.6} />
-                    <Text style={{ fontSize: fs(9.5), fontWeight: '700', color: colors.warn }}>
-                      Wichtig
-                    </Text>
-                  </View>
-                )}
-                <Text style={{ fontSize: fs(11), color: colors.chatMuted }}>
-                  {self ? 'Du' : m.from} · {m.time}
-                </Text>
-                {self && (
-                  <MessageStatusBadge msg={m} channelId={channel.id} onRetry={retryMessage} />
-                )}
-              </View>
-
-              <Pressable
-                delayLongPress={400}
-                onLongPress={() => {
-                  if (channel.archived) return;
-                  triggerLightHaptic();
-                  setActionMsgId((prev) => (prev === m.id ? null : m.id));
-                }}
-                onPress={() => {
-                  if (actionMsgId) setActionMsgId(null);
-                }}
-                style={{ alignItems: self ? 'flex-end' : 'flex-start', gap: 4 }}
-              >
-                {m.text ? (
-                  <View
-                    style={[
-                      styles.msgBubble,
-                      self
-                        ? {
-                            backgroundColor:
-                              m.deliveryStatus === 'failed' ? '#4b1d2a' : colors.navy,
-                            borderTopRightRadius: 4,
-                            opacity:
-                              m.deliveryStatus === 'sending' || m.deliveryStatus === 'queued'
-                                ? 0.85
-                                : 1,
-                          }
-                        : {
-                            backgroundColor: m.important ? '#fffdf7' : colors.surface,
-                            borderWidth: 1,
-                            borderColor: m.important
-                              ? 'rgba(180, 83, 9, 0.5)'
-                              : colors.chatLine,
-                            borderTopLeftRadius: 4,
-                          },
-                      m.important && self && { borderWidth: 2, borderColor: '#f59e0b' },
-                      isHighlighted && { borderWidth: 2.5, borderColor: colors.red },
-                    ]}
-                  >
-                    <Text
-                      style={{
-                        fontSize: fs(14),
-                        lineHeight: fs(20),
-                        color: self ? '#ffffff' : colors.g900,
-                      }}
-                    >
-                      {m.text}
-                    </Text>
-                  </View>
-                ) : null}
-
-                {m.file ? (
-                  <Pressable
-                    onPress={() => openFile(m.file!, self ? 'dir' : m.from, channel.id)}
-                    onLongPress={() => {
-                      if (channel.archived) return;
-                      triggerLightHaptic();
-                      setActionMsgId((prev) => (prev === m.id ? null : m.id));
-                    }}
-                    delayLongPress={400}
-                    style={[
-                      styles.msgFileCard,
-                      {
-                        backgroundColor: colors.surface,
-                        borderColor: isHighlighted ? colors.red : colors.chatLine,
-                      },
-                    ]}
-                  >
-                    <View style={[styles.msgFileIcon, { backgroundColor: colors.chatBg }]}>
-                      {m.file.kind === 'img' ? (
-                        <ImageIcon size={18} color={colors.navy} />
-                      ) : (
-                        <FileText size={18} color={colors.navy} />
-                      )}
-                    </View>
-                    <View style={{ flex: 1, minWidth: 0 }}>
-                      <Text
-                        numberOfLines={1}
-                        style={{ fontSize: fs(13), fontWeight: '600', color: colors.g900 }}
-                      >
-                        {m.file.name}
-                      </Text>
-                      <Text style={{ fontSize: fs(11), color: colors.g500 }}>
-                        {m.file.size}
-                        {m.file.kind === 'img' && !self ? ' · Tippen zum Öffnen' : ''}
-                      </Text>
-                    </View>
-                  </Pressable>
-                ) : null}
-              </Pressable>
-
-              {isActionOpen && !channel.archived && (
-                <View style={{ marginTop: 4 }}>
-                  <Pressable
-                    onPress={() => {
-                      void toggleMessageImportant(channel.id, m.id);
-                      setActionMsgId(null);
-                    }}
-                    style={[
-                      styles.pinActionBtn,
-                      m.important
-                        ? { backgroundColor: colors.red10, borderColor: colors.red }
-                        : { backgroundColor: colors.surface, borderColor: colors.navy },
-                    ]}
-                  >
-                    {m.important ? (
-                      <>
-                        <PinOff size={14} color={colors.red} strokeWidth={2.4} />
-                        <Text style={{ fontSize: fs(12), fontWeight: '700', color: colors.red }}>
-                          Wichtig-Markierung entfernen
-                        </Text>
-                      </>
-                    ) : (
-                      <>
-                        <Pin size={14} color={colors.navy} strokeWidth={2.4} />
-                        <Text style={{ fontSize: fs(12), fontWeight: '700', color: colors.navy }}>
-                          Als „Wichtig“ markieren
-                        </Text>
-                      </>
-                    )}
-                  </Pressable>
-                </View>
-              )}
-            </View>
-          );
-        })}
+        {channel.messages.map((m) => (
+          <MessageBubble
+            key={m.id}
+            message={m}
+            channelId={channel.id}
+            currentUserId={userId}
+            archived={channel.archived}
+            isHighlighted={highlightedMsgId === m.id}
+            isMenuTarget={!isSelecting && activeMenuMsgId === m.id}
+            isSelecting={isSelecting}
+            isSelected={Boolean(selectedIds?.has(m.id))}
+            onLayoutY={handleLayoutY}
+            onOpenMenu={handleOpenMenu}
+            onToggleSelect={onToggleSelect}
+            onReply={onReplyMessage}
+            onToggleReaction={handleToggleReaction}
+            onJumpToMessage={onJumpToMessage}
+            onOpenFile={openFile}
+            onRetry={retryMessage}
+          />
+        ))}
 
         {isTyping && (
-          <View style={[styles.msgWrap, styles.msgOther]}>
+          <View style={styles.typingWrap}>
             <View
               style={[
-                styles.msgBubble,
-                { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.chatLine },
+                styles.typingBubble,
+                { backgroundColor: colors.surface, borderColor: colors.chatLine },
               ]}
             >
               <Text style={{ color: colors.chatMuted, fontSize: fs(13) }}>schreibt…</Text>
             </View>
           </View>
         )}
-      </Pressable>
-    </ScrollView>
+      </ScrollView>
+
+      <MessageContextMenu
+        message={isSelecting ? null : menuMessage}
+        actions={menuActions}
+        headerSlot={
+          menuMessage && !channel.archived ? (
+            <EmojiQuickBar
+              activeEmojis={activeMenuEmojis}
+              onSelectEmoji={(emoji) => {
+                setMenuTarget(null);
+                handleToggleReaction(menuMessage.id, emoji);
+              }}
+            />
+          ) : undefined
+        }
+        emptyHint={
+          channel.archived
+            ? 'Dieser Kurs ist archiviert (Nur-Lese-Modus).'
+            : 'Für diese Nachricht sind aktuell keine Aktionen verfügbar.'
+        }
+        onClose={() => setMenuTarget(null)}
+      />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
   chatArea: {
     flex: 1,
   },
   chatAreaContent: {
     padding: 14,
+    gap: 10,
     flexGrow: 1,
   },
   emptyChat: {
@@ -315,73 +341,14 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 1,
   },
-  msgWrap: {
-    maxWidth: '84%',
-    gap: 3,
-  },
-  msgSelf: {
-    alignSelf: 'flex-end',
-    alignItems: 'flex-end',
-  },
-  msgOther: {
+  typingWrap: {
     alignSelf: 'flex-start',
-    alignItems: 'flex-start',
+    maxWidth: '84%',
   },
-  msgMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 5,
-  },
-  badgeDozent: {
-    paddingHorizontal: 6,
-    paddingVertical: 1,
-    borderRadius: 9999,
-    borderWidth: 1,
-  },
-  badgeImportant: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    paddingHorizontal: 6,
-    paddingVertical: 1,
-    borderRadius: 9999,
-    borderWidth: 1,
-  },
-  msgBubble: {
+  typingBubble: {
     paddingHorizontal: 13,
     paddingVertical: 9,
     borderRadius: 16,
-  },
-  msgFileCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    padding: 10,
-    borderRadius: 14,
     borderWidth: 1,
-    minWidth: 200,
-    maxWidth: 270,
-  },
-  msgFileIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  pinActionBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 9999,
-    borderWidth: 1.5,
-    shadowColor: '#000',
-    shadowOpacity: 0.1,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 3,
   },
 });

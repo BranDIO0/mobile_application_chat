@@ -23,6 +23,12 @@ import {
   type QueuedOutboxItem,
 } from '../utils/chatStorage';
 import {
+  loadDeletedOverrides,
+  loadReactionOverrides,
+  type DeletedOverridesMap,
+  type ReactionOverridesMap,
+} from '../utils/messageExtrasStorage';
+import {
   formatSemesterLabel,
   getActiveSemesterCode,
   loadSemesterConfig,
@@ -41,6 +47,8 @@ import { useConnectionState } from './chat/useConnectionState';
 import { useInviteActions } from './chat/useInviteActions';
 import { useMediaCache } from './chat/useMediaCache';
 import { useMessageActions } from './chat/useMessageActions';
+import { useMessageForwardDelete } from './chat/useMessageForwardDelete';
+import { useMessageReactions } from './chat/useMessageReactions';
 import { useRoomActions } from './chat/useRoomActions';
 import { useRoomSync } from './chat/useRoomSync';
 
@@ -122,6 +130,8 @@ export function useChat({
   );
 
   const pinOverridesRef = useRef<Record<string, Record<string, boolean>>>(loadPinOverrides());
+  const reactionOverridesRef = useRef<ReactionOverridesMap>(loadReactionOverrides());
+  const deletedOverridesRef = useRef<DeletedOverridesMap>(loadDeletedOverrides());
   const localChannelsRef = useRef<Map<string, Channel>>(new Map());
   const localModulesRef = useRef<Map<string, Module>>(new Map());
   const highestIdByRoomRef = useRef<Map<number, number>>(new Map());
@@ -164,6 +174,7 @@ export function useChat({
                   time: q.timeLabel,
                   text: q.text,
                   file: q.file,
+                  replyTo: q.replyTo,
                   deliveryStatus: 'queued' as const,
                   rawPayload: q.payload,
                 }));
@@ -280,7 +291,34 @@ export function useChat({
     setLastSyncedAt: connection.setLastSyncedAt,
     highestIdByRoomRef,
     pinOverridesRef,
+    reactionOverridesRef,
+    deletedOverridesRef,
     reloadRooms,
+  });
+
+  const { toggleMessageReaction } = useMessageReactions({
+    token,
+    userId,
+    isOffline: connection.isOffline,
+    activeChannel,
+    channel,
+    setChannels,
+    reactionOverridesRef,
+  });
+
+  const { forwardMessages, deleteOwnMessages } = useMessageForwardDelete({
+    token,
+    userId,
+    userRole,
+    scopeKey,
+    isOffline: connection.isOffline,
+    activeChannel,
+    channel,
+    setChannels,
+    setOutboxQueue,
+    deletedOverridesRef,
+    pollMessagesNow: polling.pollMessagesNow,
+    toast,
   });
 
   const messageActions = useMessageActions({
@@ -354,6 +392,9 @@ export function useChat({
   const wipeLocalCacheOnLogout = useCallback(async () => {
     messageActions.setDrafts({});
     setOutboxQueue([]);
+    pinOverridesRef.current = {};
+    reactionOverridesRef.current = {};
+    deletedOverridesRef.current = {};
     resetServerStateForMode(serverMode);
     await wipeAllLocalChatStorage();
   }, [messageActions, resetServerStateForMode, serverMode]);
@@ -385,6 +426,9 @@ export function useChat({
     ...roomActions,
     sendMessage: messageActions.sendMessage,
     toggleMessageImportant: messageActions.toggleMessageImportant,
+    toggleMessageReaction,
+    forwardMessages,
+    deleteOwnMessages,
     attachFile: messageActions.attachFile,
     retryMessage: messageActions.retryMessage,
     outboxQueue,

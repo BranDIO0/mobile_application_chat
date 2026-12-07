@@ -11,9 +11,22 @@ import {
   VolumeX,
   WifiOff,
 } from 'lucide-react-native';
-import { ChatArea, InputBar, PinnedMessagesBar, SubHeader } from '../../components/Layout';
+import {
+  ChatArea,
+  InputBar,
+  PinnedMessagesBar,
+  SelectionActionBar,
+  SubHeader,
+} from '../../components/Layout';
+import { ForwardMessageModal } from '../../components/chat/ForwardMessageModal';
+import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { useAuthContext, useServerState, useUI } from '../../context/AppContext';
+import { useMessageSelection } from '../../hooks/chat/useMessageSelection';
 import { useTheme } from '../../theme/theme';
+import { copyTextToClipboard } from '../../utils/clipboard';
+import { formatMessagesForCopy } from '../../utils/messageFormatting';
+import { buildReplyReference } from '../../utils/room/messageProtocol';
+import type { Msg, ReplyReference } from '../../data/catalog';
 import { ChatActionConfirm } from './ChatActionConfirm';
 import { isSubroomChannel } from './channelHelpers';
 
@@ -22,23 +35,34 @@ export function ChatView() {
   const { userRole } = useAuthContext();
   const {
     activeChannel: ch,
+    channels,
     moduleOf,
     leaveChannel,
     deleteChannel,
     canDeleteChannel,
     isChannelOwnedByUser,
     getModuleSubchannels,
+    forwardMessages,
+    deleteOwnMessages,
     pollingMode,
     nextRetryDelayMs,
     activeSemesterCode,
   } = useServerState();
   const { colors, fs } = useTheme();
   const mod = moduleOf(ch);
+  const selection = useMessageSelection(ch);
   const [menu, setMenu] = useState(false);
   const [jumpState, setJumpState] = useState<{ msgId: string | null; nonce: number }>({
     msgId: null,
     nonce: 0,
   });
+  const [replyState, setReplyState] = useState<{
+    channelId: string;
+    ref: ReplyReference;
+  } | null>(null);
+  const [forwardTargets, setForwardTargets] = useState<Msg[] | null>(null);
+  const [deleteTargets, setDeleteTargets] = useState<Msg[] | null>(null);
+  const activeReplyTarget = replyState?.channelId === ch.id ? replyState.ref : null;
   const [confirmation, setConfirmation] = useState<{
     action: 'leave' | 'delete';
     id: string;
@@ -64,6 +88,40 @@ export function ChatView() {
       : 'Raum löschen';
 
   const showOutagePill = pollingMode === 'offline' || pollingMode === 'backoff';
+
+  const handleJumpToMessage = (msgId: string) => {
+    const exists = ch.messages.some((m) => m.id === msgId);
+    if (!exists) {
+      toast('Originalnachricht nicht im aktuellen Verlauf gefunden');
+      return;
+    }
+    setJumpState((prev) => ({ msgId, nonce: prev.nonce + 1 }));
+    setTimeout(() => {
+      setJumpState((prev) => (prev.msgId === msgId ? { ...prev, msgId: null } : prev));
+    }, 1600);
+  };
+
+  const handleReplyMessage = (msg: Msg) => {
+    setReplyState({ channelId: ch.id, ref: buildReplyReference(msg) });
+  };
+
+  const canDeleteSelected =
+    !ch.archived &&
+    selection.selectedMessages.length > 0 &&
+    selection.selectedMessages.every((m) => m.from === 'self' && !m.deleted);
+
+  const handleCopySelected = async () => {
+    const formatted = formatMessagesForCopy(selection.selectedMessages);
+    if (!formatted) return;
+    const count = selection.selectedCount;
+    const ok = await copyTextToClipboard(formatted);
+    if (ok) {
+      toast(count === 1 ? 'Nachricht kopiert' : `${count} Nachrichten kopiert`);
+      selection.clearSelection();
+    } else {
+      toast('Kopieren fehlgeschlagen');
+    }
+  };
 
   const menuItem = (icon: ReactNode, label: string, fn: () => void, danger = false) => (
     <Pressable
@@ -132,21 +190,38 @@ export function ChatView() {
         </Pressable>
       </SubHeader>
 
-      <PinnedMessagesBar
-        channel={ch}
-        onJumpToMessage={(msgId) => {
-          setJumpState((prev) => ({ msgId, nonce: prev.nonce + 1 }));
-          setTimeout(() => {
-            setJumpState((prev) => (prev.msgId === msgId ? { ...prev, msgId: null } : prev));
-          }, 1600);
-        }}
-      />
+      <PinnedMessagesBar channel={ch} onJumpToMessage={handleJumpToMessage} />
       <ChatArea
         channel={ch}
         highlightedMsgId={jumpState.msgId}
         jumpNonce={jumpState.nonce}
+        isSelecting={selection.isSelecting}
+        selectedIds={selection.selectedIds}
+        onEnterSelection={selection.enterSelectionMode}
+        onToggleSelect={selection.toggleSelect}
+        onReplyMessage={handleReplyMessage}
+        onForwardMessage={(msg) => setForwardTargets([msg])}
+        onDeleteMessage={(msg) => setDeleteTargets([msg])}
+        onJumpToMessage={handleJumpToMessage}
       />
-      <InputBar channel={ch} />
+      {selection.isSelecting ? (
+        <SelectionActionBar
+          count={selection.selectedCount}
+          canCopy={Boolean(formatMessagesForCopy(selection.selectedMessages))}
+          canForward={selection.selectedMessages.length > 0}
+          canDelete={canDeleteSelected}
+          onCopy={() => void handleCopySelected()}
+          onForward={() => setForwardTargets(selection.selectedMessages)}
+          onDelete={() => setDeleteTargets(selection.selectedMessages)}
+          onCancel={selection.clearSelection}
+        />
+      ) : (
+        <InputBar
+          channel={ch}
+          replyTarget={activeReplyTarget}
+          onCancelReply={() => setReplyState(null)}
+        />
+      )}
 
       <Modal visible={menu} transparent animationType="fade" onRequestClose={() => setMenu(false)}>
         <Pressable style={styles.menuBackdrop} onPress={() => setMenu(false)}>
@@ -231,6 +306,45 @@ export function ChatView() {
           onClose={() => setConfirmation(null)}
         />
       )}
+
+      <ForwardMessageModal
+        messages={forwardTargets}
+        channels={channels}
+        currentChannelId={ch.id}
+        moduleOf={moduleOf}
+        onForwardToChannel={async (targetChannelId, msgs) => {
+          const ok = await forwardMessages(targetChannelId, msgs);
+          if (ok && selection.isSelecting) selection.clearSelection();
+          return ok;
+        }}
+        onClose={() => setForwardTargets(null)}
+      />
+
+      <ConfirmDialog
+        visible={Boolean(deleteTargets && deleteTargets.length > 0)}
+        icon={<Trash2 size={28} color={colors.red} />}
+        title={
+          (deleteTargets?.length ?? 0) > 1
+            ? `${deleteTargets?.length} Nachrichten löschen?`
+            : 'Nachricht löschen?'
+        }
+        description={
+          (deleteTargets?.length ?? 0) > 1
+            ? 'Diese Nachrichten werden für alle Nutzer in HEy! Chat als „Diese Nachricht wurde gelöscht“ angezeigt.'
+            : 'Diese Nachricht wird für alle Nutzer in HEy! Chat als „Diese Nachricht wurde gelöscht“ angezeigt.'
+        }
+        confirmLabel="Löschen"
+        busyLabel="Lösche…"
+        onConfirm={async () => {
+          if (!deleteTargets || deleteTargets.length === 0) return;
+          await deleteOwnMessages(
+            ch.id,
+            deleteTargets.map((m) => m.id),
+          );
+          if (selection.isSelecting) selection.clearSelection();
+        }}
+        onClose={() => setDeleteTargets(null)}
+      />
     </View>
   );
 }

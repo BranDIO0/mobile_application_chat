@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
 import type { ServerMode } from '../api/mockServer';
-import type { Channel, FileAtt, Module } from '../data/catalog';
+import type { Channel, FileAtt, Module, ReplyReference } from '../data/catalog';
 import {
   MEDIA_BLOB_PREFIX,
   MEDIA_CACHE_MAX_BYTES,
@@ -18,6 +18,7 @@ import {
   type CachedMediaBlob,
   type MediaCacheStats,
 } from './mediaCache';
+import { clearMessageExtrasStorage } from './messageExtrasStorage';
 import { getAllKeysSync, getItemSync, removeItemSync, setItemSync } from './platformStorage';
 
 export {
@@ -56,6 +57,7 @@ export interface QueuedOutboxItem {
   timeLabel: string;
   text?: string;
   file?: FileAtt;
+  replyTo?: ReplyReference;
   payload: {
     text?: string;
     photo?: string;
@@ -207,6 +209,7 @@ export function savePinOverrides(overrides: Record<string, Record<string, boolea
 export async function wipeAllLocalChatStorage(): Promise<void> {
   removeItemSync(DRAFTS_STORAGE_KEY);
   removeItemSync(PIN_OVERRIDES_STORAGE_KEY);
+  clearMessageExtrasStorage();
 
   const isChatStorageKey = (k: string) =>
     k.startsWith(LAST_CHANNEL_KEY_PREFIX) ||
