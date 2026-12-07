@@ -9,10 +9,12 @@ import {
   computeBackoffDelayMs,
   type PollingMode,
 } from './chatHelpers';
+import { useNetworkReachability } from './useNetworkReachability';
 
 /**
  * Tracks app foreground/background state (React Native AppState + Web visibility),
- * simulated/network offline state, and exponential backoff error counters.
+ * cross-platform network reachability (Web + Native `expo-network`),
+ * simulated offline state, and exponential backoff error counters.
  */
 export function useConnectionState(screen: ScreenId, toast: (text: string) => void) {
   const [isForeground, setIsForeground] = useState<boolean>(() => {
@@ -26,9 +28,6 @@ export function useConnectionState(screen: ScreenId, toast: (text: string) => vo
     isForegroundRef.current = isForeground;
   }, [isForeground]);
 
-  const [browserOnline, setBrowserOnline] = useState<boolean>(() =>
-    Platform.OS === 'web' && typeof navigator !== 'undefined' ? navigator.onLine !== false : true,
-  );
   const [simulatedOffline, setSimulatedOfflineState] = useState<boolean>(() =>
     isSimulatedOffline(),
   );
@@ -39,16 +38,21 @@ export function useConnectionState(screen: ScreenId, toast: (text: string) => vo
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
 
-  const isOffline = !browserOnline || simulatedOffline;
+  const resetPollErrors = useCallback(() => {
+    consecutiveErrorsRef.current = 0;
+    setConsecutivePollErrors(0);
+    setPollErrorMsg(null);
+  }, []);
+
+  const isNetworkOnline = useNetworkReachability(resetPollErrors);
+  const isOffline = !isNetworkOnline || simulatedOffline;
 
   const setSimulatedOffline = useCallback(
     (offline: boolean) => {
       setSimulatedOfflineStore(offline);
       setSimulatedOfflineState(offline);
       if (!offline) {
-        consecutiveErrorsRef.current = 0;
-        setConsecutivePollErrors(0);
-        setPollErrorMsg(null);
+        resetPollErrors();
       }
       toast(
         offline
@@ -56,7 +60,7 @@ export function useConnectionState(screen: ScreenId, toast: (text: string) => vo
           : 'Online-Modus wiederhergestellt',
       );
     },
-    [toast],
+    [resetPollErrors, toast],
   );
 
   const toggleSimulatedOffline = useCallback(() => {
@@ -72,25 +76,13 @@ export function useConnectionState(screen: ScreenId, toast: (text: string) => vo
       setSimulatedOfflineState(isSimulatedOffline());
     });
 
-    if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof document !== 'undefined') {
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
       const handleVisibilityChange = () => setIsForeground(!document.hidden);
-      const handleOnline = () => {
-        setBrowserOnline(true);
-        consecutiveErrorsRef.current = 0;
-        setConsecutivePollErrors(0);
-        setPollErrorMsg(null);
-      };
-      const handleOffline = () => setBrowserOnline(false);
-
       document.addEventListener('visibilitychange', handleVisibilityChange);
-      window.addEventListener('online', handleOnline);
-      window.addEventListener('offline', handleOffline);
       return () => {
         appStateSub.remove();
         unsubSimOffline();
         document.removeEventListener('visibilitychange', handleVisibilityChange);
-        window.removeEventListener('online', handleOnline);
-        window.removeEventListener('offline', handleOffline);
       };
     }
 
@@ -102,7 +94,7 @@ export function useConnectionState(screen: ScreenId, toast: (text: string) => vo
 
   const basePollIntervalMs = screen === 'chat' ? CHAT_POLL_INTERVAL_MS : LIST_POLL_INTERVAL_MS;
   const currentPollIntervalMs = computeBackoffDelayMs(basePollIntervalMs, consecutivePollErrors);
-  const hasConnectionOutage = isOffline || consecutivePollErrors >= 2;
+  const hasConnectionOutage = isOffline || consecutivePollErrors >= 1;
   const pollingMode: PollingMode = isOffline
     ? 'offline'
     : !isForeground

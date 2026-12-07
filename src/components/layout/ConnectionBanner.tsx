@@ -29,6 +29,8 @@ export function ConnectionBanner() {
   if (!hasConnectionOutage && (flushingOutbox || queuedCount > 0)) {
     return (
       <View
+        accessibilityRole="alert"
+        accessibilityLiveRegion="polite"
         style={[
           styles.banner,
           { backgroundColor: colors.successBg, borderBottomColor: 'rgba(5, 150, 105, 0.25)' },
@@ -51,6 +53,8 @@ export function ConnectionBanner() {
 
   return (
     <View
+      accessibilityRole="alert"
+      accessibilityLiveRegion="polite"
       style={[
         styles.banner,
         { backgroundColor: colors.warnBg, borderBottomColor: 'rgba(180, 83, 9, 0.28)' },
@@ -59,13 +63,15 @@ export function ConnectionBanner() {
       <WifiOff size={16} color={colors.warn} strokeWidth={2.4} />
       <View style={{ flex: 1 }}>
         <Text style={{ color: colors.warn, fontSize: fs(12), fontWeight: '700' }}>
-          {isOffline ? 'Keine Internetverbindung (Offline-Modus)' : 'Server-Verbindung gestört'}
+          {isOffline
+            ? 'Keine Verbindung zum Server – Offline-Modus'
+            : 'Keine Verbindung zum Server'}
         </Text>
         <Text style={{ color: colors.warn, fontSize: fs(11), opacity: 0.92 }}>
           {isOffline
             ? queuedCount > 0
-              ? `${queuedCount} Nachricht(en) in Schleife · Versand folgt automatisch`
-              : 'Du kannst weiter Nachrichten schreiben (werden in Schleife gespeichert).'
+              ? `${queuedCount} Nachricht(en) in Warteschleife · Versand folgt automatisch`
+              : 'Gespeicherte Chats bleiben lesbar. Neue Nachrichten werden in der Warteschleife gespeichert.'
             : `${consecutivePollErrors}× fehlgeschlagen · Nächster Versuch in ${retrySec}s`}
         </Text>
       </View>
