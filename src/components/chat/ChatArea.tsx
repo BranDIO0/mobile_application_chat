@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { MessageCircle, Pin, PinOff } from 'lucide-react-native';
+import { Copy, MessageCircle, Pin, PinOff } from 'lucide-react-native';
 import type { Channel, Msg } from '../../data/catalog';
 import { useServerState, useUI } from '../../context/AppContext';
 import { useTheme } from '../../theme/theme';
+import { copyTextToClipboard } from '../../utils/clipboard';
+import { getCopyableMessageText } from '../../utils/messageFormatting';
 import { MessageBubble } from './MessageBubble';
 import { MessageContextMenu, type MessageMenuAction } from './MessageContextMenu';
 
@@ -22,7 +24,7 @@ export function ChatArea({
   highlightedMsgId?: string | null;
   jumpNonce?: number;
 }) {
-  const { openFile, typing } = useUI();
+  const { openFile, toast, typing } = useUI();
   const { retryMessage, toggleMessageImportant } = useServerState();
   const { colors, fs } = useTheme();
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -63,9 +65,31 @@ export function ChatArea({
     [channel.id],
   );
 
+  const handleCopyMessage = useCallback(
+    async (msg: Msg) => {
+      const content = getCopyableMessageText(msg);
+      if (!content) return;
+      const ok = await copyTextToClipboard(content);
+      toast(ok ? 'Nachricht kopiert' : 'Kopieren fehlgeschlagen');
+    },
+    [toast],
+  );
+
   const menuActions = useMemo<MessageMenuAction[]>(() => {
     if (!menuMessage) return [];
     const actions: MessageMenuAction[] = [];
+
+    const copyableText = getCopyableMessageText(menuMessage);
+    if (copyableText) {
+      actions.push({
+        id: 'copy',
+        label: menuMessage.text?.trim() ? 'Kopieren' : 'Dateiname kopieren',
+        icon: <Copy size={18} color={colors.g700} strokeWidth={2.2} />,
+        onPress: () => {
+          void handleCopyMessage(menuMessage);
+        },
+      });
+    }
 
     if (!channel.archived) {
       actions.push({
@@ -85,7 +109,16 @@ export function ChatArea({
     }
 
     return actions;
-  }, [channel.archived, channel.id, colors.navy, colors.warn, menuMessage, toggleMessageImportant]);
+  }, [
+    channel.archived,
+    channel.id,
+    colors.g700,
+    colors.navy,
+    colors.warn,
+    handleCopyMessage,
+    menuMessage,
+    toggleMessageImportant,
+  ]);
 
   return (
     <View style={styles.root}>
