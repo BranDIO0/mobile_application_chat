@@ -5,11 +5,14 @@ import {
   saveReactionOverrides,
   type ReactionOverridesMap,
 } from '../../utils/messageExtrasStorage';
+import { isNetworkOrOfflineError } from '../../utils/networkErrors';
+import { enqueueOfflineCommand } from '../../utils/offlineCommandQueue';
 import { applyReactionDelta, buildReactionCommand } from '../../utils/room/messageProtocol';
 
 interface UseMessageReactionsParams {
   token: string | null;
   userId: string;
+  scopeKey: string;
   isOffline: boolean;
   activeChannel: Channel;
   channel: (id: string) => Channel | undefined;
@@ -19,11 +22,12 @@ interface UseMessageReactionsParams {
 
 /**
  * Handles optimistic emoji reaction toggles with local persistence and
- * server-side `[REACT::<msgId>::<emoji>::0|1]` synchronization.
+ * server-side `[REACT::<msgId>::<emoji>::0|1]` synchronization (queued when offline).
  */
 export function useMessageReactions({
   token,
   userId,
+  scopeKey,
   isOffline,
   activeChannel,
   channel,
@@ -63,16 +67,20 @@ export function useMessageReactions({
         }),
       );
 
-      if (token && !msg.clientTempId && !isOffline) {
-        await chatApi
-          .postMessage(token, {
-            chatid: target.chatid,
-            text: buildReactionCommand(msgId, emoji, nextActive),
-          })
-          .catch(() => {});
+      if (token && !msg.clientTempId) {
+        const cmdText = buildReactionCommand(msgId, emoji, nextActive);
+        if (isOffline) {
+          await enqueueOfflineCommand(scopeKey, target.chatid, cmdText);
+        } else {
+          await chatApi.postMessage(token, { chatid: target.chatid, text: cmdText }).catch((err) => {
+            if (isNetworkOrOfflineError(err)) {
+              void enqueueOfflineCommand(scopeKey, target.chatid, cmdText);
+            }
+          });
+        }
       }
     },
-    [activeChannel, channel, isOffline, reactionOverridesRef, setChannels, token, userId],
+    [activeChannel, channel, isOffline, reactionOverridesRef, scopeKey, setChannels, token, userId],
   );
 
   return { toggleMessageReaction };

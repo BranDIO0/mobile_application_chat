@@ -306,6 +306,7 @@ export function useChat({
   const { toggleMessageReaction } = useMessageReactions({
     token,
     userId,
+    scopeKey,
     isOffline: connection.isOffline,
     activeChannel,
     channel,
@@ -379,6 +380,7 @@ export function useChat({
   const inviteActions = useInviteActions({
     token,
     userId,
+    isOffline: connection.isOffline,
     activeChannel,
     channels,
     serverRooms,

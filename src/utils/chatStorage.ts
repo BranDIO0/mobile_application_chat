@@ -20,6 +20,7 @@ import {
   type MediaCacheStats,
 } from './mediaCache';
 import { clearMessageExtrasStorage } from './messageExtrasStorage';
+import { clearAllOfflineCommandQueues } from './offlineCommandQueue';
 import { getAllKeysSync, getItemSync, removeItemSync, setItemSync } from './platformStorage';
 
 export {
@@ -245,4 +246,5 @@ export async function wipeAllLocalChatStorage(): Promise<void> {
   if (nativeDir) {
     await FileSystem.deleteAsync(nativeDir, { idempotent: true }).catch(() => {});
   }
+  await clearAllOfflineCommandQueues();
 }

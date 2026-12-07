@@ -9,6 +9,7 @@ import type { InviteState, Member } from './chatHelpers';
 interface UseInviteActionsParams {
   token: string | null;
   userId: string;
+  isOffline: boolean;
   activeChannel: Channel;
   channels: Channel[];
   serverRooms: ChatRoom[];
@@ -32,6 +33,7 @@ interface UseInviteActionsParams {
 export function useInviteActions({
   token,
   userId,
+  isOffline,
   activeChannel,
   channels,
   serverRooms,
@@ -160,6 +162,13 @@ export function useInviteActions({
   const respondInvitation = async (id: string, accept: boolean) => {
     const inv = invitations.find((i) => i.id === id);
     if (!inv || !token) return;
+    if (isOffline) {
+      toast('Offline: Einladungen können nur mit Serververbindung bearbeitet werden');
+      return;
+    }
+
+    const prevStatus = inv.status;
+    const prevWhen = inv.when;
 
     setInvitations((is) =>
       is.map((i) =>
@@ -179,6 +188,9 @@ export function useInviteActions({
         toast('Einladung abgelehnt');
       }
     } catch (e) {
+      setInvitations((is) =>
+        is.map((i) => (i.id === id ? { ...i, status: prevStatus, when: prevWhen } : i)),
+      );
       toast(formatError(e));
     }
   };
