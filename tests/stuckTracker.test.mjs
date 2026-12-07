@@ -114,3 +114,24 @@ test('snapshot is stable, emits once per detection, and can be cleared', () => {
   for (let i = 0; i < 4; i++) tracker.repeatToggle('b');
   assert.equal(calls, 2);
 });
+
+test('four presses on a selected navigation tab trigger even without a route change', () => {
+  const { tracker } = setup();
+  for (let i = 0; i < 4; i++) {
+    tracker.visit('chats', 'ws26');
+    tracker.repeatToggle('navigation-tab:chats');
+  }
+  assert.equal(tracker.getSnapshot()?.targetId, 'navigation-tab:chats');
+});
+
+test('selected category taps do not combine with course or bottom-tab taps', () => {
+  const { tracker } = setup();
+  for (let i = 0; i < 3; i++) {
+    tracker.repeatToggle('chat-tab:ws26');
+    tracker.repeatToggle('module:ws26');
+    tracker.repeatToggle('navigation-tab:chats');
+  }
+  assert.equal(tracker.getSnapshot(), null);
+  tracker.repeatToggle('chat-tab:ws26');
+  assert.equal(tracker.getSnapshot()?.targetId, 'chat-tab:ws26');
+});

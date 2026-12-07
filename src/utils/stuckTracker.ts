@@ -63,7 +63,7 @@ export function createStuckTracker(now: () => number = Date.now) {
       }
       navigation = navigation.slice(-3);
     },
-    /** Count one target independently; callers namespace module and semester IDs. */
+    /** Count repeated presses/toggles independently; callers namespace group and tab IDs. */
     repeatToggle(targetId: string) {
       if (!context || signal) return;
       const time = now();
