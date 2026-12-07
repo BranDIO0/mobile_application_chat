@@ -12,6 +12,7 @@
     "web": "expo start --web",
     "build": "tsc --noEmit && expo export --platform web",
     "typecheck": "tsc --noEmit",
+    "test:stuck": "node --experimental-strip-types --test tests/stuckTracker.test.mjs",
     "lint": "oxlint"
   },
   "dependencies": {

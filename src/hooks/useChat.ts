@@ -68,6 +68,7 @@ export interface UseChatOptions {
   back: () => void;
   toast: (text: string) => void;
   markOb: (step: number) => void;
+  onActionComplete: () => void;
   setCollapsed: React.Dispatch<React.SetStateAction<string[]>>;
   setSubgroupModal: (modId: string | null) => void;
   setModuleModalOpen: (open: boolean) => void;
@@ -92,6 +93,7 @@ export function useChat({
   back,
   toast,
   markOb,
+  onActionComplete,
   setCollapsed,
   setSubgroupModal,
   setModuleModalOpen,
@@ -345,6 +347,7 @@ export function useChat({
     pollMessagesNow: polling.pollMessagesNow,
     cacheMediaOnDemand: mediaCache.cacheMediaOnDemand,
     toast,
+    onActionComplete,
   });
 
   const roomActions = useRoomActions({
@@ -375,6 +378,7 @@ export function useChat({
     markOb,
     toast,
     reloadRooms,
+    onActionComplete,
   });
 
   const inviteActions = useInviteActions({
@@ -396,6 +400,7 @@ export function useChat({
     markOb,
     toast,
     reloadRooms,
+    onActionComplete,
   });
 
   const wipeLocalCacheOnLogout = useCallback(async () => {

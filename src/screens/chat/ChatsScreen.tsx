@@ -12,6 +12,7 @@ import { TreeGroup } from './TreeGroup';
 
 export function Chats() {
   const {
+    stuckTracker,
     collapseAll,
     expandAll,
     collapsed,
@@ -303,13 +304,14 @@ export function Chats() {
               archivedSemesterSections.map((sec) => (
                 <View key={sec.semCode} style={{ marginBottom: 6 }}>
                   <Pressable
-                    onPress={() =>
+                    onPress={() => {
+                      stuckTracker.repeatToggle(`semester:${sec.semCode}`);
                       setCollapsedSemesters((prev) =>
                         prev.includes(sec.semCode)
                           ? prev.filter((code) => code !== sec.semCode)
                           : [...prev, sec.semCode],
-                      )
-                    }
+                      );
+                    }}
                     accessibilityRole="button"
                     accessibilityLabel={sec.heading}
                     accessibilityState={{ expanded: !collapsedSemesters.includes(sec.semCode) }}

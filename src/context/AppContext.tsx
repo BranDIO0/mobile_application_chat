@@ -20,7 +20,11 @@ export type { AppSettings, ChatCategoryTab, Dir, FontSizeScale, InviteState, Mem
 
 function useAppState() {
   const auth = useAuth();
-  const ui = useUIState();
+  const ui = useUIState(
+    auth.token && auth.isSessionReady
+      ? `${auth.serverMode}:${auth.userId}:${auth.token}`
+      : null,
+  );
   const chat = useChat({
     token: auth.token,
     isSessionReady: auth.isSessionReady,
@@ -35,6 +39,7 @@ function useAppState() {
     back: ui.back,
     toast: ui.toast,
     markOb: ui.markOb,
+    onActionComplete: ui.stuckTracker.completeAction,
     setCollapsed: ui.setCollapsed,
     setSubgroupModal: ui.setSubgroupModal,
     setModuleModalOpen: ui.setModuleModalOpen,
@@ -42,6 +47,7 @@ function useAppState() {
 
   const toggleCollapsed = useCallback(
     (id: string, forceAccordion?: boolean) => {
+      ui.stuckTracker.repeatToggle(`module:${id}`);
       ui.setCollapsed((prev) => {
         const isClosed = prev.includes(id);
         const useAccordion = forceAccordion !== undefined ? forceAccordion : ui.accordionMode;
