@@ -7,6 +7,7 @@ import {
   setServerModeStore,
   type ServerMode,
 } from '../api/mockServer';
+import { isNetworkOrOfflineError } from '../utils/networkErrors';
 import { getItemSync, removeItemSync, setItemSync } from '../utils/platformStorage';
 
 export type UserRole = 'admin' | 'dozent' | 'student';
@@ -77,6 +78,7 @@ export function useAuth() {
   const [remember, setRememberState] = useState(() => getItemSync('remember') !== 'false');
   const [token, setTokenState] = useState<string | null>(() => readStoredToken(getServerMode()));
   const [validatedToken, setValidatedToken] = useState<string | null>(null);
+  const [offlineSessionToken, setOfflineSessionToken] = useState<string | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
   const [sessionError, setSessionError] = useState<string | null>(null);
 
@@ -103,9 +105,20 @@ export function useAuth() {
     persistAccessToken(nextAccessToken);
   }, []);
 
-  // Validate stored token automatically via validatetoken
+  const invalidateStoredSession = useCallback((errorText?: string) => {
+    const key = getTokenStorageKey(getServerMode());
+    removeItemSync(key);
+    removeItemSync('token');
+    setTokenState(null);
+    setValidatedToken(null);
+    setOfflineSessionToken(null);
+    if (errorText) setSessionError(errorText);
+  }, []);
+
+  // Validate stored token automatically via validatetoken.
+  // Preserves the token in offline-fallback mode on network/5xx errors so cached chats remain accessible.
   useEffect(() => {
-    if (!token || validatedToken === token) return;
+    if (!token || validatedToken === token || offlineSessionToken === token) return;
     let cancelled = false;
 
     chatApi
@@ -113,38 +126,60 @@ export function useAuth() {
       .then((res) => {
         if (cancelled) return;
         if (res.message && res.message.toLowerCase().includes('not valid')) {
-          const key = getTokenStorageKey(getServerMode());
-          removeItemSync(key);
-          removeItemSync('token');
-          setTokenState(null);
-          setValidatedToken(null);
-          setSessionError('Gespeicherter Token ist abgelaufen. Bitte neu anmelden.');
+          invalidateStoredSession('Gespeicherter Token ist abgelaufen. Bitte neu anmelden.');
           return;
         }
         setValidatedToken(token);
+        setOfflineSessionToken(null);
         setSessionError(null);
       })
       .catch((e) => {
         if (cancelled) return;
         if (e instanceof ApiError && (e.code === 456 || e.code === 403 || e.code === 404)) {
-          const key = getTokenStorageKey(getServerMode());
-          removeItemSync(key);
-          removeItemSync('token');
-          setTokenState(null);
-          setValidatedToken(null);
-          if (e.code === 456) {
-            setSessionError('Sitzung abgelaufen oder Token ungültig (456). Bitte erneut anmelden.');
-          }
-        } else {
-          setTokenState(null);
-          setValidatedToken(null);
+          invalidateStoredSession(
+            e.code === 456
+              ? 'Sitzung abgelaufen oder Token ungültig (456). Bitte erneut anmelden.'
+              : undefined,
+          );
+          return;
         }
+        if (isNetworkOrOfflineError(e)) {
+          setOfflineSessionToken(token);
+          return;
+        }
+        setOfflineSessionToken(token);
       });
 
     return () => {
       cancelled = true;
     };
-  }, [token, validatedToken]);
+  }, [token, validatedToken, offlineSessionToken, invalidateStoredSession]);
+
+  const revalidateSessionIfNeeded = useCallback(async (): Promise<boolean> => {
+    if (!token) return false;
+    if (validatedToken === token) return true;
+    try {
+      const res = await chatApi.validateToken(token);
+      if (res.message && res.message.toLowerCase().includes('not valid')) {
+        invalidateStoredSession('Gespeicherter Token ist abgelaufen. Bitte neu anmelden.');
+        return false;
+      }
+      setValidatedToken(token);
+      setOfflineSessionToken(null);
+      setSessionError(null);
+      return true;
+    } catch (e) {
+      if (e instanceof ApiError && (e.code === 456 || e.code === 403 || e.code === 404)) {
+        invalidateStoredSession(
+          e.code === 456
+            ? 'Sitzung abgelaufen oder Token ungültig (456). Bitte erneut anmelden.'
+            : undefined,
+        );
+        return false;
+      }
+      return false;
+    }
+  }, [token, validatedToken, invalidateStoredSession]);
 
   const setToken = useCallback(
     (nextToken: string | null, keepSession?: boolean) => {
@@ -160,8 +195,13 @@ export function useAuth() {
         removeItemSync(key);
         removeItemSync('token');
       }
-      if (nextToken) setValidatedToken(nextToken);
-      else setValidatedToken(null);
+      if (nextToken) {
+        setValidatedToken(nextToken);
+        setOfflineSessionToken(null);
+      } else {
+        setValidatedToken(null);
+        setOfflineSessionToken(null);
+      }
       setTokenState(nextToken);
     },
     [remember],
@@ -172,6 +212,7 @@ export function useAuth() {
     setSessionError(null);
     const stored = readStoredToken(mode);
     setValidatedToken(null);
+    setOfflineSessionToken(null);
     setTokenState(stored);
   }, []);
 
@@ -201,6 +242,7 @@ export function useAuth() {
       removeItemSync('token');
       setTokenState(null);
       setValidatedToken(null);
+      setOfflineSessionToken(null);
       setLoggingOut(false);
     }
   }, [token]);
@@ -213,10 +255,18 @@ export function useAuth() {
     removeItemSync('token');
     setTokenState(null);
     setValidatedToken(null);
+    setOfflineSessionToken(null);
   }, [token]);
 
-  const validatingSession = Boolean(token && validatedToken !== token);
-  const isSessionReady = Boolean(token && validatedToken === token);
+  const needsOnlineValidation = Boolean(
+    token && offlineSessionToken === token && validatedToken !== token,
+  );
+  const validatingSession = Boolean(
+    token && validatedToken !== token && offlineSessionToken !== token,
+  );
+  const isSessionReady = Boolean(
+    token && (validatedToken === token || offlineSessionToken === token),
+  );
 
   return {
     serverMode,
@@ -238,6 +288,8 @@ export function useAuth() {
     syncModeToken,
     validatingSession,
     isSessionReady,
+    needsOnlineValidation,
+    revalidateSessionIfNeeded,
     loggingOut,
     sessionError,
     clearSessionError: () => setSessionError(null),

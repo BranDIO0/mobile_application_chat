@@ -29,6 +29,11 @@ import {
   saveStoredDrafts,
   type QueuedOutboxItem,
 } from '../../utils/chatStorage';
+import {
+  enqueueOfflineCommand,
+  loadOfflineCommands,
+  removeOfflineCommand,
+} from '../../utils/offlineCommandQueue';
 import { buildReplyPrefix } from '../../utils/room/messageProtocol';
 import { buildPinToggleCommand, formatFileSize } from '../../utils/roomParser';
 import { formatNowTime, isNetworkOrOfflineError } from './chatHelpers';
@@ -127,14 +132,30 @@ export function useMessageActions({
 
   const flushOutboxQueue = useCallback(async () => {
     if (!token || !isSessionReady || isOffline || flushingOutboxRef.current) return;
-    const pending = await loadOutboxQueue(scopeKey);
-    if (pending.length === 0) return;
+    const [pending, pendingCmds] = await Promise.all([
+      loadOutboxQueue(scopeKey),
+      loadOfflineCommands(scopeKey),
+    ]);
+    if (pending.length === 0 && pendingCmds.length === 0) return;
 
     flushingOutboxRef.current = true;
     setFlushingOutbox(true);
     let sentCount = 0;
+    let syncedCmds = 0;
 
     try {
+      for (const cmd of pendingCmds) {
+        if (isNetworkOrOfflineError(null)) break;
+        try {
+          await chatApi.postMessage(token, { chatid: cmd.chatid, text: cmd.text });
+          await removeOfflineCommand(scopeKey, cmd.id);
+          syncedCmds += 1;
+        } catch (err) {
+          if (isNetworkOrOfflineError(err)) break;
+          await removeOfflineCommand(scopeKey, cmd.id);
+        }
+      }
+
       for (const item of pending) {
         const webOffline =
           Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.onLine === false;
@@ -155,8 +176,10 @@ export function useMessageActions({
           }
         }
       }
-      if (sentCount > 0) {
+      if (sentCount > 0 || syncedCmds > 0) {
         await pollMessagesNow.current();
+      }
+      if (sentCount > 0) {
         toast(
           sentCount === 1
             ? '1 wartende Nachricht aus der Schleife gesendet'
@@ -238,6 +261,7 @@ export function useMessageActions({
 
     if (isOffline) {
       await enqueueOutboxMessage(queueItem);
+      toast('Offline: Nachricht wird gesendet, sobald wieder online');
       return;
     }
 
@@ -282,13 +306,17 @@ export function useMessageActions({
 
     toast(nextImportant ? 'Nachricht als „Wichtig“ angepinnt' : 'Wichtig-Markierung entfernt');
 
-    if (token && !target.archived && !msg.clientTempId && !isOffline) {
-      await chatApi
-        .postMessage(token, {
-          chatid: target.chatid,
-          text: buildPinToggleCommand(msgId, nextImportant),
-        })
-        .catch(() => {});
+    if (token && !target.archived && !msg.clientTempId) {
+      const cmdText = buildPinToggleCommand(msgId, nextImportant);
+      if (isOffline) {
+        await enqueueOfflineCommand(scopeKey, target.chatid, cmdText);
+      } else {
+        await chatApi.postMessage(token, { chatid: target.chatid, text: cmdText }).catch((err) => {
+          if (isNetworkOrOfflineError(err)) {
+            void enqueueOfflineCommand(scopeKey, target.chatid, cmdText);
+          }
+        });
+      }
     }
   };
 

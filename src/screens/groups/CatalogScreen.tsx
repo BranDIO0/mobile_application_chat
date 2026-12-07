@@ -2,12 +2,13 @@ import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Check, ChevronRight, GraduationCap, Plus, Search } from 'lucide-react-native';
 import { MainHeader, TabBar } from '../../components/Layout';
+import { OfflineNotice } from '../../components/common/OfflineNotice';
 import { CATEGORIES } from '../../data/catalog';
 import { useAuthContext, useServerState, useUI } from '../../context/AppContext';
 import { useTheme } from '../../theme/theme';
 
 export function Catalog() {
-  const { modules, joinModule, openModuleMain, canCreateModule, activeSemesterLabel } =
+  const { modules, joinModule, openModuleMain, canCreateModule, activeSemesterLabel, isOffline } =
     useServerState();
   const { setModuleModalOpen, setSubgroupModal } = useUI();
   const { mockMode } = useAuthContext();
@@ -43,16 +44,20 @@ export function Catalog() {
             style={{ flex: 1, fontSize: fs(14), color: colors.g900, paddingVertical: 8 }}
           />
         </View>
+        {isOffline && (
+          <OfflineNotice message="Offline – gespeicherte Kurse bleiben lesbar; Beitreten & Erstellen erfordern eine Verbindung." />
+        )}
         {canCreateModule ? (
           <Pressable
+            disabled={isOffline}
             onPress={() => setModuleModalOpen(true)}
             style={({ pressed }) => [
               styles.btnPrimary,
               {
                 height: 42,
-                backgroundColor: colors.red,
+                backgroundColor: isOffline ? colors.g300 : colors.red,
                 borderRadius: radii.md,
-                opacity: pressed ? 0.85 : 1,
+                opacity: isOffline ? 0.7 : pressed ? 0.85 : 1,
               },
             ]}
           >
@@ -120,24 +125,32 @@ export function Catalog() {
                         <ChevronRight size={14} color={colors.success} strokeWidth={2.4} />
                       </Pressable>
                       <Pressable
+                        disabled={isOffline}
                         onPress={() => setSubgroupModal(m.id)}
                         accessibilityLabel="Untergruppe erstellen"
-                        style={[styles.roundIconBtn, { backgroundColor: colors.input }]}
+                        style={[
+                          styles.roundIconBtn,
+                          { backgroundColor: colors.input, opacity: isOffline ? 0.45 : 1 },
+                        ]}
                       >
                         <Plus size={16} color={colors.navy} />
                       </Pressable>
                     </View>
                   ) : (
                     <Pressable
-                      disabled={joiningId === m.id}
+                      disabled={joiningId === m.id || isOffline}
                       onPress={async () => {
+                        if (isOffline) return;
                         setJoiningId(m.id);
                         await joinModule(m.id);
                         setJoiningId(null);
                       }}
                       style={[
                         styles.joinBtn,
-                        { backgroundColor: colors.navy, borderRadius: radii.pill },
+                        {
+                          backgroundColor: isOffline ? colors.g300 : colors.navy,
+                          borderRadius: radii.pill,
+                        },
                       ]}
                     >
                       <Text style={{ color: '#ffffff', fontSize: fs(12.5), fontWeight: '700' }}>

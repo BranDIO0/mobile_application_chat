@@ -1,12 +1,20 @@
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SubHeader } from '../../components/Layout';
+import { OfflineNotice } from '../../components/common/OfflineNotice';
 import { initials, useAuthContext, useServerState } from '../../context/AppContext';
 import { useTheme } from '../../theme/theme';
 
 export function Invite() {
-  const { activeChannel: ch, inviteState, sendInvite, profiles, withdrawInvite, removeMember } =
-    useServerState();
+  const {
+    activeChannel: ch,
+    inviteState,
+    sendInvite,
+    profiles,
+    withdrawInvite,
+    removeMember,
+    isOffline,
+  } = useServerState();
   const { userId, displayName, mockMode } = useAuthContext();
   const { colors, fs, radii } = useTheme();
   const st = inviteState(ch.id);
@@ -48,6 +56,9 @@ export function Invite() {
     <View style={[styles.flex1, { backgroundColor: colors.bg }]}>
       <SubHeader title="Einladen" sub={`${ch.name} (#${ch.chatid})`} />
       <ScrollView contentContainerStyle={styles.formBody} keyboardShouldPersistTaps="handled">
+        {isOffline && (
+          <OfflineNotice message="Offline – Einladungen können erst mit Serververbindung gesendet werden." />
+        )}
         <View style={styles.field}>
           <Text style={{ fontSize: fs(13), fontWeight: '600', color: colors.g700 }}>
             Hochschulkürzel oder Name suchen *
@@ -84,9 +95,12 @@ export function Invite() {
         </View>
 
         <Pressable
-          disabled={busy}
+          disabled={busy || isOffline}
           onPress={() => void submit()}
-          style={[styles.btnPrimary, { backgroundColor: colors.red, borderRadius: radii.md }]}
+          style={[
+            styles.btnPrimary,
+            { backgroundColor: busy || isOffline ? colors.g300 : colors.red, borderRadius: radii.md },
+          ]}
         >
           <Text style={{ color: '#ffffff', fontWeight: '700', fontSize: fs(14.5) }}>
             {busy ? 'Sende Einladung…' : 'Einladung senden'}
@@ -123,9 +137,15 @@ export function Invite() {
                       <Text style={{ fontSize: fs(12), color: colors.g500 }}>{prof.fullname}</Text>
                     </View>
                     <Pressable
-                      disabled={busy}
+                      disabled={busy || isOffline}
                       onPress={() => void submit(prof.userid)}
-                      style={[styles.joinBtn, { backgroundColor: colors.navy, borderRadius: radii.pill }]}
+                      style={[
+                        styles.joinBtn,
+                        {
+                          backgroundColor: busy || isOffline ? colors.g300 : colors.navy,
+                          borderRadius: radii.pill,
+                        },
+                      ]}
                     >
                       <Text style={{ color: '#ffffff', fontSize: fs(12), fontWeight: '700' }}>
                         Einladen

@@ -1,7 +1,7 @@
 import { createElement, Fragment } from 'react';
-import { Platform, Text } from 'react-native';
-import { isSimulatedOffline } from '../../api/client';
+import { Text } from 'react-native';
 import type { Invitation, Msg, Notif } from '../../data/catalog';
+import { isNetworkOrOfflineError } from '../../utils/networkErrors';
 import {
   applyReactionDelta,
   markMessageDeleted,
@@ -9,6 +9,8 @@ import {
   parseReactionCommand,
 } from '../../utils/room/messageProtocol';
 import { parsePinToggleCommand } from '../../utils/roomParser';
+
+export { isNetworkOrOfflineError };
 
 export type Member = { id: string; role: string; hash?: string };
 export type InviteState = { pending: string[]; members: Member[] };
@@ -37,24 +39,6 @@ export function isSameMsgSignature(a: Msg, b: Msg): boolean {
   const replyMatch = (a.replyTo?.msgId ?? '') === (b.replyTo?.msgId ?? '');
   const fwdMatch = Boolean(a.forwarded) === Boolean(b.forwarded);
   return textMatch && fileMatch && replyMatch && fwdMatch;
-}
-
-export function isNetworkOrOfflineError(err: unknown): boolean {
-  const webOffline =
-    Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.onLine === false;
-  if (isSimulatedOffline() || webOffline) {
-    return true;
-  }
-  if (err instanceof Error) {
-    const msg = err.message.toLowerCase();
-    return (
-      msg.includes('failed to fetch') ||
-      msg.includes('networkerror') ||
-      msg.includes('network request failed') ||
-      msg.includes('offline')
-    );
-  }
-  return false;
 }
 
 /**

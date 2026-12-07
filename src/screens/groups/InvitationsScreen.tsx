@@ -2,11 +2,13 @@ import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Check, MessageCircle, X } from 'lucide-react-native';
 import { MainHeader, TabBar } from '../../components/Layout';
+import { OfflineNotice } from '../../components/common/OfflineNotice';
 import { useServerState } from '../../context/AppContext';
 import { useTheme } from '../../theme/theme';
 
 export function Invitations() {
-  const { invitations, respondInvitation, joinRoomById, openChannel } = useServerState();
+  const { invitations, respondInvitation, joinRoomById, openChannel, isOffline } =
+    useServerState();
   const { colors, fs, radii } = useTheme();
   const [joinId, setJoinId] = useState('');
   const [joining, setJoining] = useState(false);
@@ -30,6 +32,11 @@ export function Invitations() {
     <View style={[styles.flex1, { backgroundColor: colors.bg }]}>
       <MainHeader title="Einladungen" />
       <ScrollView style={styles.flex1} contentContainerStyle={{ paddingBottom: 20 }}>
+        {isOffline && (
+          <View style={{ paddingHorizontal: 18, paddingTop: 10 }}>
+            <OfflineNotice message="Offline – neue Einladungen laden und beitreten erfordert eine Serververbindung." />
+          </View>
+        )}
         <View style={{ paddingHorizontal: 18, paddingTop: 6, paddingBottom: 10 }}>
           <View
             style={[
@@ -61,12 +68,12 @@ export function Invitations() {
                 ]}
               />
               <Pressable
-                disabled={!joinId.trim() || joining}
+                disabled={!joinId.trim() || joining || isOffline}
                 onPress={() => void handleJoinById()}
                 style={[
                   styles.joinBtn,
                   {
-                    backgroundColor: !joinId.trim() || joining ? colors.g300 : colors.navy,
+                    backgroundColor: !joinId.trim() || joining || isOffline ? colors.g300 : colors.navy,
                     borderRadius: 10,
                   },
                 ]}
@@ -112,10 +119,14 @@ export function Invitations() {
             </View>
             <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
               <Pressable
+                disabled={isOffline}
                 onPress={() => void respondInvitation(i.id, true)}
                 style={[
                   styles.invActionBtn,
-                  { backgroundColor: colors.navy, borderRadius: radii.md },
+                  {
+                    backgroundColor: isOffline ? colors.g300 : colors.navy,
+                    borderRadius: radii.md,
+                  },
                 ]}
               >
                 <Text style={{ color: '#ffffff', fontWeight: '700', fontSize: fs(13) }}>
@@ -123,10 +134,15 @@ export function Invitations() {
                 </Text>
               </Pressable>
               <Pressable
+                disabled={isOffline}
                 onPress={() => void respondInvitation(i.id, false)}
                 style={[
                   styles.invActionBtn,
-                  { backgroundColor: colors.input, borderRadius: radii.md },
+                  {
+                    backgroundColor: colors.input,
+                    borderRadius: radii.md,
+                    opacity: isOffline ? 0.5 : 1,
+                  },
                 ]}
               >
                 <Text style={{ color: colors.g700, fontWeight: '600', fontSize: fs(13) }}>

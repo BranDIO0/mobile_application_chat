@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { Plus, X } from 'lucide-react-native';
 import { SubHeader } from '../../components/Layout';
+import { OfflineNotice } from '../../components/common/OfflineNotice';
 import { SelectField } from '../../components/SelectField';
 import { useAuthContext, useServerState } from '../../context/AppContext';
 import { useTheme } from '../../theme/theme';
@@ -23,7 +24,7 @@ const FREEGROUP_TYPES = [
 ];
 
 export function FreeGroup() {
-  const { createCustomGroup } = useServerState();
+  const { createCustomGroup, isOffline } = useServerState();
   const { mockMode } = useAuthContext();
   const { colors, fs, radii } = useTheme();
   const [name, setName] = useState('');
@@ -32,7 +33,7 @@ export function FreeGroup() {
   const [chips, setChips] = useState<string[]>(() => (mockMode ? ['abcdit44', 'abcdit09'] : []));
   const [busy, setBusy] = useState(false);
 
-  const canCreate = Boolean(name.trim()) && !busy;
+  const canCreate = Boolean(name.trim()) && !busy && !isOffline;
   const create = async () => {
     if (!canCreate) return;
     setBusy(true);
@@ -66,6 +67,9 @@ export function FreeGroup() {
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <ScrollView contentContainerStyle={styles.formBody} keyboardShouldPersistTaps="handled">
+          {isOffline && (
+            <OfflineNotice message="Offline – neue Gruppen können erst mit Serververbindung erstellt werden." />
+          )}
           <View style={styles.field}>
             <Text style={{ fontSize: fs(13), fontWeight: '600', color: colors.g700 }}>
               Gruppenname *

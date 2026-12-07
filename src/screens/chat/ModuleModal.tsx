@@ -10,6 +10,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { OfflineNotice } from '../../components/common/OfflineNotice';
 import { SelectField } from '../../components/SelectField';
 import { CATEGORIES, slugifyName } from '../../data/catalog';
 import { useServerState, useUI } from '../../context/AppContext';
@@ -20,7 +21,7 @@ const CATEGORY_OPTIONS = CATEGORIES.map((c) => ({ value: c, label: c }));
 
 export function ModuleModal() {
   const { moduleModalOpen, setModuleModalOpen } = useUI();
-  const { createModule, activeSemesterCode } = useServerState();
+  const { createModule, activeSemesterCode, isOffline } = useServerState();
   const { colors, fs, radii } = useTheme();
   const [shortName, setShortName] = useState('');
   const [fullName, setFullName] = useState('');
@@ -67,6 +68,9 @@ export function ModuleModal() {
               </Text>
 
               <View style={{ gap: 11 }}>
+                {isOffline && (
+                  <OfflineNotice message="Offline – neue Module können erst mit Serververbindung erstellt werden." />
+                )}
                 <View style={{ gap: 4 }}>
                   <Text style={{ fontSize: fs(12.5), fontWeight: '600', color: colors.g700 }}>
                     Kurzname (max. 14 Zeichen) *
@@ -179,9 +183,9 @@ export function ModuleModal() {
                 </View>
 
                 <Pressable
-                  disabled={!shortName.trim() || busy}
+                  disabled={!shortName.trim() || busy || isOffline}
                   onPress={async () => {
-                    if (!shortName.trim() || busy) return;
+                    if (!shortName.trim() || busy || isOffline) return;
                     setBusy(true);
                     await createModule(
                       shortName.trim(),
@@ -195,7 +199,7 @@ export function ModuleModal() {
                   style={[
                     styles.sheetPrimaryBtn,
                     {
-                      backgroundColor: !shortName.trim() || busy ? colors.g300 : colors.red,
+                      backgroundColor: !shortName.trim() || busy || isOffline ? colors.g300 : colors.red,
                       borderRadius: radii.md,
                     },
                   ]}

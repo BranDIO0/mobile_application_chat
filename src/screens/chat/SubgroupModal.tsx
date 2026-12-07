@@ -9,6 +9,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { OfflineNotice } from '../../components/common/OfflineNotice';
 import { SelectField } from '../../components/SelectField';
 import { useServerState, useUI } from '../../context/AppContext';
 import { useTheme } from '../../theme/theme';
@@ -22,7 +23,8 @@ const SUBGROUP_TYPE_OPTIONS = [
 
 export function SubgroupModal() {
   const { subgroupModal, setSubgroupModal, navigate } = useUI();
-  const { modules, activeChannel, createSubgroup, activeSemesterCode } = useServerState();
+  const { modules, activeChannel, createSubgroup, activeSemesterCode, isOffline } =
+    useServerState();
   const { colors, fs, radii } = useTheme();
   const joinedMods = modules.filter((m) => m.joined);
   const initialModId =
@@ -69,6 +71,9 @@ export function SubgroupModal() {
             </Text>
 
             <View style={{ gap: 12 }}>
+              {isOffline && (
+                <OfflineNotice message="Offline – Untergruppen können erst mit Serververbindung erstellt werden." />
+              )}
               <View style={{ gap: 4 }}>
                 <Text style={{ fontSize: fs(12.5), fontWeight: '600', color: colors.g700 }}>
                   Zugehöriges Modul (Kurs) *
@@ -123,9 +128,9 @@ export function SubgroupModal() {
               </View>
 
               <Pressable
-                disabled={!name.trim() || busy}
+                disabled={!name.trim() || busy || isOffline}
                 onPress={async () => {
-                  if (!name.trim() || busy) return;
+                  if (!name.trim() || busy || isOffline) return;
                   setBusy(true);
                   await createSubgroup(currentMod.id, name.trim(), type);
                   setBusy(false);
@@ -133,7 +138,7 @@ export function SubgroupModal() {
                 style={[
                   styles.sheetPrimaryBtn,
                   {
-                    backgroundColor: !name.trim() || busy ? colors.g300 : colors.red,
+                    backgroundColor: !name.trim() || busy || isOffline ? colors.g300 : colors.red,
                     borderRadius: radii.md,
                   },
                 ]}

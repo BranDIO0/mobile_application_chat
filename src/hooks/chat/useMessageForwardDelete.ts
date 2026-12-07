@@ -22,6 +22,7 @@ import {
   saveDeletedOverrides,
   type DeletedOverridesMap,
 } from '../../utils/messageExtrasStorage';
+import { enqueueOfflineCommand } from '../../utils/offlineCommandQueue';
 import {
   buildDeleteCommand,
   buildForwardPrefix,
@@ -233,18 +234,22 @@ export function useMessageForwardDelete({
 
       toast(deletable.length === 1 ? 'Nachricht gelöscht' : `${deletable.length} Nachrichten gelöscht`);
 
-      if (token && !isOffline && serverIds.length > 0) {
+      if (token && serverIds.length > 0) {
         for (const id of serverIds) {
-          await chatApi
-            .postMessage(token, {
-              chatid: target.chatid,
-              text: buildDeleteCommand(id),
-            })
-            .catch(() => {});
+          const cmdText = buildDeleteCommand(id);
+          if (isOffline) {
+            await enqueueOfflineCommand(scopeKey, target.chatid, cmdText);
+          } else {
+            await chatApi.postMessage(token, { chatid: target.chatid, text: cmdText }).catch((err) => {
+              if (isNetworkOrOfflineError(err)) {
+                void enqueueOfflineCommand(scopeKey, target.chatid, cmdText);
+              }
+            });
+          }
         }
       }
     },
-    [activeChannel, channel, deletedOverridesRef, isOffline, setChannels, setOutboxQueue, toast, token],
+    [activeChannel, channel, deletedOverridesRef, isOffline, scopeKey, setChannels, setOutboxQueue, toast, token],
   );
 
   return {

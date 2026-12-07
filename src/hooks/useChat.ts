@@ -186,6 +186,12 @@ export function useChat({
           setModules((prev) =>
             snapshot.modules.length > 0 && prev.every((m) => !m.joined) ? snapshot.modules : prev,
           );
+          if (snapshot.invitations && snapshot.invitations.length > 0) {
+            setInvitations((prev) => (prev.length === 0 ? snapshot.invitations! : prev));
+          }
+          if (snapshot.profiles && snapshot.profiles.length > 0) {
+            setProfiles((prev) => (prev.length === 0 ? snapshot.profiles! : prev));
+          }
         }
       })
       .catch(() => {});
@@ -196,8 +202,8 @@ export function useChat({
 
   useEffect(() => {
     if (!token || channels.length === 0) return;
-    void saveCachedChatSnapshot(scopeKey, channels, modules);
-  }, [token, scopeKey, channels, modules]);
+    void saveCachedChatSnapshot(scopeKey, channels, modules, invitations, profiles);
+  }, [token, scopeKey, channels, modules, invitations, profiles]);
 
   const resetServerStateForMode = useCallback(
     (mode: ServerMode) => {
@@ -235,6 +241,7 @@ export function useChat({
   const { loadingRooms, reloadRooms } = useRoomSync({
     token,
     isSessionReady,
+    isOffline: connection.isOffline,
     userId,
     serverMode,
     activeSemesterCode,
@@ -299,6 +306,7 @@ export function useChat({
   const { toggleMessageReaction } = useMessageReactions({
     token,
     userId,
+    scopeKey,
     isOffline: connection.isOffline,
     activeChannel,
     channel,
@@ -372,6 +380,7 @@ export function useChat({
   const inviteActions = useInviteActions({
     token,
     userId,
+    isOffline: connection.isOffline,
     activeChannel,
     channels,
     serverRooms,

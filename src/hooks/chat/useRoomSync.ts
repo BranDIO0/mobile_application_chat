@@ -28,6 +28,7 @@ import { boldText } from './chatHelpers';
 interface UseRoomSyncParams {
   token: string | null;
   isSessionReady: boolean;
+  isOffline: boolean;
   userId: string;
   serverMode: ServerMode;
   activeSemesterCode: string;
@@ -52,6 +53,7 @@ interface UseRoomSyncParams {
 export function useRoomSync({
   token,
   isSessionReady,
+  isOffline,
   userId,
   serverMode,
   activeSemesterCode,
@@ -227,12 +229,12 @@ export function useRoomSync({
   ]);
 
   useEffect(() => {
-    if (!token || !isSessionReady) return;
+    if (!token || !isSessionReady || isOffline) return;
     const timer = setTimeout(() => {
       void reloadRooms();
     }, 0);
     return () => clearTimeout(timer);
-  }, [token, isSessionReady, serverMode, reloadRooms]);
+  }, [token, isSessionReady, isOffline, serverMode, reloadRooms]);
 
   return { loadingRooms, reloadRooms };
 }

@@ -27,7 +27,7 @@ export function InputBar({
   replyTarget?: ReplyReference | null;
   onCancelReply?: () => void;
 }) {
-  const { sendMessage, attachFile, getDraft, setDraft } = useServerState();
+  const { sendMessage, attachFile, getDraft, setDraft, isOffline } = useServerState();
   const { toast } = useUI();
   const { colors, fs } = useTheme();
   const insets = useSafeAreaInsets();
@@ -157,7 +157,13 @@ export function InputBar({
           ref={inputRef}
           value={text}
           onChangeText={(val) => setDraft(channel.id, val)}
-          placeholder={important ? 'Wichtige Nachricht schreiben…' : 'Nachricht schreiben…'}
+          placeholder={
+            isOffline
+              ? 'Offline – wird gesendet, sobald wieder online…'
+              : important
+                ? 'Wichtige Nachricht schreiben…'
+                : 'Nachricht schreiben…'
+          }
           placeholderTextColor={colors.g500}
           multiline
           maxLength={1000}
