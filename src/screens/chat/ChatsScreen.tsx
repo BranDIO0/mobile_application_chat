@@ -38,6 +38,7 @@ export function Chats() {
   const { colors, fs, radii } = useTheme();
   const [longPressedSubroom, setLongPressedSubroom] = useState<Channel | null>(null);
   const [confirmDeleteSubroom, setConfirmDeleteSubroom] = useState<Channel | null>(null);
+  const [collapsedSemesters, setCollapsedSemesters] = useState<string[]>([]);
 
   const joined = modules.filter((m) => m.joined);
   const custom = channels.filter((c) => !c.moduleId && !c.archived);
@@ -301,12 +302,27 @@ export function Chats() {
             {archivedSemesterSections.length > 0 ? (
               archivedSemesterSections.map((sec) => (
                 <View key={sec.semCode} style={{ marginBottom: 6 }}>
-                  <View
+                  <Pressable
+                    onPress={() =>
+                      setCollapsedSemesters((prev) =>
+                        prev.includes(sec.semCode)
+                          ? prev.filter((code) => code !== sec.semCode)
+                          : [...prev, sec.semCode],
+                      )
+                    }
+                    accessibilityRole="button"
+                    accessibilityLabel={sec.heading}
+                    accessibilityState={{ expanded: !collapsedSemesters.includes(sec.semCode) }}
                     style={[
                       styles.archiveSemHeading,
                       { borderTopColor: colors.navyLine, borderBottomColor: colors.navyLine },
                     ]}
                   >
+                    {collapsedSemesters.includes(sec.semCode) ? (
+                      <ChevronRight size={18} color="#cbd5e1" />
+                    ) : (
+                      <ChevronDown size={18} color="#cbd5e1" />
+                    )}
                     <Text
                       numberOfLines={1}
                       style={{
@@ -325,10 +341,11 @@ export function Chats() {
                         {sec.totalRooms} {sec.totalRooms === 1 ? 'Chat' : 'Chats'}
                       </Text>
                     </View>
-                  </View>
-                  {sec.groups.map((grp) => (
-                    <TreeGroup key={grp.id} id={grp.id} title={grp.title} items={grp.items} muted />
-                  ))}
+                  </Pressable>
+                  {!collapsedSemesters.includes(sec.semCode) &&
+                    sec.groups.map((grp) => (
+                      <TreeGroup key={grp.id} id={grp.id} title={grp.title} items={grp.items} muted />
+                    ))}
                 </View>
               ))
             ) : (
@@ -459,6 +476,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   archiveSemHeading: {
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
