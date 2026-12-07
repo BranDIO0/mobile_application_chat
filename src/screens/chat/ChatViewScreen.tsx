@@ -1,10 +1,11 @@
-import { useState, type ReactNode } from 'react';
+import { useCallback, useState, type ReactNode } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import {
   EllipsisVertical,
   FolderOpen,
   LogOut,
   Plus,
+  Search,
   Trash2,
   UserPlus,
   Volume2,
@@ -18,9 +19,11 @@ import {
   SelectionActionBar,
   SubHeader,
 } from '../../components/Layout';
+import { ChatSearchBar } from '../../components/chat/ChatSearchBar';
 import { ForwardMessageModal } from '../../components/chat/ForwardMessageModal';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { useAuthContext, useServerState, useUI } from '../../context/AppContext';
+import { useInChatSearch } from '../../hooks/chat/useInChatSearch';
 import { useMessageSelection } from '../../hooks/chat/useMessageSelection';
 import { useTheme } from '../../theme/theme';
 import { copyTextToClipboard } from '../../utils/clipboard';
@@ -31,7 +34,15 @@ import { ChatActionConfirm } from './ChatActionConfirm';
 import { isSubroomChannel } from './channelHelpers';
 
 export function ChatView() {
-  const { navigate, setSubgroupModal, toast, isChannelMuted, toggleMuteChannel } = useUI();
+  const {
+    navigate,
+    setSubgroupModal,
+    toast,
+    isChannelMuted,
+    toggleMuteChannel,
+    pendingChatJump,
+    setPendingChatJump,
+  } = useUI();
   const { userRole } = useAuthContext();
   const {
     activeChannel: ch,
@@ -89,17 +100,30 @@ export function ChatView() {
 
   const showOutagePill = pollingMode === 'offline' || pollingMode === 'backoff';
 
-  const handleJumpToMessage = (msgId: string) => {
-    const exists = ch.messages.some((m) => m.id === msgId);
-    if (!exists) {
-      toast('Originalnachricht nicht im aktuellen Verlauf gefunden');
-      return;
-    }
-    setJumpState((prev) => ({ msgId, nonce: prev.nonce + 1 }));
-    setTimeout(() => {
-      setJumpState((prev) => (prev.msgId === msgId ? { ...prev, msgId: null } : prev));
-    }, 1600);
-  };
+  const handleJumpToMessage = useCallback(
+    (msgId: string) => {
+      const exists = ch.messages.some((m) => m.id === msgId);
+      if (!exists) {
+        toast('Originalnachricht nicht im aktuellen Verlauf gefunden');
+        return;
+      }
+      setJumpState((prev) => ({ msgId, nonce: prev.nonce + 1 }));
+      setTimeout(() => {
+        setJumpState((prev) => (prev.msgId === msgId ? { ...prev, msgId: null } : prev));
+      }, 1600);
+    },
+    [ch.messages, toast],
+  );
+
+  const inChatSearch = useInChatSearch({
+    channel: ch,
+    pendingChatJump,
+    setPendingChatJump,
+    onScrollToMessage: handleJumpToMessage,
+  });
+
+  const effectiveHighlightMsgId = inChatSearch.activeMatchMsgId ?? jumpState.msgId;
+  const effectiveJumpNonce = jumpState.nonce + inChatSearch.searchJumpNonce;
 
   const handleReplyMessage = (msg: Msg) => {
     setReplyState({ channelId: ch.id, ref: buildReplyReference(msg) });
@@ -168,6 +192,17 @@ export function ChatView() {
         }
       >
         <Pressable
+          onPress={() => (inChatSearch.isOpen ? inChatSearch.close() : inChatSearch.open())}
+          accessibilityRole="button"
+          accessibilityLabel={inChatSearch.isOpen ? 'Suche schließen' : 'Im Chat suchen'}
+          style={[
+            styles.headerIconBtn,
+            inChatSearch.isOpen && { backgroundColor: 'rgba(255,255,255,0.18)' },
+          ]}
+        >
+          <Search size={19} color="#ffffff" />
+        </Pressable>
+        <Pressable
           onPress={() => navigate('media')}
           accessibilityLabel="Dateien & Medien im Raum"
           style={styles.headerIconBtn}
@@ -190,11 +225,24 @@ export function ChatView() {
         </Pressable>
       </SubHeader>
 
+      {inChatSearch.isOpen && (
+        <ChatSearchBar
+          query={inChatSearch.query}
+          debouncedQuery={inChatSearch.debouncedQuery}
+          matchCount={inChatSearch.matchCount}
+          activeIndex={inChatSearch.activeIndex}
+          onChangeQuery={inChatSearch.setQuery}
+          onPrev={inChatSearch.goPrev}
+          onNext={inChatSearch.goNext}
+          onClose={inChatSearch.close}
+        />
+      )}
       <PinnedMessagesBar channel={ch} onJumpToMessage={handleJumpToMessage} />
       <ChatArea
         channel={ch}
-        highlightedMsgId={jumpState.msgId}
-        jumpNonce={jumpState.nonce}
+        highlightedMsgId={effectiveHighlightMsgId}
+        jumpNonce={effectiveJumpNonce}
+        searchQuery={inChatSearch.activeHighlightQuery}
         isSelecting={selection.isSelecting}
         selectedIds={selection.selectedIds}
         onEnterSelection={selection.enterSelectionMode}

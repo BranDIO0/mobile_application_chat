@@ -33,10 +33,25 @@ function formatMessageTime(rawTime?: string): string {
   return rawTime;
 }
 
+function formatMessageDateLabel(rawTime?: string): string | undefined {
+  if (!rawTime) return undefined;
+  const isoMatch = rawTime.match(/(\d{4})-(\d{2})-(\d{2})/);
+  if (!isoMatch) return undefined;
+  const [, yyyy, mm, dd] = isoMatch;
+  const now = new Date();
+  const isToday =
+    now.getFullYear() === Number(yyyy) &&
+    now.getMonth() + 1 === Number(mm) &&
+    now.getDate() === Number(dd);
+  if (isToday) return 'Heute';
+  return `${dd}.${mm}.${yyyy}`;
+}
+
 export function parseChatMessage(m: ChatMessage, currentUserId: string, token?: string): Msg {
   const isSelf = (m.userid ?? '').toLowerCase() === currentUserId.toLowerCase();
   const senderLabel = isSelf ? 'self' : m.usernick || m.userid || 'Nutzer';
   const time = formatMessageTime(m.time);
+  const dateLabel = formatMessageDateLabel(m.time);
 
   let text: string | undefined = (m.text ?? '').trim() || undefined;
   let hasDozentTag = false;
@@ -117,6 +132,7 @@ export function parseChatMessage(m: ChatMessage, currentUserId: string, token?: 
     senderId: m.userid,
     dozent,
     time,
+    dateLabel,
     text,
     file,
     replyTo,

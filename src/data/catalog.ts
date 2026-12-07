@@ -42,6 +42,7 @@ export type Msg = {
   senderId?: string;
   dozent?: boolean;
   time: string;
+  dateLabel?: string;
   text?: string;
   file?: FileAtt;
   important?: boolean;
