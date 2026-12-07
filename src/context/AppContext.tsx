@@ -24,6 +24,7 @@ function useAppState() {
     auth.token && auth.isSessionReady
       ? `${auth.serverMode}:${auth.userId}:${auth.token}`
       : null,
+    `${auth.serverMode}:${auth.userId.toLowerCase()}`,
   );
   const chat = useChat({
     token: auth.token,

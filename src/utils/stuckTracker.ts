@@ -1,3 +1,5 @@
+export const HELP_COOLDOWN_MS = 10 * 60 * 1000;
+
 export type StuckSignal = {
   reason: 'navigation' | 'repeated-toggle';
   screenId: string;
@@ -9,10 +11,13 @@ export type StuckSignal = {
  * Detects three navigation changes in eight seconds or four toggles of one target
  * in three seconds. The clock is injectable so tests can check exact boundaries.
  * State stays in memory; no text, credentials, persistence, or network requests.
- * A signal stays latched until a completed action or session reset clears it.
+ * A signal stays latched until completion, dismissal, disabling, or session reset.
+ * Cooldown ignores events; expiry alone never triggers a stale prompt.
  */
 export function createStuckTracker(now: () => number = Date.now) {
   let signal: StuckSignal | null = null;
+  let cooldownUntil = 0;
+  let enabled = true;
   let context: { screenId: string; tabId?: string } | null = null;
   let navigation: number[] = [];
   const repeats = new Map<string, number[]>();
@@ -38,10 +43,31 @@ export function createStuckTracker(now: () => number = Date.now) {
     /** Discard the previous session's context as well as its event history. */
     reset() {
       context = null;
+      cooldownUntil = 0;
       clear();
     },
     /** Call after success, never after a failed request or background polling. */
     completeAction: clear,
+    /** Disabling clears pending signals/history, but never cancels an active cooldown. */
+    setEnabled(next: boolean) {
+      if (enabled === next) return;
+      enabled = next;
+      clear();
+    },
+    /** Start cooldown only when consuming a visible signal, not on repeated close events. */
+    dismiss() {
+      if (signal) {
+        cooldownUntil = now() + HELP_COOLDOWN_MS;
+        clear();
+      }
+      return cooldownUntil;
+    },
+    /** Restore only this account/server's saved deadline; ignore invalid timestamps. */
+    restoreCooldown(until: number) {
+      cooldownUntil = Number.isFinite(until) && until > now()
+        ? Math.min(until, now() + HELP_COOLDOWN_MS) : 0;
+      clear();
+    },
     /** Count actual screen/category changes; the initial visit is only a baseline. */
     visit(screenId: string | null, tabId?: string) {
       if (!screenId) {
@@ -55,6 +81,7 @@ export function createStuckTracker(now: () => number = Date.now) {
       // Repetitions belong to the screen/tab where they happened.
       repeats.clear();
       const time = now();
+      if (!enabled || time < cooldownUntil) return;
       navigation = navigation.filter((t) => time - t <= 8000);
       navigation.push(time);
       if (navigation.length >= 3 && !signal) {
@@ -67,6 +94,7 @@ export function createStuckTracker(now: () => number = Date.now) {
     repeatToggle(targetId: string) {
       if (!context || signal) return;
       const time = now();
+      if (!enabled || time < cooldownUntil) return;
       // Remove expired targets too, so inactive groups do not accumulate in memory.
       for (const [key, times] of repeats) {
         const recent = times.filter((t) => time - t <= 3000);

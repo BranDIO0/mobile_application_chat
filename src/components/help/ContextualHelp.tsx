@@ -4,7 +4,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowRight, CircleHelp, X } from 'lucide-react-native';
 import { useAuthContext, useServerState, useUI } from '../../context/AppContext';
 import { useTheme } from '../../theme/theme';
-import type { StuckSignal } from '../../utils/stuckTracker';
 import { getContextualHelp, type HelpActionId } from '../../utils/contextualHelp';
 import type { FeedbackContext } from '../../utils/feedbackEmail';
 import { FeedbackDialog } from './FeedbackDialog';
@@ -15,20 +14,20 @@ const AUTH_SCREENS = ['splash', 'login', 'register', 'onboarding'];
 
 /**
  * Session-local AC2 prompt, mounted above the screen shell rather than per-screen.
- * Dismiss the current signal by identity; timed/session cooldown is handled in AC3.
+ * Consuming a prompt starts the tracker cooldown for close, swipe, help, or feedback.
  * The shell keys this component by auth session so drafts never cross accounts.
  */
 export function ContextualHelp() {
   const {
     screen, activeChatTab, stuckSignal, subgroupModal, moduleModalOpen, toastMsg,
-    navigate, setActiveChatTab, setSubgroupModal,
+    navigate, setActiveChatTab, setSubgroupModal, settings, dismissStuckPrompt,
   } = useUI();
   const { token, isSessionReady } = useAuthContext();
   const { modules, channels, activeChannel } = useServerState();
   const { colors, fs, radii } = useTheme();
   const { height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const [dismissedSignal, setDismissedSignal] = useState<StuckSignal | null>(null);
+  const [helpModuleId, setHelpModuleId] = useState<string | undefined>();
   const [panel, setPanel] = useState<'help' | 'feedback' | null>(null);
   const [feedbackContext, setFeedbackContext] = useState<FeedbackContext | null>(null);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
@@ -40,19 +39,19 @@ export function ContextualHelp() {
     return () => { show.remove(); hide.remove(); };
   }, []);
 
-  const dismiss = () => setDismissedSignal(stuckSignal);
+  const dismiss = dismissStuckPrompt;
   const swipe = useMemo(() => PanResponder.create({
     // Claim only a deliberate drag, preserving normal taps on the banner buttons.
     onMoveShouldSetPanResponder: (_, gesture) => Math.abs(gesture.dx) > 20 || gesture.dy > 20,
     onPanResponderRelease: (_, gesture) => {
-      if (Math.abs(gesture.dx) >= 60 || gesture.dy >= 45) setDismissedSignal(stuckSignal);
+      if (Math.abs(gesture.dx) >= 60 || gesture.dy >= 45) dismissStuckPrompt();
     },
-  }), [stuckSignal]);
+  }), [dismissStuckPrompt]);
 
   const targetModuleId = stuckSignal?.targetId?.startsWith('module:')
     ? stuckSignal.targetId.slice('module:'.length) : undefined;
   const subgroupModule = modules.find((m) => m.joined && m.id === (
-    screen === 'chats' ? targetModuleId : activeChannel.moduleId
+    panel === 'help' ? helpModuleId : screen === 'chats' ? targetModuleId : activeChannel.moduleId
   )) ?? modules.find((m) => m.joined);
   const hasRoom = channels.some((c) => c.id === activeChannel.id);
   const actions = getContextualHelp(screen, activeChatTab, {
@@ -75,7 +74,7 @@ export function ContextualHelp() {
     }
   };
 
-  if (!token || !isSessionReady || AUTH_SCREENS.includes(screen)) return null;
+  if (!token || !isSessionReady || !settings.contextualHelp || AUTH_SCREENS.includes(screen)) return null;
 
   if (panel === 'feedback' && feedbackContext) {
     return <FeedbackDialog context={feedbackContext} onClose={() => setPanel(null)} />;
@@ -109,7 +108,7 @@ export function ContextualHelp() {
     );
   }
 
-  if (!stuckSignal || stuckSignal === dismissedSignal || subgroupModal || moduleModalOpen || keyboardOpen || toastMsg) return null;
+  if (!stuckSignal || subgroupModal || moduleModalOpen || keyboardOpen || toastMsg) return null;
 
   // Place the prompt above the bottom navigation or chat input, respecting safe areas.
   const bottom = TAB_SCREENS.includes(screen)
@@ -137,7 +136,7 @@ export function ContextualHelp() {
         <View style={styles.actions}>
           <Pressable
             accessibilityRole="button"
-            onPress={() => { dismiss(); setPanel('help'); }}
+            onPress={() => { setHelpModuleId(subgroupModule?.id); dismiss(); setPanel('help'); }}
             style={({ pressed }) => [styles.button, styles.action, { borderRadius: radii.sm, backgroundColor: colors.navy, opacity: pressed ? 0.8 : 1 }]}
           >
             <Text style={{ color: colors.white, fontSize: fs(13), fontWeight: '700' }}>Kurzhilfe anzeigen</Text>

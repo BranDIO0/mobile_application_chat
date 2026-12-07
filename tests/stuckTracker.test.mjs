@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createStuckTracker } from '../src/utils/stuckTracker.ts';
+import { createStuckTracker, HELP_COOLDOWN_MS } from '../src/utils/stuckTracker.ts';
 
 function setup() {
   let time = 0;
@@ -134,4 +134,91 @@ test('selected category taps do not combine with course or bottom-tab taps', () 
   assert.equal(tracker.getSnapshot(), null);
   tracker.repeatToggle('chat-tab:ws26');
   assert.equal(tracker.getSnapshot()?.targetId, 'chat-tab:ws26');
+});
+
+test('dismiss suppresses both heuristics for the full ten minutes', () => {
+  const { tracker, at } = setup();
+  for (let i = 0; i < 4; i++) tracker.repeatToggle('a');
+  assert.equal(tracker.dismiss(), HELP_COOLDOWN_MS);
+  assert.equal(tracker.getSnapshot(), null);
+  at(HELP_COOLDOWN_MS - 1);
+  tracker.visit('catalog'); tracker.visit('invitations'); tracker.visit('chats', 'custom');
+  for (let i = 0; i < 8; i++) tracker.repeatToggle('a');
+  assert.equal(tracker.getSnapshot(), null);
+  at(HELP_COOLDOWN_MS);
+  // Events during cooldown cannot produce a stale prompt on expiry.
+  for (let i = 0; i < 3; i++) tracker.repeatToggle('a');
+  assert.equal(tracker.getSnapshot(), null);
+  tracker.repeatToggle('a');
+  assert.equal(tracker.getSnapshot()?.reason, 'repeated-toggle');
+});
+
+test('navigation needs three fresh changes after the cooldown deadline', () => {
+  const { tracker, at } = setup();
+  for (let i = 0; i < 4; i++) tracker.repeatToggle('a');
+  tracker.dismiss();
+  at(HELP_COOLDOWN_MS - 1);
+  tracker.visit('catalog'); tracker.visit('invitations'); tracker.visit('chats', 'archive');
+  at(HELP_COOLDOWN_MS);
+  tracker.visit('catalog'); tracker.visit('invitations');
+  assert.equal(tracker.getSnapshot(), null);
+  tracker.visit('chats', 'ws26');
+  assert.equal(tracker.getSnapshot()?.reason, 'navigation');
+});
+
+test('successful actions and preference toggles cannot bypass an active cooldown', () => {
+  const { tracker, at } = setup();
+  for (let i = 0; i < 4; i++) tracker.repeatToggle('a');
+  tracker.dismiss(); tracker.completeAction();
+  tracker.setEnabled(false); tracker.setEnabled(true);
+  at(HELP_COOLDOWN_MS - 1);
+  for (let i = 0; i < 4; i++) tracker.repeatToggle('a');
+  assert.equal(tracker.getSnapshot(), null);
+});
+
+test('disabling hides an existing signal and ignores both detection paths', () => {
+  const { tracker } = setup();
+  for (let i = 0; i < 4; i++) tracker.repeatToggle('a');
+  tracker.setEnabled(false);
+  assert.equal(tracker.getSnapshot(), null);
+  tracker.visit('catalog'); tracker.visit('invitations'); tracker.visit('chats', 'custom');
+  for (let i = 0; i < 8; i++) tracker.repeatToggle('a');
+  tracker.setEnabled(true);
+  assert.equal(tracker.getSnapshot(), null);
+  for (let i = 0; i < 3; i++) tracker.repeatToggle('a');
+  assert.equal(tracker.getSnapshot(), null);
+  tracker.repeatToggle('a');
+  assert.equal(tracker.getSnapshot()?.reason, 'repeated-toggle');
+});
+
+test('saved cooldown can be restored after reload without restarting its duration', () => {
+  const { tracker, at } = setup();
+  for (let i = 0; i < 4; i++) tracker.repeatToggle('a');
+  const deadline = tracker.dismiss();
+  at(100_000);
+  tracker.reset(); tracker.restoreCooldown(deadline); tracker.visit('chats', 'ws26');
+  at(deadline - 1);
+  for (let i = 0; i < 4; i++) tracker.repeatToggle('a');
+  assert.equal(tracker.getSnapshot(), null);
+  at(deadline);
+  for (let i = 0; i < 4; i++) tracker.repeatToggle('a');
+  assert.equal(tracker.getSnapshot()?.reason, 'repeated-toggle');
+});
+
+test('repeated close events never extend the original cooldown', () => {
+  const { tracker, at } = setup();
+  assert.equal(tracker.dismiss(), 0);
+  for (let i = 0; i < 4; i++) tracker.repeatToggle('a');
+  const deadline = tracker.dismiss();
+  at(200_000);
+  assert.equal(tracker.dismiss(), deadline);
+});
+
+test('invalid or expired persisted timestamps do not disable help forever', () => {
+  for (const until of [NaN, Infinity, -1, 0]) {
+    const { tracker } = setup();
+    tracker.restoreCooldown(until);
+    for (let i = 0; i < 4; i++) tracker.repeatToggle('a');
+    assert.equal(tracker.getSnapshot()?.reason, 'repeated-toggle');
+  }
 });

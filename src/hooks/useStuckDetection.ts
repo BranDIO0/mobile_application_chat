@@ -1,20 +1,36 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import type { ScreenId } from '../data/catalog';
 import { createStuckTracker } from '../utils/stuckTracker';
+import { getItemSync, setItemSync } from '../utils/platformStorage';
 
 const AUTH_SCREENS: ScreenId[] = ['splash', 'login', 'register', 'onboarding'];
 
 /**
  * Connects the session-local heuristic to committed navigation state.
  * sessionKey changes on account, token, or server changes; null disables tracking.
- * Exposes a signal for the later help UI, without showing a prompt in AC1.
+ * Persist only the cooldown deadline per account/server, never the session token.
  */
-export function useStuckDetection(sessionKey: string | null, screen: ScreenId, tabId: string) {
+export function useStuckDetection(
+  sessionKey: string | null, screen: ScreenId, tabId: string,
+  enabled: boolean, cooldownScope: string,
+) {
   const [stuckTracker] = useState(() => createStuckTracker());
   const stuckSignal = useSyncExternalStore(stuckTracker.subscribe, stuckTracker.getSnapshot);
 
-  // Reset before recording the new session's first screen as its baseline.
-  useEffect(() => { stuckTracker.reset(); }, [sessionKey, stuckTracker]);
+  const cooldownKey = `hey_help_cooldown_v1:${cooldownScope}`;
+  // Reset before recording a new session's baseline; reloads keep its saved cooldown.
+  useEffect(() => {
+    stuckTracker.reset();
+    if (sessionKey) stuckTracker.restoreCooldown(Number(getItemSync(cooldownKey)));
+  }, [sessionKey, cooldownKey, stuckTracker]);
+  useEffect(() => { stuckTracker.setEnabled(enabled); }, [enabled, stuckTracker]);
+
+  /** Close, swipe, and choosing help/feedback all consume the current prompt once. */
+  const dismissStuckPrompt = useCallback(() => {
+    if (!sessionKey) return;
+    const until = stuckTracker.dismiss();
+    setItemSync(cooldownKey, String(until));
+  }, [sessionKey, cooldownKey, stuckTracker]);
   useEffect(() => {
     stuckTracker.visit(
       sessionKey && !AUTH_SCREENS.includes(screen) ? screen : null,
@@ -28,5 +44,5 @@ export function useStuckDetection(sessionKey: string | null, screen: ScreenId, t
     if (__DEV__ && stuckSignal) console.info('[stuck]', stuckSignal);
   }, [stuckSignal]);
 
-  return { stuckTracker, stuckSignal };
+  return { stuckTracker, stuckSignal, dismissStuckPrompt };
 }
