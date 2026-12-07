@@ -2,10 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } 
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { CheckSquare, Copy, MessageCircle, Pin, PinOff, Reply } from 'lucide-react-native';
 import type { Channel, Msg } from '../../data/catalog';
-import { useServerState, useUI } from '../../context/AppContext';
+import { useAuthContext, useServerState, useUI } from '../../context/AppContext';
 import { useTheme } from '../../theme/theme';
 import { copyTextToClipboard } from '../../utils/clipboard';
 import { getCopyableMessageText } from '../../utils/messageFormatting';
+import { EmojiQuickBar } from './EmojiQuickBar';
 import { MessageBubble } from './MessageBubble';
 import { MessageContextMenu, type MessageMenuAction } from './MessageContextMenu';
 
@@ -37,7 +38,8 @@ export function ChatArea({
   onJumpToMessage?: (msgId: string) => void;
 }) {
   const { openFile, toast, typing } = useUI();
-  const { retryMessage, toggleMessageImportant } = useServerState();
+  const { userId } = useAuthContext();
+  const { retryMessage, toggleMessageImportant, toggleMessageReaction } = useServerState();
   const { colors, fs } = useTheme();
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const msgPositionsRef = useRef<Record<string, number>>({});
@@ -90,6 +92,23 @@ export function ChatArea({
     },
     [toast],
   );
+
+  const handleToggleReaction = useCallback(
+    (msgId: string, emoji: string) => {
+      void toggleMessageReaction(channel.id, msgId, emoji);
+    },
+    [channel.id, toggleMessageReaction],
+  );
+
+  const activeMenuEmojis = useMemo(() => {
+    const set = new Set<string>();
+    if (!menuMessage?.reactions) return set;
+    const me = userId.trim().toLowerCase();
+    for (const [emoji, users] of Object.entries(menuMessage.reactions)) {
+      if (users.includes(me)) set.add(emoji);
+    }
+    return set;
+  }, [menuMessage, userId]);
 
   const menuActions = useMemo<MessageMenuAction[]>(() => {
     if (!menuMessage) return [];
@@ -197,6 +216,7 @@ export function ChatArea({
             key={m.id}
             message={m}
             channelId={channel.id}
+            currentUserId={userId}
             archived={channel.archived}
             isHighlighted={highlightedMsgId === m.id}
             isMenuTarget={!isSelecting && activeMenuMsgId === m.id}
@@ -206,6 +226,7 @@ export function ChatArea({
             onOpenMenu={handleOpenMenu}
             onToggleSelect={onToggleSelect}
             onReply={onReplyMessage}
+            onToggleReaction={handleToggleReaction}
             onJumpToMessage={onJumpToMessage}
             onOpenFile={openFile}
             onRetry={retryMessage}
@@ -229,6 +250,17 @@ export function ChatArea({
       <MessageContextMenu
         message={isSelecting ? null : menuMessage}
         actions={menuActions}
+        headerSlot={
+          menuMessage && !channel.archived ? (
+            <EmojiQuickBar
+              activeEmojis={activeMenuEmojis}
+              onSelectEmoji={(emoji) => {
+                setMenuTarget(null);
+                handleToggleReaction(menuMessage.id, emoji);
+              }}
+            />
+          ) : undefined
+        }
         emptyHint={
           channel.archived
             ? 'Dieser Kurs ist archiviert (Nur-Lese-Modus).'

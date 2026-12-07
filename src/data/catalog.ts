@@ -46,6 +46,7 @@ export type Msg = {
   file?: FileAtt;
   important?: boolean;
   replyTo?: ReplyReference;
+  reactions?: Record<string, string[]>;
   deliveryStatus?: MsgDeliveryStatus;
   clientTempId?: string;
   rawPayload?: {

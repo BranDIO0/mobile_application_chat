@@ -3,6 +3,9 @@ import type { Msg, ReplyReference } from '../../data/catalog';
 const REPLY_PREFIX_REGEX =
   /^\[REPLY::(?<msgId>[^:\]]+)::(?<sender>[^:\]]*)::(?<snippet>[^\]]*)\]\s*(?<rest>[\s\S]*)$/i;
 
+const REACT_COMMAND_REGEX =
+  /^\[REACT::(?<targetId>[^:\]]+)::(?<emoji>[^:\]]+)::(?<state>0|1)\]$/i;
+
 /**
  * Sanitizes a single wire-protocol field so delimiter tokens (`::`, `]`)
  * and line breaks cannot corrupt prefix parsing.
@@ -63,4 +66,64 @@ export function parseReplyPrefix(rawText?: string): {
     },
     rest: (match.groups.rest ?? '').trim(),
   };
+}
+
+/**
+ * Encodes an emoji reaction toggle command for `POST postmessage`.
+ */
+export function buildReactionCommand(targetMsgId: string, emoji: string, active: boolean): string {
+  const id = sanitizeProtocolField(targetMsgId, 40);
+  const cleanEmoji = sanitizeProtocolField(emoji, 16);
+  return `[REACT::${id}::${cleanEmoji}::${active ? '1' : '0'}]`;
+}
+
+/**
+ * Parses a `[REACT::<targetMsgId>::<emoji>::0|1]` control message.
+ */
+export function parseReactionCommand(
+  rawText?: string,
+): { targetMsgId: string; emoji: string; active: boolean } | null {
+  if (!rawText) return null;
+  const match = rawText.trim().match(REACT_COMMAND_REGEX);
+  if (!match || !match.groups) return null;
+  return {
+    targetMsgId: match.groups.targetId.trim(),
+    emoji: match.groups.emoji.trim(),
+    active: match.groups.state === '1',
+  };
+}
+
+/**
+ * Applies a single user reaction toggle onto a message's reactions map, returning
+ * `undefined` when no reactions remain.
+ */
+export function applyReactionDelta(
+  current: Record<string, string[]> | undefined,
+  emoji: string,
+  actorId: string,
+  active: boolean,
+): Record<string, string[]> | undefined {
+  const normalizedActor = actorId.trim().toLowerCase();
+  if (!emoji || !normalizedActor) return current;
+
+  const next: Record<string, string[]> = {};
+  if (current) {
+    for (const [k, users] of Object.entries(current)) {
+      if (users.length > 0) next[k] = [...users];
+    }
+  }
+
+  const list = next[emoji] ? [...next[emoji]] : [];
+  const exists = list.includes(normalizedActor);
+  if (active && !exists) {
+    list.push(normalizedActor);
+  } else if (!active && exists) {
+    const idx = list.indexOf(normalizedActor);
+    if (idx !== -1) list.splice(idx, 1);
+  }
+
+  if (list.length > 0) next[emoji] = list;
+  else delete next[emoji];
+
+  return Object.keys(next).length > 0 ? next : undefined;
 }

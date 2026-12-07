@@ -2,6 +2,7 @@ import { createElement, Fragment } from 'react';
 import { Platform, Text } from 'react-native';
 import { isSimulatedOffline } from '../../api/client';
 import type { Invitation, Msg, Notif } from '../../data/catalog';
+import { applyReactionDelta, parseReactionCommand } from '../../utils/room/messageProtocol';
 import { parsePinToggleCommand } from '../../utils/roomParser';
 
 export type Member = { id: string; role: string; hash?: string };
@@ -53,18 +54,27 @@ export function isNetworkOrOfflineError(err: unknown): boolean {
 /**
  * Merges incoming server messages with existing room messages without duplicates,
  * replacing optimistic local self-messages (`temp-...`) with their confirmed server message
- * and applying room-wide `[PIN_TOGGLE::<id>::1|0]` commands.
+ * and applying room-wide `[PIN_TOGGLE::...]` and `[REACT::...]` control commands.
  */
 export function mergeRoomMessages(
   existing: Msg[],
   incomingServerMsgs: Msg[],
   roomPinOverrides?: Record<string, boolean>,
+  roomReactionOverrides?: Record<string, Record<string, Record<string, boolean>>>,
 ): Msg[] {
-  if (incomingServerMsgs.length === 0 && !roomPinOverrides) return existing;
+  if (incomingServerMsgs.length === 0 && !roomPinOverrides && !roomReactionOverrides) {
+    return existing;
+  }
 
   const remainingOptimistic = existing.filter((m) => Boolean(m.clientTempId));
   const confirmedById = new Map<string, Msg>();
   const toggleCommands: Array<{ targetMsgId: string; important: boolean }> = [];
+  const reactionCommands: Array<{
+    targetMsgId: string;
+    emoji: string;
+    active: boolean;
+    actorId: string;
+  }> = [];
 
   for (const m of existing) {
     if (!m.clientTempId) {
@@ -77,6 +87,15 @@ export function mergeRoomMessages(
     const pinCmd = parsePinToggleCommand(serverMsg.text);
     if (pinCmd) {
       toggleCommands.push(pinCmd);
+      continue;
+    }
+
+    const reactCmd = parseReactionCommand(serverMsg.text);
+    if (reactCmd) {
+      reactionCommands.push({
+        ...reactCmd,
+        actorId: (serverMsg.senderId || serverMsg.from || 'user').trim().toLowerCase(),
+      });
       continue;
     }
 
@@ -94,6 +113,7 @@ export function mergeRoomMessages(
     confirmedById.set(serverMsg.id, {
       ...serverMsg,
       important: effectiveImportant,
+      reactions: prevMsg?.reactions ?? serverMsg.reactions,
       deliveryStatus: serverMsg.from === 'self' ? 'synced' : undefined,
     });
 
@@ -120,11 +140,39 @@ export function mergeRoomMessages(
     }
   }
 
+  for (const cmd of reactionCommands) {
+    const target = confirmedById.get(cmd.targetMsgId);
+    if (!target) continue;
+    const nextReactions = applyReactionDelta(target.reactions, cmd.emoji, cmd.actorId, cmd.active);
+    if (JSON.stringify(nextReactions ?? null) !== JSON.stringify(target.reactions ?? null)) {
+      confirmedById.set(cmd.targetMsgId, { ...target, reactions: nextReactions });
+      changed = true;
+    }
+  }
+
   if (roomPinOverrides) {
     for (const [msgId, isImp] of Object.entries(roomPinOverrides)) {
       const target = confirmedById.get(msgId);
       if (target && target.important !== isImp) {
         confirmedById.set(msgId, { ...target, important: isImp });
+        changed = true;
+      }
+    }
+  }
+
+  if (roomReactionOverrides) {
+    for (const [msgId, emojiMap] of Object.entries(roomReactionOverrides)) {
+      let target = confirmedById.get(msgId);
+      if (!target) continue;
+      let nextReactions = target.reactions;
+      for (const [emoji, actorMap] of Object.entries(emojiMap)) {
+        for (const [actorId, active] of Object.entries(actorMap)) {
+          nextReactions = applyReactionDelta(nextReactions, emoji, actorId, active);
+        }
+      }
+      if (JSON.stringify(nextReactions ?? null) !== JSON.stringify(target.reactions ?? null)) {
+        target = { ...target, reactions: nextReactions };
+        confirmedById.set(msgId, target);
         changed = true;
       }
     }

@@ -6,6 +6,7 @@ import type { FileAtt, Msg } from '../../data/catalog';
 import { useSwipeToReply } from '../../hooks/chat/useSwipeToReply';
 import { useTheme } from '../../theme/theme';
 import { MessageFileCard, MessageMetaRow } from './MessageMetaAndFile';
+import { MessageReactionsRow } from './MessageReactionsRow';
 import { ReplyQuoteBox } from './ReplyQuoteBox';
 
 function triggerMenuHaptic() {
@@ -23,6 +24,7 @@ interface WebPointerHandlers {
 interface MessageBubbleProps {
   message: Msg;
   channelId: string;
+  currentUserId: string;
   archived?: boolean;
   isHighlighted?: boolean;
   isMenuTarget?: boolean;
@@ -32,6 +34,7 @@ interface MessageBubbleProps {
   onOpenMenu: (msg: Msg) => void;
   onToggleSelect?: (msgId: string) => void;
   onReply?: (msg: Msg) => void;
+  onToggleReaction?: (msgId: string, emoji: string) => void;
   onJumpToMessage?: (msgId: string) => void;
   onOpenFile: (file: FileAtt, sender: string, channelId: string) => void;
   onRetry: (channelId: string, msgId: string) => void;
@@ -47,6 +50,7 @@ interface MessageBubbleProps {
 export function MessageBubble({
   message: m,
   channelId,
+  currentUserId,
   archived = false,
   isHighlighted = false,
   isMenuTarget = false,
@@ -56,6 +60,7 @@ export function MessageBubble({
   onOpenMenu,
   onToggleSelect,
   onReply,
+  onToggleReaction,
   onJumpToMessage,
   onOpenFile,
   onRetry,
@@ -233,6 +238,16 @@ export function MessageBubble({
 
             {!self && hoverTriggerBtn}
           </View>
+
+          <MessageReactionsRow
+            reactions={m.reactions}
+            currentUserId={currentUserId}
+            isSelf={self}
+            disabled={archived || isSelecting}
+            onToggleReaction={
+              onToggleReaction ? (emoji) => onToggleReaction(m.id, emoji) : undefined
+            }
+          />
         </View>
       </Animated.View>
     </Pressable>

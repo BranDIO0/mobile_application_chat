@@ -23,6 +23,10 @@ import {
   type QueuedOutboxItem,
 } from '../utils/chatStorage';
 import {
+  loadReactionOverrides,
+  type ReactionOverridesMap,
+} from '../utils/messageExtrasStorage';
+import {
   formatSemesterLabel,
   getActiveSemesterCode,
   loadSemesterConfig,
@@ -41,6 +45,7 @@ import { useConnectionState } from './chat/useConnectionState';
 import { useInviteActions } from './chat/useInviteActions';
 import { useMediaCache } from './chat/useMediaCache';
 import { useMessageActions } from './chat/useMessageActions';
+import { useMessageReactions } from './chat/useMessageReactions';
 import { useRoomActions } from './chat/useRoomActions';
 import { useRoomSync } from './chat/useRoomSync';
 
@@ -122,6 +127,7 @@ export function useChat({
   );
 
   const pinOverridesRef = useRef<Record<string, Record<string, boolean>>>(loadPinOverrides());
+  const reactionOverridesRef = useRef<ReactionOverridesMap>(loadReactionOverrides());
   const localChannelsRef = useRef<Map<string, Channel>>(new Map());
   const localModulesRef = useRef<Map<string, Module>>(new Map());
   const highestIdByRoomRef = useRef<Map<number, number>>(new Map());
@@ -281,7 +287,18 @@ export function useChat({
     setLastSyncedAt: connection.setLastSyncedAt,
     highestIdByRoomRef,
     pinOverridesRef,
+    reactionOverridesRef,
     reloadRooms,
+  });
+
+  const { toggleMessageReaction } = useMessageReactions({
+    token,
+    userId,
+    isOffline: connection.isOffline,
+    activeChannel,
+    channel,
+    setChannels,
+    reactionOverridesRef,
   });
 
   const messageActions = useMessageActions({
@@ -355,6 +372,8 @@ export function useChat({
   const wipeLocalCacheOnLogout = useCallback(async () => {
     messageActions.setDrafts({});
     setOutboxQueue([]);
+    pinOverridesRef.current = {};
+    reactionOverridesRef.current = {};
     resetServerStateForMode(serverMode);
     await wipeAllLocalChatStorage();
   }, [messageActions, resetServerStateForMode, serverMode]);
@@ -386,6 +405,7 @@ export function useChat({
     ...roomActions,
     sendMessage: messageActions.sendMessage,
     toggleMessageImportant: messageActions.toggleMessageImportant,
+    toggleMessageReaction,
     attachFile: messageActions.attachFile,
     retryMessage: messageActions.retryMessage,
     outboxQueue,

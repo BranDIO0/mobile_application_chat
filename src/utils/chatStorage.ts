@@ -18,6 +18,7 @@ import {
   type CachedMediaBlob,
   type MediaCacheStats,
 } from './mediaCache';
+import { clearMessageExtrasStorage } from './messageExtrasStorage';
 import { getAllKeysSync, getItemSync, removeItemSync, setItemSync } from './platformStorage';
 
 export {
@@ -208,6 +209,7 @@ export function savePinOverrides(overrides: Record<string, Record<string, boolea
 export async function wipeAllLocalChatStorage(): Promise<void> {
   removeItemSync(DRAFTS_STORAGE_KEY);
   removeItemSync(PIN_OVERRIDES_STORAGE_KEY);
+  clearMessageExtrasStorage();
 
   const isChatStorageKey = (k: string) =>
     k.startsWith(LAST_CHANNEL_KEY_PREFIX) ||

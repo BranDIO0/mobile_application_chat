@@ -4,6 +4,11 @@ import { formatError, isSimulatedOffline } from '../../api/client';
 import type { Channel, ScreenId } from '../../data/catalog';
 import type { UserRole } from '../useAuth';
 import { savePinOverrides } from '../../utils/chatStorage';
+import {
+  saveReactionOverrides,
+  type ReactionOverridesMap,
+} from '../../utils/messageExtrasStorage';
+import { parseReactionCommand } from '../../utils/room/messageProtocol';
 import { parseChatMessage, parsePinToggleCommand } from '../../utils/roomParser';
 import {
   CHAT_POLL_INTERVAL_MS,
@@ -36,6 +41,7 @@ interface UseChatPollingParams {
   setLastSyncedAt: Dispatch<SetStateAction<string | null>>;
   highestIdByRoomRef: MutableRefObject<Map<number, number>>;
   pinOverridesRef: MutableRefObject<Record<string, Record<string, boolean>>>;
+  reactionOverridesRef: MutableRefObject<ReactionOverridesMap>;
   reloadRooms: () => Promise<void>;
 }
 
@@ -65,6 +71,7 @@ export function useChatPolling({
   setLastSyncedAt,
   highestIdByRoomRef,
   pinOverridesRef,
+  reactionOverridesRef,
   reloadRooms,
 }: UseChatPollingParams) {
   const pollMessagesNow = useRef<() => Promise<void>>(async () => {});
@@ -141,13 +148,28 @@ export function useChatPolling({
               roomMap[cmd.targetMsgId] = cmd.important;
               pinOverridesRef.current = { ...pinOverridesRef.current, [targetIdStr]: roomMap };
               savePinOverrides(pinOverridesRef.current);
+              continue;
+            }
+            const reactCmd = parseReactionCommand(parsed.text);
+            if (reactCmd) {
+              const actorId = (parsed.senderId || parsed.from || 'user').trim().toLowerCase();
+              const roomMap = { ...(reactionOverridesRef.current[targetIdStr] ?? {}) };
+              const msgMap = { ...(roomMap[reactCmd.targetMsgId] ?? {}) };
+              msgMap[reactCmd.emoji] = { ...(msgMap[reactCmd.emoji] ?? {}), [actorId]: reactCmd.active };
+              roomMap[reactCmd.targetMsgId] = msgMap;
+              reactionOverridesRef.current = {
+                ...reactionOverridesRef.current,
+                [targetIdStr]: roomMap,
+              };
+              saveReactionOverrides(reactionOverridesRef.current);
             }
           }
           const roomOverrides = pinOverridesRef.current[targetIdStr];
+          const roomReactions = reactionOverridesRef.current[targetIdStr];
           setChannels((prev) =>
             prev.map((c) => {
               if (c.id !== targetIdStr) return c;
-              const merged = mergeRoomMessages(c.messages, parsedMsgs, roomOverrides);
+              const merged = mergeRoomMessages(c.messages, parsedMsgs, roomOverrides, roomReactions);
               return merged === c.messages ? c : { ...c, messages: merged };
             }),
           );
@@ -203,6 +225,7 @@ export function useChatPolling({
     consecutiveErrorsRef,
     highestIdByRoomRef,
     pinOverridesRef,
+    reactionOverridesRef,
     setChannels,
     setConsecutivePollErrors,
     setIsSyncing,
