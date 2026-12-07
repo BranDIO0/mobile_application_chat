@@ -82,17 +82,22 @@ export function useRoomActions(params: UseRoomActionsParams) {
     [channels, navigate, setActiveChannelId, setCollapsed],
   );
 
-  const { canCreateModule, isChannelOwnedByUser, canDeleteChannel, getModuleSubchannels } =
-    useRoomPermissions({
-      userId,
-      userRole,
-      activeSemesterCode,
-      modules,
-      channels,
-      serverRooms,
-      localChannelsRef,
-      localModulesRef,
-    });
+  const {
+    canCreateModule,
+    isChannelOwnedByUser,
+    canDeleteChannel,
+    getModuleSubchannels,
+    getModuleDeletionCheck,
+  } = useRoomPermissions({
+    userId,
+    userRole,
+    activeSemesterCode,
+    modules,
+    channels,
+    serverRooms,
+    localChannelsRef,
+    localModulesRef,
+  });
 
   const leaveChannel = async (chId: string) => {
     const target = channel(chId);
@@ -122,6 +127,24 @@ export function useRoomActions(params: UseRoomActionsParams) {
 
     const isMainModuleRoom = Boolean(target.moduleId) && isMainRoom(target);
 
+    if (isMainModuleRoom && target.moduleId) {
+      // Issue #59: Vorab prüfen, ob fremde Räume dabei sind – dann gar nicht erst anfangen.
+      const check = getModuleDeletionCheck(target);
+      if (!check.canDelete) {
+        const withOwner = (name: string, owner?: string) => (owner ? `${name} (${owner})` : name);
+        const names = [
+          ...(check.mainForeign ? [withOwner('Hauptkanal', check.mainOwnerLabel)] : []),
+          ...check.blockedSubrooms.map((s) => withOwner(s.name, s.ownerLabel)),
+        ];
+        toast(`Modul nicht gelöscht – gehört anderen Personen: ${names.join(', ')}`);
+        return;
+      }
+    }
+
+    // Merkt sich, was schon gelöscht wurde – für sauberes Aufräumen bei einem Fehler mittendrin
+    const deletedSubrooms: Array<{ id: string; name: string }> = [];
+    let failedRoomName: string | undefined;
+
     try {
       if (isMainModuleRoom && target.moduleId) {
         const modId = target.moduleId;
@@ -130,10 +153,13 @@ export function useRoomActions(params: UseRoomActionsParams) {
 
         for (const sub of subrooms) {
           if (sub.chatid === target.chatid) continue;
+          failedRoomName = sub.name;
           await chatApi.deleteChat(token, sub.chatid);
           localChannelsRef.current.delete(sub.id);
+          deletedSubrooms.push({ id: sub.id, name: sub.name });
         }
 
+        failedRoomName = 'Hauptkanal';
         await chatApi.deleteChat(token, target.chatid);
         localChannelsRef.current.delete(chId);
         localModulesRef.current.delete(modId);
@@ -158,7 +184,19 @@ export function useRoomActions(params: UseRoomActionsParams) {
       if (navigateBack && screen === 'chat') back();
       void reloadRooms();
     } catch (e) {
-      toast(formatError(e));
+      if (deletedSubrooms.length > 0) {
+        // Teilweise gelöscht (z. B. Fehler 460, weil die Owner-Infos veraltet waren):
+        // bereits gelöschte Räume sofort aus der Liste nehmen und genau melden, was passiert ist.
+        const deletedIds = new Set(deletedSubrooms.map((s) => s.id));
+        setChannels((cs) => cs.filter((c) => !deletedIds.has(c.id)));
+        toast(
+          `Löschen abgebrochen bei „${failedRoomName}“ (${formatError(e)}). ` +
+            `Bereits gelöscht: ${deletedSubrooms.map((s) => s.name).join(', ')}. Das Modul bleibt bestehen.`,
+        );
+      } else {
+        toast(formatError(e));
+      }
+      void reloadRooms();
     }
   };
 
@@ -467,6 +505,7 @@ export function useRoomActions(params: UseRoomActionsParams) {
     isChannelOwnedByUser,
     canDeleteChannel,
     getModuleSubchannels,
+    getModuleDeletionCheck,
     leaveChannel,
     deleteChannel,
     createModule,
