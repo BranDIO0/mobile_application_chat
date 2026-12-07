@@ -23,6 +23,8 @@ import { useMessageSelection } from '../../hooks/chat/useMessageSelection';
 import { useTheme } from '../../theme/theme';
 import { copyTextToClipboard } from '../../utils/clipboard';
 import { formatMessagesForCopy } from '../../utils/messageFormatting';
+import { buildReplyReference } from '../../utils/room/messageProtocol';
+import type { Msg, ReplyReference } from '../../data/catalog';
 import { ChatActionConfirm } from './ChatActionConfirm';
 import { isSubroomChannel } from './channelHelpers';
 
@@ -49,6 +51,11 @@ export function ChatView() {
     msgId: null,
     nonce: 0,
   });
+  const [replyState, setReplyState] = useState<{
+    channelId: string;
+    ref: ReplyReference;
+  } | null>(null);
+  const activeReplyTarget = replyState?.channelId === ch.id ? replyState.ref : null;
   const [confirmation, setConfirmation] = useState<{
     action: 'leave' | 'delete';
     id: string;
@@ -74,6 +81,22 @@ export function ChatView() {
       : 'Raum löschen';
 
   const showOutagePill = pollingMode === 'offline' || pollingMode === 'backoff';
+
+  const handleJumpToMessage = (msgId: string) => {
+    const exists = ch.messages.some((m) => m.id === msgId);
+    if (!exists) {
+      toast('Originalnachricht nicht im aktuellen Verlauf gefunden');
+      return;
+    }
+    setJumpState((prev) => ({ msgId, nonce: prev.nonce + 1 }));
+    setTimeout(() => {
+      setJumpState((prev) => (prev.msgId === msgId ? { ...prev, msgId: null } : prev));
+    }, 1600);
+  };
+
+  const handleReplyMessage = (msg: Msg) => {
+    setReplyState({ channelId: ch.id, ref: buildReplyReference(msg) });
+  };
 
   const handleCopySelected = async () => {
     const formatted = formatMessagesForCopy(selection.selectedMessages);
@@ -155,15 +178,7 @@ export function ChatView() {
         </Pressable>
       </SubHeader>
 
-      <PinnedMessagesBar
-        channel={ch}
-        onJumpToMessage={(msgId) => {
-          setJumpState((prev) => ({ msgId, nonce: prev.nonce + 1 }));
-          setTimeout(() => {
-            setJumpState((prev) => (prev.msgId === msgId ? { ...prev, msgId: null } : prev));
-          }, 1600);
-        }}
-      />
+      <PinnedMessagesBar channel={ch} onJumpToMessage={handleJumpToMessage} />
       <ChatArea
         channel={ch}
         highlightedMsgId={jumpState.msgId}
@@ -172,6 +187,8 @@ export function ChatView() {
         selectedIds={selection.selectedIds}
         onEnterSelection={selection.enterSelectionMode}
         onToggleSelect={selection.toggleSelect}
+        onReplyMessage={handleReplyMessage}
+        onJumpToMessage={handleJumpToMessage}
       />
       {selection.isSelecting ? (
         <SelectionActionBar
@@ -181,7 +198,11 @@ export function ChatView() {
           onCancel={selection.clearSelection}
         />
       ) : (
-        <InputBar channel={ch} />
+        <InputBar
+          channel={ch}
+          replyTarget={activeReplyTarget}
+          onCancelReply={() => setReplyState(null)}
+        />
       )}
 
       <Modal visible={menu} transparent animationType="fade" onRequestClose={() => setMenu(false)}>

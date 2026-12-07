@@ -1,9 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Camera, Paperclip, Pin, SendHorizontal } from 'lucide-react-native';
-import type { Channel } from '../../data/catalog';
+import type { Channel, ReplyReference } from '../../data/catalog';
 import { useServerState, useUI } from '../../context/AppContext';
 import { useTheme } from '../../theme/theme';
 import {
@@ -12,20 +12,36 @@ import {
   webFileToAttachment,
 } from '../../utils/fileToBase64';
 import { CameraModal } from '../CameraModal';
+import { ReplyPreviewBar } from './ReplyPreviewBar';
 
 /**
  * Native Chat InputBar with CameraModal (`expo-camera`), DocumentPicker (`expo-document-picker`),
- * Important Pin toggle, persistent per-room drafts, and read-only archive state.
+ * Important Pin toggle, optional reply preview banner, persistent per-room drafts, and read-only archive state.
  */
-export function InputBar({ channel }: { channel: Channel }) {
+export function InputBar({
+  channel,
+  replyTarget,
+  onCancelReply,
+}: {
+  channel: Channel;
+  replyTarget?: ReplyReference | null;
+  onCancelReply?: () => void;
+}) {
   const { sendMessage, attachFile, getDraft, setDraft } = useServerState();
   const { toast } = useUI();
   const { colors, fs } = useTheme();
   const insets = useSafeAreaInsets();
+  const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const [important, setImportant] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
 
   const text = getDraft(channel.id);
+
+  useEffect(() => {
+    if (replyTarget && !channel.archived) {
+      inputRef.current?.focus();
+    }
+  }, [replyTarget, channel.archived]);
 
   if (channel.archived) {
     return (
@@ -50,9 +66,11 @@ export function InputBar({ channel }: { channel: Channel }) {
     if (!text.trim()) return;
     const toSend = text;
     const isImp = important;
+    const activeReply = replyTarget ?? undefined;
     setDraft(channel.id, '');
     setImportant(false);
-    void sendMessage(channel.id, toSend, isImp);
+    onCancelReply?.();
+    void sendMessage(channel.id, toSend, isImp, activeReply);
   };
 
   const handlePickDocument = async () => {
@@ -94,6 +112,10 @@ export function InputBar({ channel }: { channel: Channel }) {
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       keyboardVerticalOffset={0}
     >
+      {replyTarget && onCancelReply ? (
+        <ReplyPreviewBar replyTo={replyTarget} onCancel={onCancelReply} />
+      ) : null}
+
       <View
         style={[
           styles.inputBar,
@@ -132,6 +154,7 @@ export function InputBar({ channel }: { channel: Channel }) {
         </Pressable>
 
         <TextInput
+          ref={inputRef}
           value={text}
           onChangeText={(val) => setDraft(channel.id, val)}
           placeholder={important ? 'Wichtige Nachricht schreiben…' : 'Nachricht schreiben…'}

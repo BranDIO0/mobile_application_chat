@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
 import type { ServerMode } from '../api/mockServer';
-import type { Channel, FileAtt, Module } from '../data/catalog';
+import type { Channel, FileAtt, Module, ReplyReference } from '../data/catalog';
 import {
   MEDIA_BLOB_PREFIX,
   MEDIA_CACHE_MAX_BYTES,
@@ -56,6 +56,7 @@ export interface QueuedOutboxItem {
   timeLabel: string;
   text?: string;
   file?: FileAtt;
+  replyTo?: ReplyReference;
   payload: {
     text?: string;
     photo?: string;

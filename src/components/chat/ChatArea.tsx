@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { CheckSquare, Copy, MessageCircle, Pin, PinOff } from 'lucide-react-native';
+import { CheckSquare, Copy, MessageCircle, Pin, PinOff, Reply } from 'lucide-react-native';
 import type { Channel, Msg } from '../../data/catalog';
 import { useServerState, useUI } from '../../context/AppContext';
 import { useTheme } from '../../theme/theme';
@@ -22,6 +22,8 @@ export function ChatArea({
   selectedIds,
   onEnterSelection,
   onToggleSelect,
+  onReplyMessage,
+  onJumpToMessage,
 }: {
   channel: Channel;
   dateLabel?: string;
@@ -31,6 +33,8 @@ export function ChatArea({
   selectedIds?: ReadonlySet<string>;
   onEnterSelection?: (msgId: string) => void;
   onToggleSelect?: (msgId: string) => void;
+  onReplyMessage?: (msg: Msg) => void;
+  onJumpToMessage?: (msgId: string) => void;
 }) {
   const { openFile, toast, typing } = useUI();
   const { retryMessage, toggleMessageImportant } = useServerState();
@@ -91,6 +95,17 @@ export function ChatArea({
     if (!menuMessage) return [];
     const actions: MessageMenuAction[] = [];
 
+    if (!channel.archived && onReplyMessage) {
+      actions.push({
+        id: 'reply',
+        label: 'Antworten',
+        icon: <Reply size={18} color={colors.navy} strokeWidth={2.2} />,
+        onPress: () => {
+          onReplyMessage(menuMessage);
+        },
+      });
+    }
+
     const copyableText = getCopyableMessageText(menuMessage);
     if (copyableText) {
       actions.push({
@@ -141,6 +156,7 @@ export function ChatArea({
     handleCopyMessage,
     menuMessage,
     onEnterSelection,
+    onReplyMessage,
     toggleMessageImportant,
   ]);
 
@@ -181,6 +197,7 @@ export function ChatArea({
             key={m.id}
             message={m}
             channelId={channel.id}
+            archived={channel.archived}
             isHighlighted={highlightedMsgId === m.id}
             isMenuTarget={!isSelecting && activeMenuMsgId === m.id}
             isSelecting={isSelecting}
@@ -188,6 +205,8 @@ export function ChatArea({
             onLayoutY={handleLayoutY}
             onOpenMenu={handleOpenMenu}
             onToggleSelect={onToggleSelect}
+            onReply={onReplyMessage}
+            onJumpToMessage={onJumpToMessage}
             onOpenFile={openFile}
             onRetry={retryMessage}
           />

@@ -32,6 +32,17 @@ export function Archive() {
   const semLabel = formatSemesterLabel(semCode);
   const headerTitle = ch.archivedModuleTitle ? `${ch.name} (${ch.archivedModuleTitle})` : ch.name;
 
+  const handleJumpToMessage = (msgId: string) => {
+    if (!ch.messages.some((m) => m.id === msgId)) {
+      toast('Originalnachricht nicht im Verlauf gefunden');
+      return;
+    }
+    setJumpState((prev) => ({ msgId, nonce: prev.nonce + 1 }));
+    setTimeout(() => {
+      setJumpState((prev) => (prev.msgId === msgId ? { ...prev, msgId: null } : prev));
+    }, 1600);
+  };
+
   const handleCopySelected = async () => {
     const formatted = formatMessagesForCopy(selection.selectedMessages);
     if (!formatted) return;
@@ -72,12 +83,7 @@ export function Archive() {
           </Text>
         </View>
       </View>
-      <PinnedMessagesBar
-        channel={ch}
-        onJumpToMessage={(msgId) => {
-          setJumpState((prev) => ({ msgId, nonce: prev.nonce + 1 }));
-        }}
-      />
+      <PinnedMessagesBar channel={ch} onJumpToMessage={handleJumpToMessage} />
       <ChatArea
         channel={ch}
         dateLabel={`Archiv (${semLabel})`}
@@ -87,6 +93,7 @@ export function Archive() {
         selectedIds={selection.selectedIds}
         onEnterSelection={selection.enterSelectionMode}
         onToggleSelect={selection.toggleSelect}
+        onJumpToMessage={handleJumpToMessage}
       />
       {selection.isSelecting ? (
         <SelectionActionBar

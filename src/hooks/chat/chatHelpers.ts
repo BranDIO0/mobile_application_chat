@@ -28,7 +28,8 @@ export function isSameMsgSignature(a: Msg, b: Msg): boolean {
   if (a.from !== 'self' || b.from !== 'self') return false;
   const textMatch = (a.text ?? '') === (b.text ?? '');
   const fileMatch = (a.file?.name ?? '') === (b.file?.name ?? '');
-  return textMatch && fileMatch;
+  const replyMatch = (a.replyTo?.msgId ?? '') === (b.replyTo?.msgId ?? '');
+  return textMatch && fileMatch && replyMatch;
 }
 
 export function isNetworkOrOfflineError(err: unknown): boolean {

@@ -164,6 +164,7 @@ export function useChat({
                   time: q.timeLabel,
                   text: q.text,
                   file: q.file,
+                  replyTo: q.replyTo,
                   deliveryStatus: 'queued' as const,
                   rawPayload: q.payload,
                 }));

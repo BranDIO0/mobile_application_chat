@@ -9,6 +9,7 @@ import {
   type Msg,
 } from '../../data/catalog';
 import type { ChatInvite, ChatMessage } from '../../types';
+import { parseReplyPrefix } from './messageProtocol';
 import { CUSTOM_REGEX, MOD_REGEX } from './roomNameBuilder';
 
 const ATTACHMENT_REGEX =
@@ -44,6 +45,15 @@ export function parseChatMessage(m: ChatMessage, currentUserId: string, token?: 
     text = text.replace(DOZENT_PREFIX_REGEX, '').trim() || undefined;
   }
   const dozent = hasDozentTag || isDozentUser(m.userid, m.usernick);
+
+  let replyTo: Msg['replyTo'];
+  if (text) {
+    const parsedReply = parseReplyPrefix(text);
+    if (parsedReply.replyTo) {
+      replyTo = parsedReply.replyTo;
+      text = parsedReply.rest || undefined;
+    }
+  }
 
   let file: FileAtt | undefined;
   const photoid = m.photoid ?? undefined;
@@ -100,6 +110,7 @@ export function parseChatMessage(m: ChatMessage, currentUserId: string, token?: 
     time,
     text,
     file,
+    replyTo,
     important: Boolean(m.important),
     deliveryStatus: isSelf ? 'synced' : undefined,
   };
