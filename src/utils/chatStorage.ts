@@ -1,7 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
 import type { ServerMode } from '../api/mockServer';
-import type { Channel, FileAtt, Module, ReplyReference } from '../data/catalog';
+import type { Channel, FileAtt, Invitation, Module, ReplyReference } from '../data/catalog';
+import type { UserProfile } from '../types';
 import {
   MEDIA_BLOB_PREFIX,
   MEDIA_CACHE_MAX_BYTES,
@@ -45,6 +46,8 @@ export interface CachedChatSnapshot {
   key: string;
   channels: Channel[];
   modules: Module[];
+  invitations?: Invitation[];
+  profiles?: UserProfile[];
   updatedAt: number;
 }
 
@@ -86,6 +89,8 @@ export async function saveCachedChatSnapshot(
   scopeKey: string,
   channels: Channel[],
   modules: Module[],
+  invitations?: Invitation[],
+  profiles?: UserProfile[],
 ): Promise<void> {
   try {
     const sanitizedChannels: Channel[] = channels.map((ch) => ({
@@ -107,6 +112,8 @@ export async function saveCachedChatSnapshot(
       key: scopeKey,
       channels: sanitizedChannels,
       modules,
+      invitations,
+      profiles,
       updatedAt: Date.now(),
     };
     await AsyncStorage.setItem(`${CACHE_KEY_PREFIX}${scopeKey}`, JSON.stringify(payload));

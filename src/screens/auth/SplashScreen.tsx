@@ -5,7 +5,7 @@ import { useAuthContext } from '../../context/AppContext';
 import { useTheme } from '../../theme/theme';
 
 export function Splash() {
-  const { finishSplash, validatingSession } = useAuthContext();
+  const { finishSplash, validatingSession, needsOnlineValidation } = useAuthContext();
   const { colors, fs } = useTheme();
 
   useEffect(() => {
@@ -25,7 +25,9 @@ export function Splash() {
         </Text>
         <ActivityIndicator size="small" color={colors.red} />
         <Text style={{ color: colors.g500, fontSize: fs(12), marginTop: 10 }}>
-          Sitzung wird geprüft…
+          {needsOnlineValidation
+            ? 'Offline – lade gespeicherte Chats…'
+            : 'Sitzung wird geprüft…'}
         </Text>
       </Pressable>
     </View>
