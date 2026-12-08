@@ -10,10 +10,16 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { FacultyIcon } from '../../components/common/FacultyIcon';
 import { OfflineNotice } from '../../components/common/OfflineNotice';
 import { SelectField } from '../../components/SelectField';
 import { slugifyName } from '../../data/catalog';
-import { DEFAULT_FACULTY_ID, FACULTIES, type FacultyId } from '../../data/faculties';
+import {
+  DEFAULT_FACULTY_ID,
+  FACULTIES,
+  getFacultyById,
+  type FacultyId,
+} from '../../data/faculties';
 import { useServerState, useUI } from '../../context/AppContext';
 import { useTheme } from '../../theme/theme';
 import { buildModuleMainRoomName } from '../../utils/roomParser';
@@ -33,6 +39,8 @@ export function ModuleModal() {
 
   if (!moduleModalOpen) return null;
   const close = () => setModuleModalOpen(false);
+
+  const selectedFaculty = getFacultyById(facultyId);
 
   const previewMod = {
     id: 'preview',
@@ -170,10 +178,19 @@ export function ModuleModal() {
                   </View>
                 </View>
 
-                <View style={{ gap: 4 }}>
-                  <Text style={{ fontSize: fs(12.5), fontWeight: '600', color: colors.g700 }}>
-                    Fakultät
-                  </Text>
+                <View style={{ gap: 6 }}>
+                  <View style={styles.facultyLabelRow}>
+                    <View style={[styles.facultyBadge, { backgroundColor: selectedFaculty.bg }]}>
+                      <FacultyIcon
+                        facultyId={selectedFaculty.id}
+                        size={14}
+                        color={selectedFaculty.accent}
+                      />
+                    </View>
+                    <Text style={{ fontSize: fs(12.5), fontWeight: '600', color: colors.g700 }}>
+                      Fakultät
+                    </Text>
+                  </View>
                   <SelectField
                     label="Fakultät wählen"
                     value={facultyId}
@@ -265,5 +282,17 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     paddingHorizontal: 12,
     paddingVertical: 10,
+  },
+  facultyLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  facultyBadge: {
+    width: 24,
+    height: 24,
+    borderRadius: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

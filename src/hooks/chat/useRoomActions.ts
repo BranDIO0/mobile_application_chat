@@ -11,6 +11,7 @@ import {
 import { DEFAULT_FACULTY_ID, type FacultyId } from '../../data/faculties';
 import type { ChatRoom, UserProfile } from '../../types';
 import type { UserRole } from '../useAuth';
+import { saveModuleFacultyOverride } from '../../utils/moduleFacultyStorage';
 import {
   buildCustomGroupRoomName,
   buildModuleMainRoomName,
@@ -206,6 +207,7 @@ export function useRoomActions(params: UseRoomActionsParams) {
       const newId = String(newChatId);
 
       localModulesRef.current.set(newMod.id, newMod);
+      saveModuleFacultyOverride(newMod.id, newMod.facultyId);
       setModules((prev) =>
         prev.some((m) => m.id === newMod.id)
           ? prev.map((m) =>

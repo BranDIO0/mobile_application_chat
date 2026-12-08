@@ -20,6 +20,7 @@ import {
   type MediaCacheStats,
 } from './mediaCache';
 import { clearMessageExtrasStorage } from './messageExtrasStorage';
+import { clearModuleFacultyOverrides } from './moduleFacultyStorage';
 import { clearAllOfflineCommandQueues } from './offlineCommandQueue';
 import { getAllKeysSync, getItemSync, removeItemSync, setItemSync } from './platformStorage';
 
@@ -218,6 +219,7 @@ export async function wipeAllLocalChatStorage(): Promise<void> {
   removeItemSync(DRAFTS_STORAGE_KEY);
   removeItemSync(PIN_OVERRIDES_STORAGE_KEY);
   clearMessageExtrasStorage();
+  clearModuleFacultyOverrides();
 
   const isChatStorageKey = (k: string) =>
     k.startsWith(LAST_CHANNEL_KEY_PREFIX) ||
