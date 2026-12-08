@@ -6,7 +6,7 @@ import type { FileAtt, Msg } from '../../data/catalog';
 import { useSwipeToReply } from '../../hooks/chat/useSwipeToReply';
 import { useTheme } from '../../theme/theme';
 import { HighlightedText } from '../common/HighlightedText';
-import { MessageFileCard, MessageMetaRow } from './MessageMetaAndFile';
+import { MessageFileCard, MessageFooter, MessageMetaRow } from './MessageMetaAndFile';
 import { MessageReactionsRow } from './MessageReactionsRow';
 import { ReplyQuoteBox } from './ReplyQuoteBox';
 
@@ -90,7 +90,7 @@ export function MessageBubble({
         ]}
       >
         <View style={[styles.msgWrap, self ? styles.msgSelf : styles.msgOther]}>
-          <MessageMetaRow message={m} channelId={channelId} onRetry={onRetry} />
+          <MessageMetaRow message={m} />
           <View
             style={[
               styles.deletedBubble,
@@ -101,16 +101,19 @@ export function MessageBubble({
               },
             ]}
           >
-            <Ban size={13} color={colors.chatMuted} strokeWidth={2.2} />
-            <Text
-              style={{
-                fontSize: fs(13),
-                fontStyle: 'italic',
-                color: colors.chatMuted,
-              }}
-            >
-              Diese Nachricht wurde gelöscht
-            </Text>
+            <View style={styles.deletedContent}>
+              <Ban size={13} color={colors.chatMuted} strokeWidth={2.2} />
+              <Text
+                style={{
+                  fontSize: fs(13),
+                  fontStyle: 'italic',
+                  color: colors.chatMuted,
+                }}
+              >
+                Diese Nachricht wurde gelöscht
+              </Text>
+            </View>
+            <MessageFooter message={m} channelId={channelId} onRetry={onRetry} />
           </View>
         </View>
       </View>
@@ -198,7 +201,7 @@ export function MessageBubble({
         ]}
       >
         <View style={[styles.msgWrap, self ? styles.msgSelf : styles.msgOther]}>
-          <MessageMetaRow message={m} channelId={channelId} onRetry={onRetry} />
+          <MessageMetaRow message={m} />
 
           <View style={[styles.bubbleActionRow, self && styles.bubbleActionRowSelf]}>
             {self && hoverTriggerBtn}
@@ -276,12 +279,16 @@ export function MessageBubble({
                       }}
                     />
                   ) : null}
+                  {!m.file && (
+                    <MessageFooter message={m} channelId={channelId} onRetry={onRetry} dark={self} />
+                  )}
                 </View>
               ) : null}
 
               {m.file ? (
                 <MessageFileCard
                   file={m.file}
+                  footer={<MessageFooter message={m} channelId={channelId} onRetry={onRetry} />}
                   isSelf={self}
                   isHighlighted={isHighlighted}
                   isMenuTarget={isMenuTarget}
@@ -391,10 +398,12 @@ const styles = StyleSheet.create({
     gap: 4,
     marginBottom: 3,
   },
-  deletedBubble: {
+  deletedContent: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+  },
+  deletedBubble: {
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 14,

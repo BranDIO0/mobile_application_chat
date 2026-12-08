@@ -7,12 +7,15 @@ export function MessageStatusBadge({
   msg,
   channelId,
   onRetry,
+  dark = false,
 }: {
+  dark?: boolean;
   msg: Msg;
   channelId: string;
   onRetry: (chId: string, msgId: string) => void;
 }) {
   const { colors, fs } = useTheme();
+  const statusColor = dark ? '#dbeaf5' : colors.chatMuted;
   if (msg.from !== 'self') return null;
   const status = msg.deliveryStatus ?? 'synced';
 
@@ -20,8 +23,8 @@ export function MessageStatusBadge({
     case 'sending':
       return (
         <View style={styles.msgStatusRow}>
-          <ActivityIndicator size={11} color={colors.chatMuted} />
-          <Text style={{ fontSize: fs(10.5), color: colors.chatMuted, fontWeight: '600' }}>
+          <ActivityIndicator size={11} color={statusColor} />
+          <Text style={{ fontSize: fs(10.5), color: statusColor, fontWeight: '600' }}>
             Senden…
           </Text>
         </View>
@@ -39,7 +42,7 @@ export function MessageStatusBadge({
         </View>
       );
     case 'sent':
-      return <Check size={14} color={colors.chatMuted} strokeWidth={2.5} />;
+      return <Check size={14} color={statusColor} strokeWidth={2.5} />;
     case 'failed':
       return (
         <Pressable
@@ -58,7 +61,7 @@ export function MessageStatusBadge({
       );
     case 'synced':
     default:
-      return <CheckCheck size={14} color={colors.navy} strokeWidth={2.4} />;
+      return <CheckCheck size={14} color={dark ? '#dbeaf5' : colors.navy} strokeWidth={2.4} />;
   }
 }
 

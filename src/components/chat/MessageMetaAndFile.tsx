@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { FileText, Image as ImageIcon, Pin } from 'lucide-react-native';
 import type { FileAtt, Msg } from '../../data/catalog';
@@ -7,16 +8,15 @@ import { MessageStatusBadge } from './MessageStatusBadge';
 
 interface MessageMetaRowProps {
   message: Msg;
-  channelId: string;
-  onRetry: (channelId: string, msgId: string) => void;
 }
 
 /**
- * Compact header row above a message bubble (Dozent badge, Wichtig badge, sender/time, status).
+ * Header containing sender identity and role/pin badges; time lives inside the message.
  */
-export function MessageMetaRow({ message: m, channelId, onRetry }: MessageMetaRowProps) {
+export function MessageMetaRow({ message: m }: MessageMetaRowProps) {
   const { colors, fs, highContrast } = useTheme();
   const self = m.from === 'self';
+  if (self && !m.dozent && !m.important) return null;
 
   return (
     <View style={styles.msgMetaRow}>
@@ -52,15 +52,34 @@ export function MessageMetaRow({ message: m, channelId, onRetry }: MessageMetaRo
           <Text style={{ fontSize: fs(9.5), fontWeight: '700', color: colors.warn }}>Wichtig</Text>
         </View>
       )}
-      <Text style={{ fontSize: fs(11), color: colors.chatMuted }}>
-        {self ? 'Du' : m.from} · {m.time}
-      </Text>
-      {self && <MessageStatusBadge msg={m} channelId={channelId} onRetry={onRetry} />}
+      {!self && (
+        <Text style={{ fontSize: fs(11), color: colors.chatMuted }}>{m.from}</Text>
+      )}
+    </View>
+  );
+}
+
+interface MessageFooterProps {
+  message: Msg;
+  channelId: string;
+  onRetry: (channelId: string, msgId: string) => void;
+  dark?: boolean;
+}
+
+/** Time and delivery state share a dedicated bottom row without overlapping content. */
+export function MessageFooter({ message, channelId, onRetry, dark = false }: MessageFooterProps) {
+  const { colors, fs } = useTheme();
+  const color = dark ? '#dbeaf5' : colors.chatMuted;
+  return (
+    <View style={styles.messageFooter}>
+      <Text style={{ fontSize: fs(10.5), color }}>{message.time}</Text>
+      <MessageStatusBadge msg={message} channelId={channelId} onRetry={onRetry} dark={dark} />
     </View>
   );
 }
 
 interface MessageFileCardProps {
+  footer?: ReactNode;
   file: FileAtt;
   isSelf: boolean;
   isHighlighted: boolean;
@@ -75,6 +94,7 @@ interface MessageFileCardProps {
  */
 export function MessageFileCard({
   file,
+  footer,
   isSelf,
   isHighlighted,
   isMenuTarget,
@@ -97,25 +117,28 @@ export function MessageFileCard({
         },
       ]}
     >
-      <View style={[styles.msgFileIcon, { backgroundColor: colors.chatBg }]}>
-        {file.kind === 'img' ? (
-          <ImageIcon size={18} color={colors.navy} />
-        ) : (
-          <FileText size={18} color={colors.navy} />
-        )}
+      <View style={styles.fileContentRow}>
+        <View style={[styles.msgFileIcon, { backgroundColor: colors.chatBg }]}>
+          {file.kind === 'img' ? (
+            <ImageIcon size={18} color={colors.navy} />
+          ) : (
+            <FileText size={18} color={colors.navy} />
+          )}
+        </View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <HighlightedText
+            text={file.name}
+            query={searchQuery}
+            numberOfLines={1}
+            style={{ fontSize: fs(13), fontWeight: '600', color: colors.g900 }}
+          />
+          <Text style={{ fontSize: fs(11), color: colors.g500 }}>
+            {file.size}
+            {file.kind === 'img' && !isSelf ? ' · Tippen zum Öffnen' : ''}
+          </Text>
+        </View>
       </View>
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <HighlightedText
-          text={file.name}
-          query={searchQuery}
-          numberOfLines={1}
-          style={{ fontSize: fs(13), fontWeight: '600', color: colors.g900 }}
-        />
-        <Text style={{ fontSize: fs(11), color: colors.g500 }}>
-          {file.size}
-          {file.kind === 'img' && !isSelf ? ' · Tippen zum Öffnen' : ''}
-        </Text>
-      </View>
+      {footer}
     </Pressable>
   );
 }
@@ -142,10 +165,20 @@ const styles = StyleSheet.create({
     borderRadius: 9999,
     borderWidth: 1,
   },
-  msgFileCard: {
+  messageFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    flexWrap: 'wrap',
+    gap: 5,
+    marginTop: 4,
+  },
+  fileContentRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
+  },
+  msgFileCard: {
     padding: 10,
     borderRadius: 14,
     borderWidth: 1,
