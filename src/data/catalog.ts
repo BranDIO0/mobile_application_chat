@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { FacultyId } from './faculties';
+import { isDozentUserId } from './roles';
 
 export type ScreenId =
   | 'splash'
@@ -141,9 +142,10 @@ export const TAFEL: FileAtt = { name: 'Tafelanschrieb_VL3.jpg', size: '1.2 MB', 
 export const DOZENT_USERS = ['prof.mueller', 'prof.schmidt', 'prof.weber', 'prof.lang', 'prof.klein', 'prof.braun'];
 
 export function isDozentUser(userid?: string, nick?: string): boolean {
-  const u = (userid ?? '').toLowerCase();
-  const n = (nick ?? '').toLowerCase();
+  const u = (userid ?? '').trim().toLowerCase();
+  const n = (nick ?? '').trim().toLowerCase();
   return (
+    isDozentUserId(u) ||
     DOZENT_USERS.includes(u) ||
     u.startsWith('prof') ||
     n.startsWith('prof') ||

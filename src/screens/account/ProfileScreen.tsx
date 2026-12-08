@@ -3,11 +3,13 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-
 import { ChevronRight, Settings as SettingsIcon } from 'lucide-react-native';
 import { SubHeader } from '../../components/Layout';
 import { useAuthContext, useServerState, useUI } from '../../context/AppContext';
+import { getRoleDisplayLabel } from '../../data/roles';
 import { useTheme } from '../../theme/theme';
 import { LogoutButton } from './LogoutButton';
 
 export function Profile() {
-  const { displayName, setDisplayName, userId, mockMode, userRole } = useAuthContext();
+  const { displayName, setDisplayName, userId, mockMode, userRole, isSimulatingRole } =
+    useAuthContext();
   const { modules, channels, openChannel, activeSemesterCode, activeSemesterLabel } =
     useServerState();
   const { navigate, toast } = useUI();
@@ -15,15 +17,18 @@ export function Profile() {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(displayName);
 
-  const roleLabel =
-    userRole === 'admin'
-      ? 'Administrator · Vollzugriff'
-      : userRole === 'dozent'
-        ? 'Dozent:in · Lehrende'
-        : 'Studierender';
+  const roleLabel = `${getRoleDisplayLabel(userRole)}${isSimulatingRole ? ' (Simuliert)' : ''}`;
 
   const roleChipLabel =
-    userRole === 'admin' ? 'Admin-Ansicht' : userRole === 'dozent' ? '[Dozent]' : 'Studierender';
+    userRole === 'admin'
+      ? 'Admin'
+      : userRole === 'dozent'
+        ? isSimulatingRole
+          ? '[Dozent] · Simuliert'
+          : '[Dozent]'
+        : isSimulatingRole
+          ? 'Studierende:r · Simuliert'
+          : 'Studierende:r';
 
   const joined = modules.filter((m) => m.joined);
   const subs = channels.filter((c) => !c.archived && (c.moduleId ? c.name !== 'Hauptkanal' : true));
@@ -97,7 +102,9 @@ export function Profile() {
               <Text style={styles.profileChipText}>{roleChipLabel}</Text>
             </View>
             <View style={styles.profileChip}>
-              <Text style={styles.profileChipText}>Informatik B.Sc.</Text>
+              <Text style={styles.profileChipText}>
+                {userRole === 'dozent' ? 'Hochschule Esslingen' : 'Informatik B.Sc.'}
+              </Text>
             </View>
             <View style={styles.profileChip}>
               <Text style={styles.profileChipText}>{activeSemesterLabel}</Text>
