@@ -1,7 +1,14 @@
-import { ERROR_CODES, type ApiResponse, type ChatMessage, type UserProfile } from '../types';
+import {
+  ERROR_CODES,
+  type ApiResponse,
+  type ChatMessage,
+  type ChatParticipant,
+  type ChatRoom,
+  type UserProfile,
+} from '../types';
 import { getItemSync } from '../utils/platformStorage';
 import { ApiError } from './client';
-import type { MockUser } from './mock/mockSeed';
+import type { MockDb, MockUser } from './mock/mockSeed';
 import {
   getMockFileUrl,
   getMockPhotoUrl,
@@ -25,6 +32,36 @@ export {
 };
 
 const USER_ID_REGEX = /^[a-zA-Z]{4}it\d{2}$/;
+
+/**
+ * Eigentümer der Demo-Räume im Mockup (Issue #59).
+ * Der echte HSE-Server liefert zu jedem Raum den Owner mit und erlaubt `deletechat` nur ihm
+ * (sonst Fehler 460). Damit sich das auch im Mockup testen lässt, bekommen einige Demo-Räume
+ * einen festen Owner: 'self' = die angemeldete Person, sonst die User-ID einer anderen Person.
+ * Räume ohne Eintrag haben – wie bisher – keinen bekannten Owner.
+ */
+const SEED_ROOM_OWNERS: Record<number, { chatname: string; owner: 'self' | string }> = {
+  2: { chatname: 'WS26:MOD:Mathe_1:SUB:Lerngruppe_A', owner: 'self' },
+  3: { chatname: 'WS26:MOD:Mathe_1:SUB:Übungsblatt_3', owner: 'abcdit09' },
+  6: { chatname: 'CUSTOM:Webtech-Proj.', owner: 'self' },
+};
+
+function toParticipant(u: MockUser): ChatParticipant {
+  return { hash: u.hash, nickname: u.nickname, fullname: u.fullname, userid: u.userid };
+}
+
+function participantFor(db: MockDb, userid: string): ChatParticipant {
+  const u = db.users.find((x) => x.userid.toLowerCase() === userid.toLowerCase());
+  return u ? toParticipant(u) : { hash: '', nickname: userid, fullname: userid, userid };
+}
+
+/** Owner eines Raums im Mockup – gespeichert, aus der Demo-Liste oder unbekannt. */
+function resolveRoomOwner(db: MockDb, room: ChatRoom, me: MockUser): ChatParticipant | undefined {
+  if (room.owner && !Array.isArray(room.owner)) return room.owner;
+  const seed = SEED_ROOM_OWNERS[room.chatid];
+  if (!seed || seed.chatname !== room.chatname) return undefined;
+  return seed.owner === 'self' ? toParticipant(me) : participantFor(db, seed.owner);
+}
 
 function throwError(code: number, customMsg?: string): never {
   const message = customMsg ?? ERROR_CODES[code] ?? `Error ${code}`;
@@ -137,12 +174,17 @@ export async function handleMockRequest<T = ApiResponse>(
       return { status: 'ok', code: 200, message: 'User deregistered' } as T;
     }
 
-    case 'getchats':
-      requireToken();
-      return { status: 'ok', code: 200, message: 'Chats loaded', chats: db.rooms } as unknown as T;
+    case 'getchats': {
+      const me = requireToken();
+      const chats = db.rooms.map((r) => {
+        const owner = resolveRoomOwner(db, r, me);
+        return owner ? { ...r, owner } : r;
+      });
+      return { status: 'ok', code: 200, message: 'Chats loaded', chats } as unknown as T;
+    }
 
     case 'createchat': {
-      requireToken();
+      const me = requireToken();
       const chatname = String(params.chatname ?? '').trim();
       const ispublic = params.ispublic !== false && params.ispublic !== 'false';
       if (chatname.length < 2) throwError(462);
@@ -153,6 +195,7 @@ export async function handleMockRequest<T = ApiResponse>(
         chatid,
         chatname,
         visibility: ispublic ? 'public' : 'private',
+        owner: toParticipant(me),
       });
       saveMockDb(db);
       return { status: 'ok', code: 200, message: 'Chat created', chatid } as unknown as T;
@@ -170,6 +213,12 @@ export async function handleMockRequest<T = ApiResponse>(
             chatid: inv.chatid,
             chatname: inv.chatname,
             visibility: inv.visibility ?? 'private',
+            // Wer einlädt, ist Owner des Raums (Issue #59)
+            ...(inv.owner
+              ? { owner: inv.owner }
+              : inv.userid
+                ? { owner: participantFor(db, inv.userid) }
+                : {}),
           });
         }
         saveMockDb(db);
@@ -193,9 +242,13 @@ export async function handleMockRequest<T = ApiResponse>(
     }
 
     case 'deletechat': {
-      requireToken();
+      const me = requireToken();
       const chatid = Number(params.chatid);
       if (chatid === 0) throwError(461);
+      // Wie der echte HSE-Server: nur der Owner darf einen Raum löschen (Issue #59)
+      const room = db.rooms.find((r) => r.chatid === chatid);
+      const owner = room ? resolveRoomOwner(db, room, me) : undefined;
+      if (owner && owner.userid.toLowerCase() !== me.userid.toLowerCase()) throwError(460);
       db.rooms = db.rooms.filter((r) => r.chatid !== chatid);
       db.messages = db.messages.filter((m) => m.chatid !== chatid);
       saveMockDb(db);

@@ -53,6 +53,7 @@ export function ChatView() {
     canDeleteChannel,
     isChannelOwnedByUser,
     getModuleSubchannels,
+    getModuleDeletionCheck,
     forwardMessages,
     deleteOwnMessages,
     pollingMode,
@@ -90,6 +91,8 @@ export function ChatView() {
   const allowedToDelete = canDeleteChannel(ch);
   const isOwnRoom = isChannelOwnedByUser(ch);
   const moduleSubrooms = isMainModuleRoom ? getModuleSubchannels(ch.moduleId) : [];
+  // Issue #59: Gehören Räume des Moduls anderen Personen? Dann wird das Löschen blockiert.
+  const moduleDeletionCheck = isMainModuleRoom ? getModuleDeletionCheck(ch) : undefined;
   const deleteMenuLabel = isMainModuleRoom
     ? moduleSubrooms.length > 0
       ? `Modul + ${moduleSubrooms.length} Unterräume löschen`
@@ -346,6 +349,7 @@ export function ChatView() {
           channelName={confirmation.name}
           isModuleMain={confirmation.isModuleMain}
           subrooms={confirmation.subrooms}
+          deletionCheck={confirmation.action === 'delete' ? moduleDeletionCheck : undefined}
           onConfirm={() =>
             confirmation.action === 'leave'
               ? leaveChannel(confirmation.id)

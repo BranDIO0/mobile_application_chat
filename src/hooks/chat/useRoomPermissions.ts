@@ -4,6 +4,7 @@ import type { Channel, Module } from '../../data/catalog';
 import type { ChatRoom } from '../../types';
 import type { UserRole } from '../useAuth';
 import { parseChatRoom } from '../../utils/roomParser';
+import { getRoomOwnership, type RoomOwnership } from '../../utils/room/roomOwnership';
 
 interface UseRoomPermissionsParams {
   userId: string;
@@ -18,7 +19,8 @@ interface UseRoomPermissionsParams {
 
 /**
  * Encapsulates role permission guards (`canCreateModule`, `isChannelOwnedByUser`,
- * `canDeleteChannel`) and subroom discovery for cascading module deletion.
+ * `canDeleteChannel`), subroom discovery for cascading module deletion and the
+ * server-side ownership pre-check before a module is deleted (`getModuleDeletionCheck`).
  */
 export function useRoomPermissions({
   userId,
@@ -86,10 +88,74 @@ export function useRoomPermissions({
     [channels, serverRooms, modules, userId, activeSemesterCode],
   );
 
+  /** Eigentümerschaft eines Raums laut Server (nicht laut simulierter App-Rolle), Issue #59. */
+  const getServerOwnership = useCallback(
+    (c: { id: string; chatid: number; isOwner?: boolean }): RoomOwnership => {
+      if (c.isOwner) return { status: 'mine' };
+      const createdLocally = Boolean(localChannelsRef.current.get(c.id)?.isOwner);
+      const room = serverRooms.find((r) => Number(r.chatid) === c.chatid);
+      return getRoomOwnership(room, userId, createdLocally);
+    },
+    [serverRooms, userId, localChannelsRef],
+  );
+
+  /**
+   * Vorab-Prüfung vor dem Löschen eines Moduls (Issue #59).
+   *
+   * Der Server erlaubt das Löschen nur dem Eigentümer eines Raums. Gehört ein Unterraum
+   * (oder der Hauptkanal) eindeutig jemand anderem, darf die Kaskaden-Löschung gar nicht
+   * erst starten – sonst bricht sie mittendrin ab und hinterlässt ein halb gelöschtes Modul.
+   */
+  const getModuleDeletionCheck = useCallback(
+    (main: Channel): ModuleDeletionCheck => {
+      const subrooms: ModuleSubroom[] = getModuleSubchannels(main.moduleId)
+        .filter((sub) => sub.chatid !== main.chatid)
+        .map((sub) => {
+          const local = channels.find((c) => c.id === sub.id);
+          const ownership = getServerOwnership({ ...sub, isOwner: local?.isOwner });
+          return {
+            ...sub,
+            foreign: ownership.status === 'foreign',
+            ownerLabel: ownership.status === 'foreign' ? ownership.ownerLabel : undefined,
+          };
+        });
+      const mainOwnership = getServerOwnership(main);
+      const mainForeign = mainOwnership.status === 'foreign';
+      const blockedSubrooms = subrooms.filter((s) => s.foreign);
+      return {
+        subrooms,
+        blockedSubrooms,
+        mainForeign,
+        mainOwnerLabel: mainForeign ? mainOwnership.ownerLabel : undefined,
+        canDelete: !mainForeign && blockedSubrooms.length === 0,
+      };
+    },
+    [getModuleSubchannels, channels, getServerOwnership],
+  );
+
   return {
     canCreateModule,
     isChannelOwnedByUser,
     canDeleteChannel,
     getModuleSubchannels,
+    getModuleDeletionCheck,
   };
 }
+
+export type ModuleSubroom = {
+  id: string;
+  chatid: number;
+  name: string;
+  /** Gehört laut Server eindeutig jemand anderem → darf nicht gelöscht werden */
+  foreign: boolean;
+  ownerLabel?: string;
+};
+
+export type ModuleDeletionCheck = {
+  subrooms: ModuleSubroom[];
+  blockedSubrooms: ModuleSubroom[];
+  mainForeign: boolean;
+  mainOwnerLabel?: string;
+  /** true, wenn kein Raum eindeutig fremd ist und die Kaskade starten darf */
+  canDelete: boolean;
+};

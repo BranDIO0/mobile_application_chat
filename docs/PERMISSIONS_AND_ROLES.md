@@ -26,9 +26,9 @@ Standardmäßig startet jede Person in der Rolle **`admin`**, damit alle Funktio
 | **Freie Gruppen erstellen (`createCustomGroup`)** | ✅ Ja | ✅ Ja | ✅ Ja |
 | **Kennzeichnung im Chat (`[Dozent]`-Badge an Nachrichten)** | ➖ Nur bei Dozenten-Kennung | ✅ Automatisch bei jeder Nachricht | ❌ Nein |
 | **Eigene Unterräume & eigene freie Gruppen löschen** | ✅ Ja | ✅ Ja | ✅ Ja |
-| **Fremde Unterräume & fremde freie Gruppen löschen** | ✅ Ja *(Admin-Override)* | ❌ Nein | ❌ Nein |
+| **Fremde Unterräume & fremde freie Gruppen löschen** | ✅ Ja *(Admin-Override, nur in der App – der Live-Server lässt nur den Owner löschen, siehe Abschnitt 5)* | ❌ Nein | ❌ Nein |
 | **Eigene Module (inkl. Kaskaden-Löschung aller Unterräume) löschen** | ✅ Ja | ✅ Ja | ❌ Nein |
-| **Fremde Module (inkl. Kaskaden-Löschung aller Unterräume) löschen** | ✅ Ja *(Admin-Override)* | ❌ Nein | ❌ Nein |
+| **Fremde Module (inkl. Kaskaden-Löschung aller Unterräume) löschen** | ✅ Ja *(Admin-Override, nur in der App – der Live-Server lässt nur den Owner löschen, siehe Abschnitt 5)* | ❌ Nein | ❌ Nein |
 | **Hauptchat (`chatid === 0`) löschen** | ❌ Systemraum geschützt | ❌ Systemraum geschützt | ❌ Systemraum geschützt |
 
 ---
@@ -128,3 +128,15 @@ Würde beim Löschen eines Moduls nur der `MAIN`-Raum gelöscht, blieben sämtli
    - Nach Bestätigung löscht `deleteChannel` **zuerst sequenziell jeden einzelnen Unterraum** über `chatApi.deleteChat(token, sub.chatid)`.
    - Schlägt das Löschen eines Unterraums fehl (z. B. fehlende Berechtigung auf dem Live-Server), bricht der Vorgang kontrolliert ab, sodass der `Hauptkanal` bestehen bleibt und niemals verwaiste Unterräume entstehen.
    - Erst wenn alle Unterräume erfolgreich gelöscht wurden, wird der `Hauptkanal` des Moduls selbst gelöscht und das Modul im Katalog zurückgesetzt.
+
+### Edge Case: Unterräume anderer Personen (Issue #59)
+
+**Problem:** Der HSE-Server erlaubt `deletechat` **nur dem Eigentümer (Owner)** eines Raums, sonst antwortet er mit **Fehler 460**. Unterräume eines Moduls können aber von anderen Personen angelegt worden sein (z. B. eine Lerngruppe von Studierenden im Modul einer Dozentin). Die App-Rollen `admin` und `dozent` sind nur clientseitig simuliert und ändern daran nichts – auch ein „Admin“ kann auf dem Live-Server keine fremden Räume löschen.
+
+Ohne Vorab-Prüfung lief die Kaskade so ab: Eigene Unterräume wurden gelöscht, beim ersten fremden Unterraum kam Fehler 460, der Vorgang brach ab. Ergebnis war ein **halb gelöschtes Modul**, bereits gelöschte Räume blieben bis zum nächsten Neuladen in der Liste sichtbar, und die Fehlermeldung nannte weder den betroffenen Raum noch, was schon gelöscht war.
+
+**Lösung:**
+1. **Vorab-Prüfung (`getModuleDeletionCheck` in `useRoomPermissions.ts`):** Vor dem Löschen wird für den Hauptkanal und jeden Unterraum anhand der Server-Daten (`role` / `owner` aus `getchats`, Hilfsfunktion `getRoomOwnership` in `src/utils/room/roomOwnership.ts`) geprüft, wem er gehört. Ausschlaggebend ist dabei die Eigentümerschaft **laut Server**, nicht die simulierte App-Rolle und nicht die Eigentümerschaft des Moduls.
+2. **Blockieren statt halb löschen:** Gehört ein Raum eindeutig jemand anderem, wird **nichts** gelöscht. Der Bestätigungsdialog (`ChatActionConfirm`) zeigt „Modul kann nicht gelöscht werden“, listet die betroffenen Räume mit Eigentümer:in auf und blendet den Löschen-Button aus. Die Eigentümer:innen müssen ihre Räume zuerst selbst löschen.
+3. **Absicherung bei veralteten Daten:** Liefert der Server keine Owner-Infos oder haben sie sich inzwischen geändert und es kommt trotzdem mitten in der Kaskade ein Fehler, nimmt `deleteChannel` die bereits gelöschten Räume sofort aus der Liste, meldet genau, bei welchem Raum abgebrochen wurde und was schon gelöscht ist, und lädt die Räume neu.
+4. **Mockup:** Der Mock-Server verhält sich jetzt wie der Live-Server: Räume haben einen Owner, und `deletechat` auf einen fremden Raum liefert Fehler 460. Im Demo-Datensatz gehört `Übungsblatt 3` (#3) der Person `abcdit09`, sodass sich der Edge Case beim Löschen von „Mathe 1“ direkt nachstellen lässt.
