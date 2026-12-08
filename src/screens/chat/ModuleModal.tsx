@@ -12,12 +12,13 @@ import {
 } from 'react-native';
 import { OfflineNotice } from '../../components/common/OfflineNotice';
 import { SelectField } from '../../components/SelectField';
-import { CATEGORIES, slugifyName } from '../../data/catalog';
+import { slugifyName } from '../../data/catalog';
+import { DEFAULT_FACULTY_ID, FACULTIES, type FacultyId } from '../../data/faculties';
 import { useServerState, useUI } from '../../context/AppContext';
 import { useTheme } from '../../theme/theme';
 import { buildModuleMainRoomName } from '../../utils/roomParser';
 
-const CATEGORY_OPTIONS = CATEGORIES.map((c) => ({ value: c, label: c }));
+const FACULTY_OPTIONS = FACULTIES.map((f) => ({ value: f.id, label: f.name }));
 
 export function ModuleModal() {
   const { moduleModalOpen, setModuleModalOpen } = useUI();
@@ -27,7 +28,7 @@ export function ModuleModal() {
   const [fullName, setFullName] = useState('');
   const [code, setCode] = useState('');
   const [prof, setProf] = useState('');
-  const [category, setCategory] = useState(CATEGORIES[0] ?? 'Pflicht — 1. Semester');
+  const [facultyId, setFacultyId] = useState<FacultyId>(DEFAULT_FACULTY_ID);
   const [busy, setBusy] = useState(false);
 
   if (!moduleModalOpen) return null;
@@ -42,7 +43,7 @@ export function ModuleModal() {
     code: code || 'INFB',
     prof: prof || 'Prof.',
     participants: 1,
-    category,
+    facultyId,
     joined: true,
   };
   const previewServerName = buildModuleMainRoomName(previewMod, activeSemesterCode);
@@ -171,13 +172,13 @@ export function ModuleModal() {
 
                 <View style={{ gap: 4 }}>
                   <Text style={{ fontSize: fs(12.5), fontWeight: '600', color: colors.g700 }}>
-                    Kategorie
+                    Fakultät
                   </Text>
                   <SelectField
-                    label="Kategorie wählen"
-                    value={category}
-                    options={CATEGORY_OPTIONS}
-                    onChange={setCategory}
+                    label="Fakultät wählen"
+                    value={facultyId}
+                    options={FACULTY_OPTIONS}
+                    onChange={(val) => setFacultyId(val as FacultyId)}
                     disabled={busy}
                   />
                 </View>
@@ -192,7 +193,7 @@ export function ModuleModal() {
                       fullName.trim() || shortName.trim(),
                       code.trim(),
                       prof.trim(),
-                      category,
+                      facultyId,
                     );
                     setBusy(false);
                   }}

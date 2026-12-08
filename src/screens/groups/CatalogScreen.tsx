@@ -2,8 +2,9 @@ import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Check, ChevronRight, GraduationCap, Plus, Search } from 'lucide-react-native';
 import { MainHeader, TabBar } from '../../components/Layout';
+import { FacultyIcon } from '../../components/common/FacultyIcon';
 import { OfflineNotice } from '../../components/common/OfflineNotice';
-import { CATEGORIES } from '../../data/catalog';
+import { FACULTIES, resolveModuleFacultyId } from '../../data/faculties';
 import { useAuthContext, useServerState, useUI } from '../../context/AppContext';
 import { useTheme } from '../../theme/theme';
 
@@ -83,14 +84,22 @@ export function Catalog() {
       </View>
 
       <ScrollView style={styles.flex1}>
-        {CATEGORIES.map((cat) => {
-          const items = list.filter((m) => m.category === cat);
+        {FACULTIES.map((fac) => {
+          const items = list.filter((m) => resolveModuleFacultyId(m) === fac.id);
           if (!items.length) return null;
           return (
-            <View key={cat}>
-              <Text style={[styles.catHeading, { color: colors.g500, fontSize: fs(12) }]}>
-                {cat.toUpperCase()}
-              </Text>
+            <View key={fac.id}>
+              <View style={styles.facHeadingRow}>
+                <View style={[styles.facIconBadge, { backgroundColor: fac.bg }]}>
+                  <FacultyIcon facultyId={fac.id} size={14} color={fac.accent} />
+                </View>
+                <Text
+                  numberOfLines={1}
+                  style={[styles.catHeading, { color: colors.g700, fontSize: fs(12) }]}
+                >
+                  {fac.name}
+                </Text>
+              </View>
               {items.map((m) => (
                 <Pressable
                   key={m.id}
@@ -207,12 +216,25 @@ const styles = StyleSheet.create({
     padding: 10,
     borderWidth: 1,
   },
-  catHeading: {
-    fontWeight: '700',
-    letterSpacing: 0.4,
+  facHeadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
     paddingHorizontal: 18,
     paddingTop: 16,
     paddingBottom: 6,
+  },
+  facIconBadge: {
+    width: 24,
+    height: 24,
+    borderRadius: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  catHeading: {
+    flex: 1,
+    fontWeight: '700',
+    letterSpacing: 0.2,
   },
   moduleItem: {
     flexDirection: 'row',

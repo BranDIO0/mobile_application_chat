@@ -1,5 +1,4 @@
 import {
-  CATEGORIES,
   INITIAL_MODULES,
   slugifyName,
   unslugifyName,
@@ -8,6 +7,7 @@ import {
   type Invitation,
   type Module,
 } from '../data/catalog';
+import { DEFAULT_FACULTY_ID } from '../data/faculties';
 import type { ChatInvite, ChatRoom } from '../types';
 import { getActiveSemesterCode } from './semesterConfig';
 import { parseChatInvite as parseInviteCore, parseChatMessage } from './room/messageParser';
@@ -74,7 +74,7 @@ export function createDynamicModuleFromToken(modToken: string, joined = true): M
     code: `MOD-${abbr}`,
     prof: 'Hochschulkurs',
     participants: 0,
-    category: CATEGORIES[2] ?? 'Wahlpflicht',
+    facultyId: DEFAULT_FACULTY_ID,
     joined,
   };
 }

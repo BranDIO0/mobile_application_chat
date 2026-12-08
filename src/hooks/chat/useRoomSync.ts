@@ -114,7 +114,7 @@ export function useRoomSync({
               full: localMod.full || m.full,
               code: localMod.code || m.code,
               prof: localMod.prof || m.prof,
-              category: localMod.category || m.category,
+              facultyId: localMod.facultyId || m.facultyId,
               joined: true,
               participants: Math.max(1, m.participants, localMod.participants),
             }
