@@ -1,10 +1,18 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { Check, ChevronRight, GraduationCap, Plus, Search } from 'lucide-react-native';
+import { Check, ChevronRight, GraduationCap, Plus, Search, X } from 'lucide-react-native';
 import { MainHeader, TabBar } from '../../components/Layout';
 import { FacultyIcon } from '../../components/common/FacultyIcon';
 import { OfflineNotice } from '../../components/common/OfflineNotice';
-import { FACULTIES, resolveModuleFacultyId } from '../../data/faculties';
+import {
+  FacultyFilterBar,
+  type FacultyFilterValue,
+} from '../../components/groups/FacultyFilterBar';
+import {
+  FACULTIES,
+  getFacultyById,
+  resolveModuleFacultyId,
+} from '../../data/faculties';
 import { useAuthContext, useServerState, useUI } from '../../context/AppContext';
 import { useTheme } from '../../theme/theme';
 
@@ -15,11 +23,55 @@ export function Catalog() {
   const { mockMode } = useAuthContext();
   const { colors, fs, radii } = useTheme();
   const [q, setQ] = useState('');
+  const [selectedFaculty, setSelectedFaculty] = useState<FacultyFilterValue>('all');
   const [joiningId, setJoiningId] = useState<string | null>(null);
+
   const needle = q.trim().toLowerCase();
-  const list = modules.filter(
-    (m) => !needle || `${m.full} ${m.code} ${m.prof}`.toLowerCase().includes(needle),
+
+  const searchMatched = useMemo(
+    () =>
+      modules.filter((m) => {
+        if (!needle) return true;
+        const fac = getFacultyById(resolveModuleFacultyId(m));
+        return `${m.full} ${m.short} ${m.code} ${m.prof} ${fac.name} ${fac.shortName}`
+          .toLowerCase()
+          .includes(needle);
+      }),
+    [modules, needle],
   );
+
+  const facultyCounts = useMemo(() => {
+    const counts: Record<FacultyFilterValue, number> = {
+      all: searchMatched.length,
+      an: 0,
+      eg: 0,
+      ms: 0,
+      mt: 0,
+      wt: 0,
+      it: 0,
+      sp: 0,
+    };
+    for (const m of searchMatched) {
+      const fId = resolveModuleFacultyId(m);
+      counts[fId] += 1;
+    }
+    return counts;
+  }, [searchMatched]);
+
+  const list = useMemo(
+    () =>
+      selectedFaculty === 'all'
+        ? searchMatched
+        : searchMatched.filter((m) => resolveModuleFacultyId(m) === selectedFaculty),
+    [searchMatched, selectedFaculty],
+  );
+
+  const visibleFaculties =
+    selectedFaculty === 'all'
+      ? FACULTIES
+      : FACULTIES.filter((f) => f.id === selectedFaculty);
+
+  const hasActiveFilter = selectedFaculty !== 'all' || Boolean(needle);
 
   return (
     <View style={[styles.flex1, { backgroundColor: colors.bg }]}>
@@ -40,11 +92,26 @@ export function Catalog() {
           <TextInput
             value={q}
             onChangeText={setQ}
-            placeholder={`Fach suchen… (${activeSemesterLabel})`}
+            placeholder={`Fach oder Fakultät suchen… (${activeSemesterLabel})`}
             placeholderTextColor={colors.g500}
             style={{ flex: 1, fontSize: fs(14), color: colors.g900, paddingVertical: 8 }}
           />
+          {q.length > 0 && (
+            <Pressable
+              onPress={() => setQ('')}
+              accessibilityRole="button"
+              accessibilityLabel="Suche zurücksetzen"
+              style={{ padding: 4 }}
+            >
+              <X size={16} color={colors.g500} />
+            </Pressable>
+          )}
         </View>
+        <FacultyFilterBar
+          selected={selectedFaculty}
+          counts={facultyCounts}
+          onSelect={setSelectedFaculty}
+        />
         {isOffline && (
           <OfflineNotice message="Offline – gespeicherte Kurse bleiben lesbar; Beitreten & Erstellen erfordern eine Verbindung." />
         )}
@@ -84,7 +151,7 @@ export function Catalog() {
       </View>
 
       <ScrollView style={styles.flex1}>
-        {FACULTIES.map((fac) => {
+        {visibleFaculties.map((fac) => {
           const items = list.filter((m) => resolveModuleFacultyId(m) === fac.id);
           if (!items.length) return null;
           return (
@@ -98,6 +165,9 @@ export function Catalog() {
                   style={[styles.catHeading, { color: colors.g700, fontSize: fs(12) }]}
                 >
                   {fac.name}
+                </Text>
+                <Text style={{ fontSize: fs(11), fontWeight: '700', color: colors.g500 }}>
+                  {items.length}
                 </Text>
               </View>
               {items.map((m) => (
@@ -173,10 +243,25 @@ export function Catalog() {
           );
         })}
         {!list.length && (
-          <View style={{ padding: 28, alignItems: 'center' }}>
-            <Text style={{ color: colors.g500, fontSize: fs(14) }}>
-              Kein Fach gefunden für „{q}“.
+          <View style={styles.emptyWrap}>
+            <Text style={{ color: colors.g500, fontSize: fs(14), textAlign: 'center' }}>
+              {needle
+                ? `Kein Fach gefunden für „${q}“.`
+                : `Keine Module in ${getFacultyById(selectedFaculty === 'all' ? undefined : selectedFaculty).name}.`}
             </Text>
+            {hasActiveFilter && (
+              <Pressable
+                onPress={() => {
+                  setQ('');
+                  setSelectedFaculty('all');
+                }}
+                style={[styles.resetBtn, { backgroundColor: colors.input, borderRadius: radii.pill }]}
+              >
+                <Text style={{ color: colors.navy, fontSize: fs(12.5), fontWeight: '700' }}>
+                  Filter zurücksetzen
+                </Text>
+              </Pressable>
+            )}
           </View>
         )}
       </ScrollView>
@@ -264,5 +349,14 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  emptyWrap: {
+    padding: 28,
+    alignItems: 'center',
+    gap: 10,
+  },
+  resetBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
   },
 });
