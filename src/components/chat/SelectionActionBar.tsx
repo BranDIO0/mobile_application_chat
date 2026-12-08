@@ -17,6 +17,7 @@ interface SelectionActionBarProps {
 /**
  * Contextual bottom action bar displayed during message multi-select mode.
  * Shows selection count and bulk actions (Copy, and optional Forward / Delete).
+ * Uses compact spacing to keep the count and labeled actions on one row.
  */
 export function SelectionActionBar({
   count,
@@ -51,14 +52,16 @@ export function SelectionActionBar({
           accessibilityLabel="Auswahl abbrechen"
           style={({ pressed }) => [
             styles.closeBtn,
-            { backgroundColor: colors.input, opacity: pressed ? 0.8 : 1 },
+            {
+              opacity: pressed ? 0.8 : 1,
+            },
           ]}
         >
-          <X size={18} color={colors.g700} strokeWidth={2.3} />
+          <X size={18} color={colors.navy} strokeWidth={2.3} />
         </Pressable>
         <Text
           numberOfLines={1}
-          style={{ fontSize: fs(14), fontWeight: '700', color: colors.navy }}
+          style={{ fontSize: fs(12), fontWeight: '700', color: colors.navy }}
         >
           {countLabel}
         </Text>
@@ -79,8 +82,8 @@ export function SelectionActionBar({
             },
           ]}
         >
-          <Copy size={16} color="#ffffff" strokeWidth={2.2} />
-          <Text style={{ fontSize: fs(13), fontWeight: '700', color: '#ffffff' }}>Kopieren</Text>
+          <Copy size={14} color="#ffffff" strokeWidth={2.2} />
+          <Text style={{ fontSize: fs(12), fontWeight: '700', color: '#ffffff' }}>Kopieren</Text>
         </Pressable>
 
         {onForward && (
@@ -100,8 +103,8 @@ export function SelectionActionBar({
               },
             ]}
           >
-            <Forward size={16} color={colors.navy} strokeWidth={2.2} />
-            <Text style={{ fontSize: fs(13), fontWeight: '700', color: colors.navy }}>
+            <Forward size={14} color={colors.navy} strokeWidth={2.2} />
+            <Text style={{ fontSize: fs(12), fontWeight: '700', color: colors.navy }}>
               Weiterleiten
             </Text>
           </Pressable>
@@ -135,39 +138,38 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 10,
-    paddingHorizontal: 12,
+    gap: 4,
+    paddingLeft: 6,
+    paddingRight: 14,
     paddingTop: 10,
     borderTopWidth: 1,
   },
   leftGroup: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    flexShrink: 1,
+    gap: 4,
   },
   closeBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 30,
+    height: 40,
     alignItems: 'center',
     justifyContent: 'center',
   },
   actionsGroup: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 7,
   },
   actionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    height: 38,
-    paddingHorizontal: 12,
+    gap: 4,
+    minHeight: 40,
+    paddingHorizontal: 6,
   },
   iconDangerBtn: {
-    width: 38,
-    height: 38,
+    width: 30,
+    height: 40,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
