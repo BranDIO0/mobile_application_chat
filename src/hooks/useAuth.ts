@@ -7,19 +7,29 @@ import {
   setServerModeStore,
   type ServerMode,
 } from '../api/mockServer';
+import {
+  resolveBaseRoleFromUserId,
+  type UserRole,
+} from '../data/roles';
 import { isNetworkOrOfflineError } from '../utils/networkErrors';
 import { getItemSync, removeItemSync, setItemSync } from '../utils/platformStorage';
 
-export type UserRole = 'admin' | 'dozent' | 'student';
+export type { UserRole };
 
-const USER_ROLE_STORAGE_KEY = 'hey_user_role';
+const LEGACY_USER_ROLE_KEY = 'hey_user_role';
+const ROLE_SIMULATION_STORAGE_KEY = 'hey_user_role_sim';
 
-function readStoredUserRole(): UserRole {
-  const saved = getItemSync(USER_ROLE_STORAGE_KEY);
-  if (saved === 'admin' || saved === 'dozent' || saved === 'student') {
-    return saved;
+function readStoredSimulatedRole(initialUserId: string): { userId: string; role: UserRole } | null {
+  if (resolveBaseRoleFromUserId(initialUserId) !== 'admin') {
+    removeItemSync(LEGACY_USER_ROLE_KEY);
+    removeItemSync(ROLE_SIMULATION_STORAGE_KEY);
+    return null;
   }
-  return 'admin';
+  const saved = getItemSync(ROLE_SIMULATION_STORAGE_KEY);
+  if (saved === 'admin' || saved === 'dozent' || saved === 'student') {
+    return { userId: initialUserId, role: saved };
+  }
+  return null;
 }
 
 function getTokenStorageKey(mode: ServerMode): string {
@@ -62,14 +72,40 @@ export function useAuth() {
   const [serverMode, setServerModeState] = useState<ServerMode>(() => getServerMode());
   const mockMode = serverMode === 'mock';
   const [accessToken, setAccessTokenState] = useState<string>(() => getAccessToken());
-  const [userRole, setUserRoleState] = useState<UserRole>(() => readStoredUserRole());
+  const [userId, setUserIdState] = useState(() => getItemSync('userId') ?? 'jaehit00');
+  const [simulatedRoleState, setSimulatedRoleState] = useState<{
+    userId: string;
+    role: UserRole;
+  } | null>(() => readStoredSimulatedRole(getItemSync('userId') ?? 'jaehit00'));
 
-  const setUserRole = useCallback((role: UserRole) => {
-    setUserRoleState(role);
-    setItemSync(USER_ROLE_STORAGE_KEY, role);
+  const baseRole: UserRole = resolveBaseRoleFromUserId(userId);
+  const isAdminUser = baseRole === 'admin';
+  const activeSimulatedRole =
+    isAdminUser && simulatedRoleState?.userId === userId ? simulatedRoleState.role : null;
+  const userRole: UserRole = activeSimulatedRole ?? baseRole;
+  const isSimulatingRole = isAdminUser && userRole !== baseRole;
+
+  const setUserId = useCallback((nextId: string) => {
+    setUserIdState(nextId);
+    setSimulatedRoleState(null);
+    removeItemSync(ROLE_SIMULATION_STORAGE_KEY);
+    removeItemSync(LEGACY_USER_ROLE_KEY);
   }, []);
 
-  const [userId, setUserId] = useState(() => getItemSync('userId') ?? 'asesit00');
+  const setUserRole = useCallback(
+    (role: UserRole) => {
+      if (!isAdminUser) return;
+      if (role === baseRole) {
+        setSimulatedRoleState(null);
+        removeItemSync(ROLE_SIMULATION_STORAGE_KEY);
+      } else {
+        setSimulatedRoleState({ userId, role });
+        setItemSync(ROLE_SIMULATION_STORAGE_KEY, role);
+      }
+    },
+    [baseRole, isAdminUser, userId],
+  );
+
   const [displayName, setDisplayName] = useState(
     () =>
       getItemSync('displayName') ??
@@ -240,6 +276,9 @@ export function useAuth() {
     } finally {
       removeItemSync(key);
       removeItemSync('token');
+      removeItemSync(ROLE_SIMULATION_STORAGE_KEY);
+      removeItemSync(LEGACY_USER_ROLE_KEY);
+      setSimulatedRoleState(null);
       setTokenState(null);
       setValidatedToken(null);
       setOfflineSessionToken(null);
@@ -253,6 +292,9 @@ export function useAuth() {
     await chatApi.deregister(token);
     removeItemSync(key);
     removeItemSync('token');
+    removeItemSync(ROLE_SIMULATION_STORAGE_KEY);
+    removeItemSync(LEGACY_USER_ROLE_KEY);
+    setSimulatedRoleState(null);
     setTokenState(null);
     setValidatedToken(null);
     setOfflineSessionToken(null);
@@ -275,6 +317,9 @@ export function useAuth() {
     setMockMode,
     accessToken,
     setAccessToken,
+    baseRole,
+    isAdminUser,
+    isSimulatingRole,
     userRole,
     setUserRole,
     userId,

@@ -31,14 +31,17 @@ const ROLE_OPTIONS: {
 ];
 
 export function RoleSimulatorSection() {
-  const { userRole, setUserRole } = useAuthContext();
+  const { userRole, setUserRole, isAdminUser, isSimulatingRole } = useAuthContext();
   const { toast } = useUI();
   const { colors, fs, radii } = useTheme();
+
+  // Only real administrators (from ADMIN_USER_IDS) may see and use the role simulator.
+  if (!isAdminUser) return null;
 
   return (
     <>
       <Text style={[styles.secHeading, { color: colors.g500, fontSize: fs(12) }]}>
-        ANSICHT & ROLLE SIMULIEREN (RECHTE-TEST)
+        ANSICHT & ROLLE SIMULIEREN (ADMIN-MODUS)
       </Text>
       <View
         style={[
@@ -82,11 +85,16 @@ export function RoleSimulatorSection() {
         </View>
         <Text style={{ fontSize: fs(11.5), color: colors.g600, lineHeight: fs(17) }}>
           {userRole === 'admin'
-            ? 'Admin (Standard): Darf Module & Räume erstellen sowie alle Räume und Module (inkl. Unterräumen) löschen.'
+            ? 'Admin: Darf Module & Räume erstellen sowie alle Räume und Module (inkl. Unterräumen) löschen.'
             : userRole === 'dozent'
               ? 'Dozent:in: Darf Module & Räume erstellen, wird im Chat mit [Dozent] markiert und darf eigene Module & Räume löschen.'
               : 'Schüler / Studierende:r: Darf Räume (Untergruppen & freie Gruppen) erstellen und nur eigene Räume löschen (keine Modul-Erstellung).'}
         </Text>
+        {isSimulatingRole && (
+          <Text style={{ fontSize: fs(11), fontWeight: '700', color: colors.warn }}>
+            Simulation aktiv — Deine echte Konto-Rolle bleibt Admin.
+          </Text>
+        )}
       </View>
     </>
   );

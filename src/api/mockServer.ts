@@ -1,3 +1,4 @@
+import { isDozentUserId, isValidUserId } from '../data/roles';
 import { ERROR_CODES, type ApiResponse, type ChatMessage, type UserProfile } from '../types';
 import { getItemSync } from '../utils/platformStorage';
 import { ApiError } from './client';
@@ -23,8 +24,6 @@ export {
   setServerModeStore,
   type ServerMode,
 };
-
-const USER_ID_REGEX = /^[a-zA-Z]{4}it\d{2}$/;
 
 function throwError(code: number, customMsg?: string): never {
   const message = customMsg ?? ERROR_CODES[code] ?? `Error ${code}`;
@@ -72,7 +71,7 @@ export async function handleMockRequest<T = ApiResponse>(
       const nickname = String(params.nickname ?? '').trim();
       const fullname = String(params.fullname ?? '').trim();
 
-      if (!USER_ID_REGEX.test(userid)) throwError(451);
+      if (!isValidUserId(userid)) throwError(451);
       if (db.users.some((u) => u.userid.toLowerCase() === userid.toLowerCase())) throwError(452);
       if (password.length < 6) throwError(453);
       if (nickname.length < 2) throwError(466);
@@ -92,7 +91,7 @@ export async function handleMockRequest<T = ApiResponse>(
       const userid = String(params.userid ?? '').trim();
       const password = String(params.password ?? '');
 
-      if (!USER_ID_REGEX.test(userid)) throwError(451);
+      if (!isValidUserId(userid)) throwError(451);
       if (userid.toLowerCase() === 'zzzzit99') throwError(454);
       if (password === 'definitely-wrong') throwError(455);
       if (password.length < 6) throwError(453);
@@ -103,7 +102,9 @@ export async function handleMockRequest<T = ApiResponse>(
           userid,
           password,
           nickname: userid,
-          fullname: `${userid} (Studierender)`,
+          fullname: isDozentUserId(userid)
+            ? `Prof. ${userid} (Dozent:in)`
+            : `${userid} (Studierender)`,
           hash: `hash_${userid}`,
           token: `mock_tok_${userid}_${Date.now().toString(36)}`,
         };

@@ -15,6 +15,7 @@ import { LOGO_ASSET, StatusBar } from '../../components/Layout';
 import { AccessTokenInput } from '../../components/common/AccessTokenInput';
 import { ServerModeSelector } from '../../components/common/ServerModeSelector';
 import { useAuthContext, useUI } from '../../context/AppContext';
+import { getRoleDisplayLabel, isValidUserId, resolveBaseRoleFromUserId } from '../../data/roles';
 import { useTheme } from '../../theme/theme';
 
 function Checkbox({
@@ -121,7 +122,7 @@ export function Login() {
                 setId(v);
                 if (err) setErr(null);
               }}
-              placeholder="z. B. jaehit00"
+              placeholder="z. B. jaehit00 oder chkohl"
               placeholderTextColor={colors.g500}
               autoCapitalize="none"
               autoCorrect={false}
@@ -138,7 +139,9 @@ export function Login() {
               ]}
             />
             <Text style={{ color: colors.g500, fontSize: fs(11.5) }}>
-              Format: 4 Buchstaben + &quot;it&quot; + 2 Ziffern (z. B. jaehit00)
+              {isValidUserId(id)
+                ? `Erkannte Rolle: ${getRoleDisplayLabel(resolveBaseRoleFromUserId(id))}`
+                : 'Studierende: 6 Buchst. + 2 Ziffern (z. B. jaehit00) · Dozierende: 6 Buchst. (z. B. chkohl)'}
             </Text>
           </View>
 

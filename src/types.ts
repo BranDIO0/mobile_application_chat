@@ -74,7 +74,7 @@ export const ERROR_CODES: Record<number, string> = {
   401: 'Unbekannter Request-Befehl',
   402: 'Ungültige Zeichen in einem Parameter (Sonderzeichen nicht erlaubt)',
   405: 'Numerischer Wert für Parameter erwartet (z. B. chatid)',
-  451: 'Ungültiges User-ID-Format (4 Buchstaben + "it" + 2 Ziffern, z. B. jaehit00)',
+  451: 'Ungültiges User-ID-Format (Studierende: 6 Buchst. + 2 Ziffern, z. B. jaehit00 · Dozierende: 6 Buchst., z. B. chkohl)',
   452: 'Nutzer existiert bereits – bitte Login verwenden',
   453: 'Passwort zu kurz (mind. 6 Zeichen)',
   454: 'Unbekannter Nutzer',

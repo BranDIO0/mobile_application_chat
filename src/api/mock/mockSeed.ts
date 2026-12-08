@@ -87,6 +87,14 @@ export function createInitialMockDb(): MockDb {
         hash: 'hash_niplit03_g7h8',
         token: 'mock_token_niplit03',
       },
+      {
+        userid: 'chkohl',
+        password: 'password123',
+        nickname: 'Prof. Kohl',
+        fullname: 'Prof. Dr. Christian Kohl',
+        hash: 'hash_chkohl_d0z1',
+        token: 'mock_token_chkohl',
+      },
     ],
     rooms: [
       { chatid: 1, chatname: 'WS26:MOD:Mathe_1:MAIN', visibility: 'public' },

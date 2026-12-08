@@ -13,9 +13,13 @@ import { SubHeader } from '../../components/Layout';
 import { AccessTokenInput } from '../../components/common/AccessTokenInput';
 import { ServerModeSelector } from '../../components/common/ServerModeSelector';
 import { useAuthContext, useUI } from '../../context/AppContext';
+import {
+  getRoleDisplayLabel,
+  isDozentUserId,
+  isValidUserId,
+  resolveBaseRoleFromUserId,
+} from '../../data/roles';
 import { useTheme } from '../../theme/theme';
-
-const USER_ID_REGEX = /^[a-zA-Z]{4}it\d{2}$/;
 
 export function Register() {
   const { register, serverMode, accessToken, setAccessToken } = useAuthContext();
@@ -34,8 +38,8 @@ export function Register() {
   const errId =
     tried && !id.trim()
       ? 'Bitte Hochschulkürzel eingeben'
-      : tried && !USER_ID_REGEX.test(id.trim())
-        ? 'Ungültiges Kürzel (4 Buchstaben + "it" + 2 Ziffern, z. B. jaehit00)'
+      : tried && !isValidUserId(id.trim())
+        ? 'Ungültiges Kürzel (Studierende: z. B. jaehit00 · Dozierende: 6 Buchstaben, z. B. chkohl)'
         : '';
   const errNick =
     tried && nickname.trim().length > 0 && nickname.trim().length < 2
@@ -54,7 +58,7 @@ export function Register() {
     }
     if (
       !id.trim() ||
-      !USER_ID_REGEX.test(id.trim()) ||
+      !isValidUserId(id.trim()) ||
       pw.length < 6 ||
       pw !== pw2 ||
       loading
@@ -62,9 +66,13 @@ export function Register() {
       return;
     }
     setLoading(true);
-    const nick = nickname.trim() || id.trim().slice(0, 4);
-    const full = fullname.trim() || nickname.trim() || `${id.trim()} Student`;
-    const errorMsg = await register(id, nick, full, pw);
+    const cleanId = id.trim();
+    const nick = nickname.trim() || cleanId.slice(0, 6);
+    const full =
+      fullname.trim() ||
+      nickname.trim() ||
+      (isDozentUserId(cleanId) ? `Prof. ${cleanId}` : `${cleanId} Student`);
+    const errorMsg = await register(cleanId, nick, full, pw);
     if (errorMsg) setServerErr(errorMsg);
     setLoading(false);
   };
@@ -105,7 +113,7 @@ export function Register() {
                 setId(v);
                 if (serverErr) setServerErr(null);
               }}
-              placeholder="z. B. jaehit00"
+              placeholder="z. B. jaehit00 oder chkohl"
               placeholderTextColor={colors.g500}
               autoCapitalize="none"
               autoCorrect={false}
@@ -127,7 +135,9 @@ export function Register() {
               <Text style={{ color: colors.red, fontSize: fs(12) }}>{serverErr}</Text>
             ) : (
               <Text style={{ color: colors.g500, fontSize: fs(11.5) }}>
-                Format: 4 Buchstaben + &quot;it&quot; + 2 Ziffern (z. B. jaehit00)
+                {isValidUserId(id)
+                  ? `Erkannte Rolle: ${getRoleDisplayLabel(resolveBaseRoleFromUserId(id))}`
+                  : 'Studierende: 6 Buchst. + 2 Ziffern (z. B. jaehit00) · Dozierende: 6 Buchst. (z. B. chkohl)'}
               </Text>
             )}
           </View>
