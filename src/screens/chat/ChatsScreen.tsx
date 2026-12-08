@@ -13,6 +13,7 @@ import { TreeGroup } from './TreeGroup';
 
 export function Chats() {
   const {
+    stuckTracker,
     collapseAll,
     expandAll,
     collapsed,
@@ -43,6 +44,13 @@ export function Chats() {
   const [longPressedSubroom, setLongPressedSubroom] = useState<Channel | null>(null);
   const [confirmDeleteSubroom, setConfirmDeleteSubroom] = useState<Channel | null>(null);
   const isGlobalSearching = searchQuery.trim().length > 0;
+  const [collapsedSemesters, setCollapsedSemesters] = useState<string[]>([]);
+
+  /** Count repeated taps on the selected category separately from actual navigation. */
+  const selectCategory = (next: typeof tab) => {
+    if (next === tab) stuckTracker.repeatToggle(`chat-tab:${next}`);
+    else setTab(next);
+  };
 
   const joined = modules.filter((m) => m.joined);
   const custom = channels.filter((c) => !c.moduleId && !c.archived);
@@ -83,7 +91,7 @@ export function Chats() {
           <View style={[styles.chatFilterBar, { backgroundColor: colors.navy }]}>
         <View style={styles.segmentedControl}>
           <Pressable
-            onPress={() => setTab('ws26')}
+            onPress={() => selectCategory('ws26')}
             style={[styles.segBtn, tab === 'ws26' && { backgroundColor: colors.red }]}
           >
             <Text
@@ -102,7 +110,7 @@ export function Chats() {
           </Pressable>
 
           <Pressable
-            onPress={() => setTab('custom')}
+            onPress={() => selectCategory('custom')}
             style={[styles.segBtn, tab === 'custom' && { backgroundColor: colors.red }]}
           >
             <Text
@@ -124,7 +132,7 @@ export function Chats() {
 
           {(mockMode || archiveCount > 0) && (
             <Pressable
-              onPress={() => setTab('archive')}
+              onPress={() => selectCategory('archive')}
               style={[styles.segBtn, tab === 'archive' && { backgroundColor: colors.red }]}
             >
               <Text
@@ -280,12 +288,28 @@ export function Chats() {
             {archivedSemesterSections.length > 0 ? (
               archivedSemesterSections.map((sec) => (
                 <View key={sec.semCode} style={{ marginBottom: 6 }}>
-                  <View
+                  <Pressable
+                    onPress={() => {
+                      stuckTracker.repeatToggle(`semester:${sec.semCode}`);
+                      setCollapsedSemesters((prev) =>
+                        prev.includes(sec.semCode)
+                          ? prev.filter((code) => code !== sec.semCode)
+                          : [...prev, sec.semCode],
+                      );
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={sec.heading}
+                    accessibilityState={{ expanded: !collapsedSemesters.includes(sec.semCode) }}
                     style={[
                       styles.archiveSemHeading,
                       { borderTopColor: colors.navyLine, borderBottomColor: colors.navyLine },
                     ]}
                   >
+                    {collapsedSemesters.includes(sec.semCode) ? (
+                      <ChevronRight size={18} color="#cbd5e1" />
+                    ) : (
+                      <ChevronDown size={18} color="#cbd5e1" />
+                    )}
                     <Text
                       numberOfLines={1}
                       style={{
@@ -304,10 +328,11 @@ export function Chats() {
                         {sec.totalRooms} {sec.totalRooms === 1 ? 'Chat' : 'Chats'}
                       </Text>
                     </View>
-                  </View>
-                  {sec.groups.map((grp) => (
-                    <TreeGroup key={grp.id} id={grp.id} title={grp.title} items={grp.items} muted />
-                  ))}
+                  </Pressable>
+                  {!collapsedSemesters.includes(sec.semCode) &&
+                    sec.groups.map((grp) => (
+                      <TreeGroup key={grp.id} id={grp.id} title={grp.title} items={grp.items} muted />
+                    ))}
                 </View>
               ))
             ) : (
@@ -440,6 +465,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   archiveSemHeading: {
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
