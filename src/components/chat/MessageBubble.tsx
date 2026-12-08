@@ -83,7 +83,11 @@ export function MessageBubble({
     return (
       <View
         onLayout={(e) => onLayoutY?.(m.id, e.nativeEvent.layout.y)}
-        style={[styles.rowOuter, self ? styles.rowSelf : styles.rowOther]}
+        style={[
+          styles.rowOuter,
+          // This container is a row: horizontal ownership alignment uses justifyContent.
+          { justifyContent: self ? 'flex-end' : 'flex-start' },
+        ]}
       >
         <View style={[styles.msgWrap, self ? styles.msgSelf : styles.msgOther]}>
           <MessageMetaRow message={m} channelId={channelId} onRetry={onRetry} />
