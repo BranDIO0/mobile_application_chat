@@ -13,6 +13,7 @@ import {
   getFacultyById,
   resolveModuleFacultyId,
 } from '../../data/faculties';
+import { moduleMatchesProgram } from '../../data/programs';
 import { useAuthContext, useServerState, useUI } from '../../context/AppContext';
 import { useTheme } from '../../theme/theme';
 
@@ -20,11 +21,26 @@ export function Catalog() {
   const { modules, joinModule, openModuleMain, canCreateModule, activeSemesterLabel, isOffline } =
     useServerState();
   const { setModuleModalOpen, setSubgroupModal } = useUI();
-  const { mockMode } = useAuthContext();
+  const { mockMode, userId, detectedProgram } = useAuthContext();
   const { colors, fs, radii } = useTheme();
   const [q, setQ] = useState('');
-  const [selectedFaculty, setSelectedFaculty] = useState<FacultyFilterValue>('all');
+  const [filterState, setFilterState] = useState<{
+    userId: string;
+    value: FacultyFilterValue;
+  } | null>(null);
   const [joiningId, setJoiningId] = useState<string | null>(null);
+
+  const defaultFilter: FacultyFilterValue = detectedProgram ? 'my-program' : 'all';
+  const selectedFaculty: FacultyFilterValue =
+    filterState?.userId === userId
+      ? filterState.value === 'my-program' && !detectedProgram
+        ? 'all'
+        : filterState.value
+      : defaultFilter;
+
+  const setSelectedFaculty = (value: FacultyFilterValue) => {
+    setFilterState({ userId, value });
+  };
 
   const needle = q.trim().toLowerCase();
 
@@ -42,6 +58,7 @@ export function Catalog() {
 
   const facultyCounts = useMemo(() => {
     const counts: Record<FacultyFilterValue, number> = {
+      'my-program': 0,
       all: searchMatched.length,
       an: 0,
       eg: 0,
@@ -54,20 +71,23 @@ export function Catalog() {
     for (const m of searchMatched) {
       const fId = resolveModuleFacultyId(m);
       counts[fId] += 1;
+      if (detectedProgram && moduleMatchesProgram(m, detectedProgram)) {
+        counts['my-program'] += 1;
+      }
     }
     return counts;
-  }, [searchMatched]);
+  }, [detectedProgram, searchMatched]);
 
-  const list = useMemo(
-    () =>
-      selectedFaculty === 'all'
-        ? searchMatched
-        : searchMatched.filter((m) => resolveModuleFacultyId(m) === selectedFaculty),
-    [searchMatched, selectedFaculty],
-  );
+  const list = useMemo(() => {
+    if (selectedFaculty === 'all') return searchMatched;
+    if (selectedFaculty === 'my-program' && detectedProgram) {
+      return searchMatched.filter((m) => moduleMatchesProgram(m, detectedProgram));
+    }
+    return searchMatched.filter((m) => resolveModuleFacultyId(m) === selectedFaculty);
+  }, [detectedProgram, searchMatched, selectedFaculty]);
 
   const visibleFaculties =
-    selectedFaculty === 'all'
+    selectedFaculty === 'all' || selectedFaculty === 'my-program'
       ? FACULTIES
       : FACULTIES.filter((f) => f.id === selectedFaculty);
 
@@ -110,6 +130,7 @@ export function Catalog() {
         <FacultyFilterBar
           selected={selectedFaculty}
           counts={facultyCounts}
+          detectedProgram={detectedProgram}
           onSelect={setSelectedFaculty}
         />
         {isOffline && (
@@ -247,7 +268,9 @@ export function Catalog() {
             <Text style={{ color: colors.g500, fontSize: fs(14), textAlign: 'center' }}>
               {needle
                 ? `Kein Fach gefunden für „${q}“.`
-                : `Keine Module in ${getFacultyById(selectedFaculty === 'all' ? undefined : selectedFaculty).name}.`}
+                : selectedFaculty === 'my-program' && detectedProgram
+                  ? `Keine Module für ${detectedProgram.chipLabel} gefunden.`
+                  : `Keine Module in ${getFacultyById(selectedFaculty === 'all' || selectedFaculty === 'my-program' ? undefined : selectedFaculty).name}.`}
             </Text>
             {hasActiveFilter && (
               <Pressable
@@ -258,7 +281,7 @@ export function Catalog() {
                 style={[styles.resetBtn, { backgroundColor: colors.input, borderRadius: radii.pill }]}
               >
                 <Text style={{ color: colors.navy, fontSize: fs(12.5), fontWeight: '700' }}>
-                  Filter zurücksetzen
+                  Alle Studiengänge anzeigen
                 </Text>
               </Pressable>
             )}
