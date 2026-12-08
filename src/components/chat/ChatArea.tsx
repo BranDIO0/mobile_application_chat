@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
   CheckSquare,
   Copy,
@@ -243,6 +243,7 @@ export function ChatArea({
         ]}
         contentContainerStyle={styles.chatAreaContent}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'none'}
         onScrollBeginDrag={() => {
           if (activeMenuMsgId) setMenuTarget(null);
         }}
