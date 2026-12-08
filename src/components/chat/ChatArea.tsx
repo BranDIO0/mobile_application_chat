@@ -28,6 +28,7 @@ export function ChatArea({
   dateLabel = 'Heute',
   highlightedMsgId,
   jumpNonce,
+  searchQuery,
   isSelecting = false,
   selectedIds,
   onEnterSelection,
@@ -41,6 +42,7 @@ export function ChatArea({
   dateLabel?: string;
   highlightedMsgId?: string | null;
   jumpNonce?: number;
+  searchQuery?: string;
   isSelecting?: boolean;
   selectedIds?: ReadonlySet<string>;
   onEnterSelection?: (msgId: string) => void;
@@ -56,6 +58,7 @@ export function ChatArea({
   const { colors, fs } = useTheme();
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const msgPositionsRef = useRef<Record<string, number>>({});
+  const pendingScrollTargetRef = useRef<string | null>(null);
   const [menuTarget, setMenuTarget] = useState<{ channelId: string; msgId: string } | null>(null);
   const isTyping = typing === channel.id;
 
@@ -67,22 +70,33 @@ export function ChatArea({
   );
 
   useEffect(() => {
+    if (highlightedMsgId) return;
     const t = setTimeout(() => {
       scrollRef.current?.scrollToEnd({ animated: true });
     }, 60);
     return () => clearTimeout(t);
-  }, [channel.messages.length, channel.id, isTyping]);
+  }, [channel.messages.length, channel.id, isTyping, highlightedMsgId]);
 
   useEffect(() => {
-    if (!highlightedMsgId) return;
+    if (!highlightedMsgId) {
+      pendingScrollTargetRef.current = null;
+      return;
+    }
     const y = msgPositionsRef.current[highlightedMsgId];
     if (typeof y === 'number') {
+      pendingScrollTargetRef.current = null;
       scrollRef.current?.scrollTo({ y: Math.max(0, y - 40), animated: true });
+    } else {
+      pendingScrollTargetRef.current = highlightedMsgId;
     }
   }, [highlightedMsgId, jumpNonce]);
 
   const handleLayoutY = useCallback((msgId: string, y: number) => {
     msgPositionsRef.current[msgId] = y;
+    if (pendingScrollTargetRef.current === msgId) {
+      pendingScrollTargetRef.current = null;
+      scrollRef.current?.scrollTo({ y: Math.max(0, y - 40), animated: true });
+    }
   }, []);
 
   const handleOpenMenu = useCallback(
@@ -262,6 +276,7 @@ export function ChatArea({
             isMenuTarget={!isSelecting && activeMenuMsgId === m.id}
             isSelecting={isSelecting}
             isSelected={Boolean(selectedIds?.has(m.id))}
+            searchQuery={searchQuery}
             onLayoutY={handleLayoutY}
             onOpenMenu={handleOpenMenu}
             onToggleSelect={onToggleSelect}

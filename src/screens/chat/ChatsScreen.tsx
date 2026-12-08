@@ -2,10 +2,11 @@ import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Archive as ArchiveIcon, ChevronDown, ChevronRight, Plus } from 'lucide-react-native';
 import { MainHeader, TabBar } from '../../components/Layout';
+import { GlobalChatSearch } from '../../components/chat/GlobalChatSearch';
 import type { Channel } from '../../data/catalog';
 import { useAuthContext, useServerState, useUI } from '../../context/AppContext';
 import { useTheme } from '../../theme/theme';
-import { formatSemesterHeading, getSemesterSortKey } from '../../utils/semesterConfig';
+import { groupArchivedChannelsBySemester } from '../../utils/archiveGrouping';
 import { ChatActionConfirm } from './ChatActionConfirm';
 import { SubroomActionSheet } from './SubroomActionSheet';
 import { TreeGroup } from './TreeGroup';
@@ -23,12 +24,14 @@ export function Chats() {
     navigate,
     isChannelMuted,
     toggleMuteChannel,
+    setPendingChatJump,
     toast,
   } = useUI();
   const { mockMode, userRole } = useAuthContext();
   const {
     modules,
     channels,
+    moduleOf,
     activeChannel,
     openChannel,
     deleteChannel,
@@ -37,8 +40,10 @@ export function Chats() {
     activeSemesterLabel,
   } = useServerState();
   const { colors, fs, radii } = useTheme();
+  const [searchQuery, setSearchQuery] = useState('');
   const [longPressedSubroom, setLongPressedSubroom] = useState<Channel | null>(null);
   const [confirmDeleteSubroom, setConfirmDeleteSubroom] = useState<Channel | null>(null);
+  const isGlobalSearching = searchQuery.trim().length > 0;
   const [collapsedSemesters, setCollapsedSemesters] = useState<string[]>([]);
 
   /** Count repeated taps on the selected category separately from actual navigation. */
@@ -50,55 +55,7 @@ export function Chats() {
   const joined = modules.filter((m) => m.joined);
   const custom = channels.filter((c) => !c.moduleId && !c.archived);
   const archived = channels.filter((c) => c.archived);
-
-  // Bundle archived channels under semester/year section headings
-  const semesterBucketsMap = new Map<
-    string,
-    {
-      semCode: string;
-      heading: string;
-      sortKey: number;
-      totalRooms: number;
-      modulesMap: Map<string, { id: string; title: string; items: Channel[] }>;
-    }
-  >();
-
-  for (const ch of archived) {
-    const semCode = (ch.semesterCode ?? 'SS25').toUpperCase();
-    let bucket = semesterBucketsMap.get(semCode);
-    if (!bucket) {
-      bucket = {
-        semCode,
-        heading: formatSemesterHeading(semCode),
-        sortKey: getSemesterSortKey(semCode),
-        totalRooms: 0,
-        modulesMap: new Map(),
-      };
-      semesterBucketsMap.set(semCode, bucket);
-    }
-    bucket.totalRooms += 1;
-
-    const grpId = ch.archivedModuleId ?? `arch_${semCode}_${ch.id}`;
-    const rawModTitle = (ch.archivedModuleTitle ?? ch.name).replace(
-      /\s*\((?:WS|SS)[^)]+\)\s*$/i,
-      '',
-    );
-    const existingMod = bucket.modulesMap.get(grpId);
-    if (existingMod) {
-      existingMod.items.push(ch);
-    } else {
-      bucket.modulesMap.set(grpId, { id: grpId, title: rawModTitle, items: [ch] });
-    }
-  }
-
-  const archivedSemesterSections = Array.from(semesterBucketsMap.values())
-    .sort((a, b) => b.sortKey - a.sortKey)
-    .map((b) => ({
-      semCode: b.semCode,
-      heading: b.heading,
-      totalRooms: b.totalRooms,
-      groups: Array.from(b.modulesMap.values()),
-    }));
+  const archivedSemesterSections = groupArchivedChannelsBySemester(archived);
 
   const ws26Count = joined.length;
   const customCount = custom.length;
@@ -109,7 +66,29 @@ export function Chats() {
     <View style={[styles.flex1, { backgroundColor: colors.navy }]}>
       <MainHeader title="Chats" />
 
-      <View style={[styles.chatFilterBar, { backgroundColor: colors.navy }]}>
+      <GlobalChatSearch
+        query={searchQuery}
+        onChangeQuery={setSearchQuery}
+        channels={channels}
+        moduleOf={moduleOf}
+        onSelectChannel={(chId) => {
+          setSearchQuery('');
+          openChannel(chId);
+        }}
+        onSelectMessageHit={(hit, activeQ) => {
+          setPendingChatJump({
+            channelId: hit.channel.id,
+            msgId: hit.msg.id,
+            query: activeQ,
+          });
+          setSearchQuery('');
+          openChannel(hit.channel.id);
+        }}
+      />
+
+      {!isGlobalSearching && (
+        <>
+          <View style={[styles.chatFilterBar, { backgroundColor: colors.navy }]}>
         <View style={styles.segmentedControl}>
           <Pressable
             onPress={() => selectCategory('ws26')}
@@ -366,6 +345,8 @@ export function Chats() {
           </>
         )}
       </ScrollView>
+        </>
+      )}
 
       <TabBar active="chats" />
 

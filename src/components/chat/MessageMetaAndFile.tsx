@@ -2,6 +2,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { FileText, Image as ImageIcon, Pin } from 'lucide-react-native';
 import type { FileAtt, Msg } from '../../data/catalog';
 import { useTheme } from '../../theme/theme';
+import { HighlightedText } from '../common/HighlightedText';
 import { MessageStatusBadge } from './MessageStatusBadge';
 
 interface MessageMetaRowProps {
@@ -64,6 +65,7 @@ interface MessageFileCardProps {
   isSelf: boolean;
   isHighlighted: boolean;
   isMenuTarget: boolean;
+  searchQuery?: string;
   onPress: () => void;
   onLongPress: () => void;
 }
@@ -76,6 +78,7 @@ export function MessageFileCard({
   isSelf,
   isHighlighted,
   isMenuTarget,
+  searchQuery,
   onPress,
   onLongPress,
 }: MessageFileCardProps) {
@@ -102,9 +105,12 @@ export function MessageFileCard({
         )}
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text numberOfLines={1} style={{ fontSize: fs(13), fontWeight: '600', color: colors.g900 }}>
-          {file.name}
-        </Text>
+        <HighlightedText
+          text={file.name}
+          query={searchQuery}
+          numberOfLines={1}
+          style={{ fontSize: fs(13), fontWeight: '600', color: colors.g900 }}
+        />
         <Text style={{ fontSize: fs(11), color: colors.g500 }}>
           {file.size}
           {file.kind === 'img' && !isSelf ? ' · Tippen zum Öffnen' : ''}

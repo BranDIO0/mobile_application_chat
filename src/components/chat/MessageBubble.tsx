@@ -5,6 +5,7 @@ import { Ban, Check, Ellipsis, Forward } from 'lucide-react-native';
 import type { FileAtt, Msg } from '../../data/catalog';
 import { useSwipeToReply } from '../../hooks/chat/useSwipeToReply';
 import { useTheme } from '../../theme/theme';
+import { HighlightedText } from '../common/HighlightedText';
 import { MessageFileCard, MessageMetaRow } from './MessageMetaAndFile';
 import { MessageReactionsRow } from './MessageReactionsRow';
 import { ReplyQuoteBox } from './ReplyQuoteBox';
@@ -30,6 +31,7 @@ interface MessageBubbleProps {
   isMenuTarget?: boolean;
   isSelecting?: boolean;
   isSelected?: boolean;
+  searchQuery?: string;
   onLayoutY?: (msgId: string, y: number) => void;
   onOpenMenu: (msg: Msg) => void;
   onToggleSelect?: (msgId: string) => void;
@@ -56,6 +58,7 @@ export function MessageBubble({
   isMenuTarget = false,
   isSelecting = false,
   isSelected = false,
+  searchQuery,
   onLayoutY,
   onOpenMenu,
   onToggleSelect,
@@ -258,15 +261,16 @@ export function MessageBubble({
                     />
                   ) : null}
                   {m.text ? (
-                    <Text
+                    <HighlightedText
+                      text={m.text}
+                      query={searchQuery}
+                      tone={self ? 'dark' : 'light'}
                       style={{
                         fontSize: fs(14),
                         lineHeight: fs(20),
                         color: self ? '#ffffff' : colors.g900,
                       }}
-                    >
-                      {m.text}
-                    </Text>
+                    />
                   ) : null}
                 </View>
               ) : null}
@@ -277,6 +281,7 @@ export function MessageBubble({
                   isSelf={self}
                   isHighlighted={isHighlighted}
                   isMenuTarget={isMenuTarget}
+                  searchQuery={searchQuery}
                   onPress={() => {
                     if (isSelecting) {
                       onToggleSelect?.(m.id);

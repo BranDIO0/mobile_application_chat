@@ -5,6 +5,7 @@ import { getItemSync, setItemSync } from '../utils/platformStorage';
 
 export type Dir = 'push' | 'pop' | 'fade';
 export type OpenFile = { file: FileAtt; sharedBy: string; channelId: string };
+export type PendingChatJump = { channelId: string; msgId: string; query?: string };
 export type FontSizeScale = '100' | '115' | '130';
 export type ChatCategoryTab = 'ws26' | 'custom' | 'archive';
 
@@ -68,6 +69,7 @@ export function useUIState(sessionKey: string | null, cooldownScope: string) {
   });
   const [subgroupModal, setSubgroupModal] = useState<string | null>(null);
   const [moduleModalOpen, setModuleModalOpen] = useState(false);
+  const [pendingChatJump, setPendingChatJump] = useState<PendingChatJump | null>(null);
 
   const [settings, setSettings] = useState<AppSettings>(() => {
     try {
@@ -234,6 +236,8 @@ export function useUIState(sessionKey: string | null, cooldownScope: string) {
     setSubgroupModal,
     moduleModalOpen,
     setModuleModalOpen,
+    pendingChatJump,
+    setPendingChatJump,
     settings,
     setSettings,
     collapsed,
