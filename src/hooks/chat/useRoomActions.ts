@@ -2,15 +2,16 @@ import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction 
 import { chatApi } from '../../api/chatApi';
 import { formatError } from '../../api/client';
 import {
-  CATEGORIES,
   slugifyName,
   type Channel,
   type ChannelSubtype,
   type Module,
   type ScreenId,
 } from '../../data/catalog';
+import { DEFAULT_FACULTY_ID, type FacultyId } from '../../data/faculties';
 import type { ChatRoom, UserProfile } from '../../types';
 import type { UserRole } from '../useAuth';
+import { saveModuleFacultyOverride } from '../../utils/moduleFacultyStorage';
 import {
   buildCustomGroupRoomName,
   buildModuleMainRoomName,
@@ -170,7 +171,7 @@ export function useRoomActions(params: UseRoomActionsParams) {
     fullName: string,
     codeInput: string,
     profInput: string,
-    category: string,
+    facultyId: FacultyId,
   ): Promise<string | undefined> => {
     if (!token) return undefined;
     const shortClean = shortName.trim().slice(0, 14);
@@ -191,7 +192,7 @@ export function useRoomActions(params: UseRoomActionsParams) {
       code: codeInput.trim() || `MOD-${abbr}`,
       prof: profInput.trim() || displayName,
       participants: 1,
-      category: category || CATEGORIES[0]!,
+      facultyId: facultyId || DEFAULT_FACULTY_ID,
       joined: true,
       isOwner: true,
     };
@@ -206,6 +207,7 @@ export function useRoomActions(params: UseRoomActionsParams) {
       const newId = String(newChatId);
 
       localModulesRef.current.set(newMod.id, newMod);
+      saveModuleFacultyOverride(newMod.id, newMod.facultyId);
       setModules((prev) =>
         prev.some((m) => m.id === newMod.id)
           ? prev.map((m) =>

@@ -9,6 +9,7 @@ import {
   type Notif,
   type ScreenId,
 } from '../data/catalog';
+import { resolveModuleFacultyId } from '../data/faculties';
 import type { ChatRoom, UserProfile } from '../types';
 import type { UserRole } from './useAuth';
 import {
@@ -186,7 +187,12 @@ export function useChat({
             });
           });
           setModules((prev) =>
-            snapshot.modules.length > 0 && prev.every((m) => !m.joined) ? snapshot.modules : prev,
+            snapshot.modules.length > 0 && prev.every((m) => !m.joined)
+              ? snapshot.modules.map((m) => ({
+                  ...m,
+                  facultyId: resolveModuleFacultyId(m),
+                }))
+              : prev,
           );
           if (snapshot.invitations && snapshot.invitations.length > 0) {
             setInvitations((prev) => (prev.length === 0 ? snapshot.invitations! : prev));

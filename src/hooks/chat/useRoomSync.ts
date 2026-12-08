@@ -17,6 +17,7 @@ import {
   type Notif,
 } from '../../data/catalog';
 import type { ChatRoom, UserProfile } from '../../types';
+import { loadModuleFacultyOverrides } from '../../utils/moduleFacultyStorage';
 import {
   isRoomJoinedByUser,
   parseChatInvite,
@@ -99,6 +100,7 @@ export function useRoomSync({
           (lm) => !INITIAL_MODULES.some((im) => im.id === lm.id),
         ),
       ];
+      const facultyOverrides = loadModuleFacultyOverrides();
       const syncedMods = syncModulesWithServerRooms(
         rawRooms,
         baseMods,
@@ -107,18 +109,20 @@ export function useRoomSync({
         activeSemesterCode,
       ).map((m) => {
         const localMod = localModulesRef.current.get(m.id);
-        return localMod && localMod.joined
-          ? {
-              ...m,
-              short: localMod.short || m.short,
-              full: localMod.full || m.full,
-              code: localMod.code || m.code,
-              prof: localMod.prof || m.prof,
-              category: localMod.category || m.category,
-              joined: true,
-              participants: Math.max(1, m.participants, localMod.participants),
-            }
-          : m;
+        const persistedFaculty = facultyOverrides[m.id];
+        if (localMod && localMod.joined) {
+          return {
+            ...m,
+            short: localMod.short || m.short,
+            full: localMod.full || m.full,
+            code: localMod.code || m.code,
+            prof: localMod.prof || m.prof,
+            facultyId: localMod.facultyId || persistedFaculty || m.facultyId,
+            joined: true,
+            participants: Math.max(1, m.participants, localMod.participants),
+          };
+        }
+        return persistedFaculty ? { ...m, facultyId: persistedFaculty } : m;
       });
       setModules(syncedMods);
 

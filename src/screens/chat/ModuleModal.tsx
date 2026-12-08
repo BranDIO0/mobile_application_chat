@@ -10,14 +10,21 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { FacultyIcon } from '../../components/common/FacultyIcon';
 import { OfflineNotice } from '../../components/common/OfflineNotice';
 import { SelectField } from '../../components/SelectField';
-import { CATEGORIES, slugifyName } from '../../data/catalog';
+import { slugifyName } from '../../data/catalog';
+import {
+  DEFAULT_FACULTY_ID,
+  FACULTIES,
+  getFacultyById,
+  type FacultyId,
+} from '../../data/faculties';
 import { useServerState, useUI } from '../../context/AppContext';
 import { useTheme } from '../../theme/theme';
 import { buildModuleMainRoomName } from '../../utils/roomParser';
 
-const CATEGORY_OPTIONS = CATEGORIES.map((c) => ({ value: c, label: c }));
+const FACULTY_OPTIONS = FACULTIES.map((f) => ({ value: f.id, label: f.name }));
 
 export function ModuleModal() {
   const { moduleModalOpen, setModuleModalOpen } = useUI();
@@ -27,11 +34,13 @@ export function ModuleModal() {
   const [fullName, setFullName] = useState('');
   const [code, setCode] = useState('');
   const [prof, setProf] = useState('');
-  const [category, setCategory] = useState(CATEGORIES[0] ?? 'Pflicht — 1. Semester');
+  const [facultyId, setFacultyId] = useState<FacultyId>(DEFAULT_FACULTY_ID);
   const [busy, setBusy] = useState(false);
 
   if (!moduleModalOpen) return null;
   const close = () => setModuleModalOpen(false);
+
+  const selectedFaculty = getFacultyById(facultyId);
 
   const previewMod = {
     id: 'preview',
@@ -42,7 +51,7 @@ export function ModuleModal() {
     code: code || 'INFB',
     prof: prof || 'Prof.',
     participants: 1,
-    category,
+    facultyId,
     joined: true,
   };
   const previewServerName = buildModuleMainRoomName(previewMod, activeSemesterCode);
@@ -169,15 +178,24 @@ export function ModuleModal() {
                   </View>
                 </View>
 
-                <View style={{ gap: 4 }}>
-                  <Text style={{ fontSize: fs(12.5), fontWeight: '600', color: colors.g700 }}>
-                    Kategorie
-                  </Text>
+                <View style={{ gap: 6 }}>
+                  <View style={styles.facultyLabelRow}>
+                    <View style={[styles.facultyBadge, { backgroundColor: selectedFaculty.bg }]}>
+                      <FacultyIcon
+                        facultyId={selectedFaculty.id}
+                        size={14}
+                        color={selectedFaculty.accent}
+                      />
+                    </View>
+                    <Text style={{ fontSize: fs(12.5), fontWeight: '600', color: colors.g700 }}>
+                      Fakultät
+                    </Text>
+                  </View>
                   <SelectField
-                    label="Kategorie wählen"
-                    value={category}
-                    options={CATEGORY_OPTIONS}
-                    onChange={setCategory}
+                    label="Fakultät wählen"
+                    value={facultyId}
+                    options={FACULTY_OPTIONS}
+                    onChange={(val) => setFacultyId(val as FacultyId)}
                     disabled={busy}
                   />
                 </View>
@@ -192,7 +210,7 @@ export function ModuleModal() {
                       fullName.trim() || shortName.trim(),
                       code.trim(),
                       prof.trim(),
-                      category,
+                      facultyId,
                     );
                     setBusy(false);
                   }}
@@ -264,5 +282,17 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     paddingHorizontal: 12,
     paddingVertical: 10,
+  },
+  facultyLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  facultyBadge: {
+    width: 24,
+    height: 24,
+    borderRadius: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });
