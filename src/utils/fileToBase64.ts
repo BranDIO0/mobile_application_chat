@@ -72,8 +72,9 @@ async function compressWebImageDataUrl(dataUrl: string, mimeType: string): Promi
 
 /** Reads a browser DOM File into a (compressed if large image) data URL. */
 export async function webFileToAttachment(file: File): Promise<SelectedAttachment> {
-  const mime =
-    file.type || (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/jpeg');
+  // Lab 2, F5: an unknown type is NOT assumed to be an image (secure default). The real type is
+  // determined later from the file content by validateAttachment().
+  const mime = file.type || 'application/octet-stream';
   const rawDataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));

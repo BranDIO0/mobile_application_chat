@@ -11,6 +11,7 @@ import {
   uriToBase64DataUrl,
   webFileToAttachment,
 } from '../../utils/fileToBase64';
+import { precheckSourceSize } from '../../utils/uploadValidation';
 import { CameraModal } from '../CameraModal';
 import { ReplyPreviewBar } from './ReplyPreviewBar';
 
@@ -78,6 +79,12 @@ export function InputBar({
       if (Platform.OS === 'web') {
         const picked = await pickWebFile('image/*,application/pdf,.pdf');
         if (!picked) return;
+        // Lab 2, F2: `accept` is only a UI hint; size is checked before the file is read.
+        const sizeError = precheckSourceSize(picked.size, picked.type.startsWith('image/'));
+        if (sizeError) {
+          toast(sizeError);
+          return;
+        }
         const att = await webFileToAttachment(picked);
         await attachFile(channel.id, att);
         return;
@@ -89,9 +96,13 @@ export function InputBar({
       });
       if (res.canceled || !res.assets?.[0]) return;
       const asset = res.assets[0];
-      const mime =
-        asset.mimeType ||
-        (asset.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/jpeg');
+      const sizeError = precheckSourceSize(asset.size, false);
+      if (sizeError) {
+        toast(sizeError);
+        return;
+      }
+      // Lab 2, F5: no guessing from the file name; validateAttachment() checks the content.
+      const mime = asset.mimeType || 'application/octet-stream';
       const dataUrl = await uriToBase64DataUrl(asset.uri, mime);
       const sizeBytes =
         asset.size ?? Math.round(((dataUrl.split(',')[1]?.length ?? 0) * 3) / 4);
@@ -102,8 +113,9 @@ export function InputBar({
         base64DataUrl: dataUrl,
       });
     } catch (err) {
-      console.warn('[HEy! Upload] Dateiauswahl fehlgeschlagen:', err);
-      toast('Datei konnte nicht ausgewählt werden');
+      // Lab 2, F5: technical details only in development builds; users get a neutral message.
+      if (__DEV__) console.warn('[HEy! Upload] Dateiauswahl fehlgeschlagen:', err);
+      toast('Datei konnte nicht gelesen werden. Bitte eine andere Datei wählen.');
     }
   };
 

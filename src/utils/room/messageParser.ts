@@ -54,12 +54,12 @@ export function parseChatMessage(m: ChatMessage, currentUserId: string, token?: 
   const dateLabel = formatMessageDateLabel(m.time);
 
   let text: string | undefined = (m.text ?? '').trim() || undefined;
-  let hasDozentTag = false;
+  // Lab 2, F4: the "[Dozent]" text tag and the nickname are chosen by the sender, never proof of
+  // a lecturer role. The badge is derived from the sender's user ID only; the tag is just removed.
   if (text && DOZENT_PREFIX_REGEX.test(text)) {
-    hasDozentTag = true;
     text = text.replace(DOZENT_PREFIX_REGEX, '').trim() || undefined;
   }
-  const dozent = hasDozentTag || isDozentUser(m.userid, m.usernick);
+  const dozent = isDozentUser(m.userid);
 
   let replyTo: Msg['replyTo'];
   if (text) {
@@ -85,7 +85,11 @@ export function parseChatMessage(m: ChatMessage, currentUserId: string, token?: 
 
   if (text) {
     const attMatch = text.match(ATTACHMENT_REGEX);
-    if (attMatch && attMatch.groups) {
+    // Lab 2, F4: only trust the header if the server actually stored a matching photo/file;
+    // a typed "[ATTACHMENT::…]" without media must not render as a fake attachment.
+    const hasMatchingMedia =
+      attMatch?.groups?.kind === 'img' ? Boolean(photoid) : Boolean(fileid);
+    if (attMatch && attMatch.groups && hasMatchingMedia) {
       const kind = attMatch.groups.kind === 'img' ? 'img' : 'pdf';
       const url =
         kind === 'img' && photoid

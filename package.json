@@ -14,7 +14,8 @@
     "typecheck": "tsc --noEmit",
     "test:stuck": "node --experimental-strip-types --test tests/stuckTracker.test.mjs",
     "test:help": "node --experimental-strip-types --test tests/contextualHelp.test.mjs",
-    "lint": "oxlint"
+    "lint": "oxlint",
+    "test:security": "node --experimental-strip-types --test tests/uploadValidation.test.mjs"
   },
   "dependencies": {
     "@expo/metro-runtime": "~58.0.17",

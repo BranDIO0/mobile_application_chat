@@ -20,6 +20,7 @@ import {
 } from '../../data/catalog';
 import type { UserRole } from '../useAuth';
 import type { SelectedAttachment } from '../../utils/fileToBase64';
+import { neutralizeReservedPrefixes, validateAttachment } from '../../utils/uploadValidation';
 import {
   loadOutboxQueue,
   loadStoredDrafts,
@@ -218,7 +219,8 @@ export function useMessageActions({
     replyTo?: ReplyReference,
   ) => {
     const target = channel(chId) ?? activeChannel;
-    const cleanText = text.trim();
+    // Lab 2, F4: users must not be able to type in-band tags like "[Dozent]" or "[ATTACHMENT::…]".
+    const cleanText = neutralizeReservedPrefixes(text.trim());
     if (!token || !cleanText || target.archived) return;
 
     const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -331,6 +333,18 @@ export function useMessageActions({
     const target = channel(chId) ?? activeChannel;
     if (!token || target.archived) return;
 
+    // Lab 2, F1-F3: single choke point for every upload path (picker, camera): magic bytes,
+    // size limit, server-safe file name. Anything not explicitly allowed is rejected.
+    let safeFile: SelectedAttachment | undefined;
+    if (selectedFile) {
+      const checked = validateAttachment(selectedFile);
+      if (!checked.ok) {
+        toast(checked.reason);
+        return;
+      }
+      safeFile = checked.attachment;
+    }
+
     const tempId = `temp-file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const timeLabel = formatNowTime();
     const cleanCaption = captionText?.trim() || undefined;
@@ -340,16 +354,16 @@ export function useMessageActions({
     let optimisticFile: FileAtt;
 
     try {
-      if (selectedFile) {
-        const base64 = selectedFile.base64DataUrl;
-        const isImg = selectedFile.mimeType.startsWith('image/');
-        const sizeLabel = formatFileSize(selectedFile.sizeBytes);
-        const header = `[ATTACHMENT::${selectedFile.name}::${sizeLabel}::${isImg ? 'img' : 'pdf'}]`;
+      if (safeFile) {
+        const base64 = safeFile.base64DataUrl;
+        const isImg = safeFile.mimeType.startsWith('image/');
+        const sizeLabel = formatFileSize(safeFile.sizeBytes);
+        const header = `[ATTACHMENT::${safeFile.name}::${sizeLabel}::${isImg ? 'img' : 'pdf'}]`;
         metaText = cleanCaption ? `${header} ${cleanCaption}` : header;
         photoBase64 = isImg ? base64 : undefined;
         fileBase64 = !isImg ? base64 : undefined;
         optimisticFile = {
-          name: selectedFile.name,
+          name: safeFile.name,
           size: sizeLabel,
           kind: isImg ? 'img' : 'pdf',
           url: base64,
