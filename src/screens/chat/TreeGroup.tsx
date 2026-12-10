@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, Clock, PenLine, Plus, VolumeX } from 'lucide
 import type { Channel } from '../../data/catalog';
 import { useServerState, useUI } from '../../context/AppContext';
 import { useTheme } from '../../theme/theme';
+import { formatUnreadCount } from '../../utils/unreadCounts';
 import {
   ChannelTypeIcon,
   isSubroomChannel,
@@ -30,19 +31,32 @@ export function TreeGroup({
   onLongPressSubroom,
 }: TreeGroupProps) {
   const { collapsed, toggleCollapsed, isChannelMuted } = useUI();
-  const { activeChannelId, openChannel, drafts, outboxQueue } = useServerState();
+  const { activeChannelId, openChannel, drafts, outboxQueue, unreadCounts } = useServerState();
   const { colors, fs, highContrast } = useTheme();
   const closed = collapsed.includes(id);
+
+  const isMutedRoom = (c: Channel) => !c.archived && isSubroomChannel(c) && isChannelMuted(c.id);
+
+  /** Roter Zähler neuer Nachrichten wie bei WhatsApp (Issue #65); stummgeschaltet = grau. */
+  const renderUnreadPill = (count: number, muted: boolean) => (
+    <View
+      style={[styles.unreadPill, { backgroundColor: muted ? 'rgba(255,255,255,0.22)' : colors.red }]}
+      accessibilityLabel={`${count} ${count === 1 ? 'neue Nachricht' : 'neue Nachrichten'}`}
+    >
+      <Text style={[styles.unreadPillText, { fontSize: fs(11) }]}>{formatUnreadCount(count)}</Text>
+    </View>
+  );
 
   const renderChannelBadges = (c: Channel) => {
     const draftText = drafts[c.id]?.trim();
     const queuedCount = outboxQueue.filter((q) => q.channelId === c.id).length;
-    const isMutedRoom = !c.archived && isSubroomChannel(c) && isChannelMuted(c.id);
-    if (c.archived || (!draftText && queuedCount === 0 && !isMutedRoom)) return null;
+    const mutedRoom = isMutedRoom(c);
+    const unread = c.archived ? 0 : (unreadCounts[c.id] ?? 0);
+    if (c.archived || (!draftText && queuedCount === 0 && !mutedRoom && unread === 0)) return null;
 
     return (
       <View style={styles.treeBadgesWrap}>
-        {isMutedRoom && (
+        {mutedRoom && (
           <View style={styles.treeMutedIcon} accessibilityLabel="Unterraum stummgeschaltet">
             <VolumeX size={15} color="#cbd5e1" strokeWidth={2.3} />
           </View>
@@ -59,9 +73,20 @@ export function TreeGroup({
             <Text style={{ color: '#fda4af', fontSize: 10, fontWeight: '700' }}>Entwurf</Text>
           </View>
         )}
+        {unread > 0 && renderUnreadPill(unread, mutedRoom)}
       </View>
     );
   };
+
+  // Eingeklappt: Summe der neuen Nachrichten aller Räume statt Anzahl der Räume (Issue #65).
+  // Stummgeschaltete Räume zählen nur, wenn sonst nichts Neues da ist (dann grau).
+  let unreadLoud = 0;
+  let unreadMuted = 0;
+  for (const c of items) {
+    const n = c.archived ? 0 : (unreadCounts[c.id] ?? 0);
+    if (isMutedRoom(c)) unreadMuted += n;
+    else unreadLoud += n;
+  }
 
   const mainChannel = items.find(
     (c) =>
@@ -136,13 +161,8 @@ export function TreeGroup({
           <Text numberOfLines={1} style={[styles.treeTitle, { fontSize: fs(17.5) }]}>
             {title}
           </Text>
-          {closed && items.length > 0 && (
-            <View style={styles.treeCountPill}>
-              <Text style={{ color: '#cbd5e1', fontSize: 11, fontWeight: '700' }}>
-                {items.length}
-              </Text>
-            </View>
-          )}
+          {closed && unreadLoud > 0 && renderUnreadPill(unreadLoud, false)}
+          {closed && unreadLoud === 0 && unreadMuted > 0 && renderUnreadPill(unreadMuted, true)}
         </Pressable>
         {onAdd && (
           <Pressable
@@ -214,11 +234,17 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     flexShrink: 1,
   },
-  treeCountPill: {
-    backgroundColor: 'rgba(255,255,255,0.1)',
+  unreadPill: {
+    minWidth: 20,
+    height: 20,
     paddingHorizontal: 6,
-    paddingVertical: 1,
-    borderRadius: 9999,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  unreadPillText: {
+    color: '#ffffff',
+    fontWeight: '800',
   },
   treeHeadAction: {
     width: 30,

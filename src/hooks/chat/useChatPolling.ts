@@ -79,6 +79,11 @@ export function useChatPolling({
 }: UseChatPollingParams) {
   const pollMessagesNow = useRef<() => Promise<void>>(async () => {});
   const isChatScreenOpen = screen === 'chat';
+  // Aktuelle Raumliste für den Hintergrund-Abgleich (Issue #65), ohne den Poll-Loop neu zu starten
+  const channelsRef = useRef<Channel[]>(channels);
+  useEffect(() => {
+    channelsRef.current = channels;
+  }, [channels]);
 
   // Keep highestIdByRoomRef synchronized with any already loaded room messages
   useEffect(() => {
@@ -96,7 +101,6 @@ export function useChatPolling({
     if (!isForeground || isOffline) return;
 
     const targetChatId = activeChatId;
-    const targetIdStr = String(targetChatId);
     const baseIntervalMs = isChatScreenOpen ? CHAT_POLL_INTERVAL_MS : LIST_POLL_INTERVAL_MS;
     let cancelled = false;
     let inFlight = false;
@@ -120,6 +124,84 @@ export function useChatPolling({
       }, delayMs);
     };
 
+    /** Lädt neue Nachrichten eines Raums (inkrementell per fromid) und übernimmt sie. */
+    const syncRoom = async (chatId: number) => {
+      const chatIdStr = String(chatId);
+      const fromId = highestIdByRoomRef.current.get(chatId) ?? 0;
+      const res = await chatApi.getMessages(token, chatId, fromId);
+      if (cancelled) return;
+      const rawMsgs = res.messages ?? [];
+      if (rawMsgs.length > 0) {
+        const newestServerId = Math.max(fromId, ...rawMsgs.map((m) => Number(m.id)));
+        highestIdByRoomRef.current.set(chatId, newestServerId);
+        const parsedMsgs = rawMsgs.map((m) => {
+          const parsed = parseChatMessage(m, userId, token ?? undefined);
+          if (parsed.from === 'self' && userRole === 'dozent') {
+            return { ...parsed, dozent: true };
+          }
+          return parsed;
+        });
+        for (const parsed of parsedMsgs) {
+          const cmd = parsePinToggleCommand(parsed.text);
+          if (cmd) {
+            const roomMap = { ...(pinOverridesRef.current[chatIdStr] ?? {}) };
+            roomMap[cmd.targetMsgId] = cmd.important;
+            pinOverridesRef.current = { ...pinOverridesRef.current, [chatIdStr]: roomMap };
+            savePinOverrides(pinOverridesRef.current);
+            continue;
+          }
+          const reactCmd = parseReactionCommand(parsed.text);
+          if (reactCmd) {
+            const actorId = (parsed.senderId || parsed.from || 'user').trim().toLowerCase();
+            const roomMap = { ...(reactionOverridesRef.current[chatIdStr] ?? {}) };
+            const msgMap = { ...(roomMap[reactCmd.targetMsgId] ?? {}) };
+            msgMap[reactCmd.emoji] = { ...(msgMap[reactCmd.emoji] ?? {}), [actorId]: reactCmd.active };
+            roomMap[reactCmd.targetMsgId] = msgMap;
+            reactionOverridesRef.current = {
+              ...reactionOverridesRef.current,
+              [chatIdStr]: roomMap,
+            };
+            saveReactionOverrides(reactionOverridesRef.current);
+          }
+        }
+        const roomOverrides = pinOverridesRef.current[chatIdStr];
+        const roomReactions = reactionOverridesRef.current[chatIdStr];
+        const roomDeleted = deletedOverridesRef.current[chatIdStr];
+        setChannels((prev) =>
+          prev.map((c) => {
+            if (c.id !== chatIdStr) return c;
+            const merged = mergeRoomMessages(
+              c.messages,
+              parsedMsgs,
+              roomOverrides,
+              roomReactions,
+              roomDeleted,
+            );
+            return merged === c.messages ? c : { ...c, messages: merged };
+          }),
+        );
+      }
+    };
+
+    /**
+     * Issue #65: In der Übersicht auch die übrigen Räume abgleichen, damit die
+     * Ungelesen-Zähler stimmen. Fehler einzelner Räume werden ignoriert –
+     * der aktive Raum steuert Fehleranzeige und Backoff.
+     */
+    const syncBackgroundRooms = async () => {
+      const others = channelsRef.current.filter(
+        (c) => !c.archived && c.chatid !== targetChatId,
+      );
+      for (const c of others) {
+        if (cancelled || !isForegroundRef.current || isSimulatedOffline()) return;
+        try {
+          await syncRoom(c.chatid);
+        } catch {
+          // ignorieren, nächster Durchlauf versucht es erneut
+        }
+      }
+    };
+
     const poll = async () => {
       if (cancelled || !token || !isSessionReady || !isForegroundRef.current || isSimulatedOffline()) {
         return;
@@ -130,66 +212,14 @@ export function useChatPolling({
       clearScheduledTimer();
 
       try {
-        const fromId = highestIdByRoomRef.current.get(targetChatId) ?? 0;
-        const res = await chatApi.getMessages(token, targetChatId, fromId);
-        if (cancelled) return;
-        const rawMsgs = res.messages ?? [];
-        if (rawMsgs.length > 0) {
-          const newestServerId = Math.max(fromId, ...rawMsgs.map((m) => Number(m.id)));
-          highestIdByRoomRef.current.set(targetChatId, newestServerId);
-          const parsedMsgs = rawMsgs.map((m) => {
-            const parsed = parseChatMessage(m, userId, token ?? undefined);
-            if (parsed.from === 'self' && userRole === 'dozent') {
-              return { ...parsed, dozent: true };
-            }
-            return parsed;
-          });
-          for (const parsed of parsedMsgs) {
-            const cmd = parsePinToggleCommand(parsed.text);
-            if (cmd) {
-              const roomMap = { ...(pinOverridesRef.current[targetIdStr] ?? {}) };
-              roomMap[cmd.targetMsgId] = cmd.important;
-              pinOverridesRef.current = { ...pinOverridesRef.current, [targetIdStr]: roomMap };
-              savePinOverrides(pinOverridesRef.current);
-              continue;
-            }
-            const reactCmd = parseReactionCommand(parsed.text);
-            if (reactCmd) {
-              const actorId = (parsed.senderId || parsed.from || 'user').trim().toLowerCase();
-              const roomMap = { ...(reactionOverridesRef.current[targetIdStr] ?? {}) };
-              const msgMap = { ...(roomMap[reactCmd.targetMsgId] ?? {}) };
-              msgMap[reactCmd.emoji] = { ...(msgMap[reactCmd.emoji] ?? {}), [actorId]: reactCmd.active };
-              roomMap[reactCmd.targetMsgId] = msgMap;
-              reactionOverridesRef.current = {
-                ...reactionOverridesRef.current,
-                [targetIdStr]: roomMap,
-              };
-              saveReactionOverrides(reactionOverridesRef.current);
-            }
-          }
-          const roomOverrides = pinOverridesRef.current[targetIdStr];
-          const roomReactions = reactionOverridesRef.current[targetIdStr];
-          const roomDeleted = deletedOverridesRef.current[targetIdStr];
-          setChannels((prev) =>
-            prev.map((c) => {
-              if (c.id !== targetIdStr) return c;
-              const merged = mergeRoomMessages(
-                c.messages,
-                parsedMsgs,
-                roomOverrides,
-                roomReactions,
-                roomDeleted,
-              );
-              return merged === c.messages ? c : { ...c, messages: merged };
-            }),
-          );
-        }
+        await syncRoom(targetChatId);
 
         if (!isChatScreenOpen) {
           listTickCounter += 1;
           if (listTickCounter % 2 === 1) {
             await reloadRooms();
           }
+          await syncBackgroundRooms();
         }
 
         if (consecutiveErrorsRef.current > 0) {
