@@ -31,7 +31,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
  * - Global modals (SubgroupModal, ModuleModal) & toast messages
  * - Persistent accessibility settings, onboarding progress, muted subrooms, and tree collapse state
  */
-export function useUIState(sessionKey: string | null, cooldownScope: string) {
+export function useUIState(sessionKey: string | null) {
   const [stack, setStack] = useState<ScreenId[]>(['splash']);
   const [dir, setDir] = useState<Dir>('fade');
   const [navKey, setNavKey] = useState(0);
@@ -140,7 +140,7 @@ export function useUIState(sessionKey: string | null, cooldownScope: string) {
 
   const screen = stack[stack.length - 1]!;
   const { stuckTracker, stuckSignal, dismissStuckPrompt } = useStuckDetection(
-    sessionKey, screen, activeChatTab, settings.contextualHelp, cooldownScope,
+    sessionKey, settings.contextualHelp,
   );
   const bump = useCallback((d: Dir) => {
     setDir(d);

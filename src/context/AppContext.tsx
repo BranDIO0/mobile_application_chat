@@ -4,6 +4,7 @@ import { chatApi } from '../api/chatApi';
 import type { ServerMode } from '../api/mockServer';
 import { useAuth } from '../hooks/useAuth';
 import { useChat, type InviteState, type Member } from '../hooks/useChat';
+import { useStuckNavigationTracking } from '../hooks/useStuckDetection';
 import {
   UIContext,
   useUIState,
@@ -20,12 +21,9 @@ export type { AppSettings, ChatCategoryTab, Dir, FontSizeScale, InviteState, Mem
 
 function useAppState() {
   const auth = useAuth();
-  const ui = useUIState(
-    auth.token && auth.isSessionReady
-      ? `${auth.serverMode}:${auth.userId}:${auth.token}`
-      : null,
-    `${auth.serverMode}:${auth.userId.toLowerCase()}`,
-  );
+  const sessionKey =
+    auth.token && auth.isSessionReady ? `${auth.serverMode}:${auth.userId}:${auth.token}` : null;
+  const ui = useUIState(sessionKey);
   const chat = useChat({
     token: auth.token,
     isSessionReady: auth.isSessionReady,
@@ -45,6 +43,9 @@ function useAppState() {
     setSubgroupModal: ui.setSubgroupModal,
     setModuleModalOpen: ui.setModuleModalOpen,
   });
+  useStuckNavigationTracking(
+    ui.stuckTracker, sessionKey, ui.screen, ui.activeChatTab, chat.activeChannelId,
+  );
 
   const toggleCollapsed = useCallback(
     (id: string, forceAccordion?: boolean) => {
