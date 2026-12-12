@@ -1,5 +1,14 @@
-import { useEffect, useRef, useState, type ComponentRef } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentRef } from 'react';
+import {
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  type TextStyle,
+} from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Camera, Paperclip, Pin, SendHorizontal } from 'lucide-react-native';
@@ -34,6 +43,7 @@ export function InputBar({
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const [important, setImportant] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [focused, setFocused] = useState(false);
 
   const text = getDraft(channel.id);
 
@@ -42,6 +52,19 @@ export function InputBar({
       inputRef.current?.focus();
     }
   }, [replyTarget, channel.archived]);
+
+  // Web only: react-native-web renders a <textarea> that neither starts at one row nor
+  // auto-grows like native TextInputs do. Re-measure on every text change so the pill
+  // grows with the content (up to INPUT_MAX_HEIGHT) and shrinks again when lines are removed.
+  useLayoutEffect(() => {
+    if (Platform.OS !== 'web') return;
+    const node = inputRef.current as unknown as HTMLTextAreaElement | null;
+    if (!node?.style) return;
+    node.style.height = 'auto';
+    const contentHeight = node.scrollHeight + INPUT_BORDER_WIDTH * 2;
+    node.style.height = `${Math.min(INPUT_MAX_HEIGHT, Math.max(INPUT_MIN_HEIGHT, contentHeight))}px`;
+    node.style.overflowY = contentHeight > INPUT_MAX_HEIGHT ? 'auto' : 'hidden';
+  }, [text, channel.archived, fs]);
 
   if (channel.archived) {
     return (
@@ -166,16 +189,21 @@ export function InputBar({
           }
           placeholderTextColor={colors.g500}
           multiline
+          numberOfLines={Platform.OS === 'web' ? 1 : undefined}
           maxLength={1000}
           onSubmitEditing={Platform.OS === 'web' ? handleSend : undefined}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
           style={[
             styles.textInput,
             {
               backgroundColor: colors.input,
-              borderColor: important ? colors.warn : colors.line,
+              borderColor: important ? colors.warn : focused ? colors.navy : colors.line,
               color: colors.g900,
-              fontSize: fs(14),
+              fontSize: fs(15),
             },
+            Platform.OS === 'web' && { lineHeight: fs(20) },
+            Platform.OS === 'web' && WEB_NO_FOCUS_RING,
           ]}
         />
 
@@ -207,13 +235,25 @@ export function InputBar({
   );
 }
 
+/** Compact, pill-shaped composer sizing (one line ≈ 36 px, grows to ~5 lines). */
+const INPUT_MIN_HEIGHT = 36;
+const INPUT_MAX_HEIGHT = 120;
+const INPUT_BORDER_WIDTH = 1;
+
+/**
+ * Web only: hides the browser's thick default focus ring (Chrome ignores `outlineWidth`
+ * for `outline-style: auto`). Focus stays visible via the navy border colour instead.
+ * `'none'` is valid CSS for react-native-web but missing from React Native's typings.
+ */
+const WEB_NO_FOCUS_RING = { outlineStyle: 'none' } as unknown as TextStyle;
+
 const styles = StyleSheet.create({
   inputBar: {
     flexDirection: 'row',
     alignItems: 'flex-end',
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingTop: 8,
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingTop: 6,
     borderTopWidth: 1,
   },
   inputBarDisabled: {
@@ -224,24 +264,26 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
   },
   inputIconBtn: {
-    width: 36,
-    height: 38,
+    width: 34,
+    height: INPUT_MIN_HEIGHT,
     alignItems: 'center',
     justifyContent: 'center',
   },
   textInput: {
     flex: 1,
-    minHeight: 38,
-    maxHeight: 110,
-    borderRadius: 20,
-    borderWidth: 1.2,
+    minHeight: INPUT_MIN_HEIGHT,
+    maxHeight: INPUT_MAX_HEIGHT,
+    borderRadius: INPUT_MIN_HEIGHT / 2,
+    borderWidth: INPUT_BORDER_WIDTH,
     paddingHorizontal: 14,
-    paddingVertical: Platform.OS === 'ios' ? 9 : 7,
+    paddingTop: Platform.OS === 'ios' ? 8 : 7,
+    paddingBottom: Platform.OS === 'ios' ? 8 : 7,
+    textAlignVertical: 'center',
   },
   sendBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: INPUT_MIN_HEIGHT,
+    height: INPUT_MIN_HEIGHT,
+    borderRadius: INPUT_MIN_HEIGHT / 2,
     alignItems: 'center',
     justifyContent: 'center',
   },
