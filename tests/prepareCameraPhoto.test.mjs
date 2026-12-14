@@ -90,3 +90,13 @@ test('PNG that stays oversized rejects after bounded attempts and releases all c
   assert.equal(calls.filter(([name]) => name === 'releaseContext').length, 6);
   assert.equal(calls.filter(([name]) => name === 'releaseImage').length, 6);
 });
+
+
+test('selected PNG stays PNG throughout processing to preserve transparency', async () => {
+  const { prepare, calls } = setup();
+  const result = await prepare('file://transparent.png', 1000, 1000, true);
+  assert.equal(result.base64DataUrl, 'data:image/png;base64,iVBORw0KGgo=');
+  const saves = calls.filter(([name]) => name === 'save');
+  assert.equal(saves.length, 2);
+  assert.equal(saves.every(([, options]) => options.format === 'png'), true);
+});

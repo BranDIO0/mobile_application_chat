@@ -8,7 +8,7 @@ const MAX_CAMERA_PNG_BYTES = 700 * 1024;
  * Prepares the camera's local image for the PNG-only server photo endpoint.
  * Generate Base64 after resizing, so the preview and upload use the same bytes.
  */
-export async function prepareCameraPhoto(uri: string, width: number, height: number) {
+export async function prepareCameraPhoto(uri: string, width: number, height: number, preserveTransparency = false) {
   if (width <= 0 || height <= 0 || !Number.isFinite(width) || !Number.isFinite(height)) {
     throw new Error('Foto hat keine gültigen Abmessungen');
   }
@@ -21,7 +21,8 @@ export async function prepareCameraPhoto(uri: string, width: number, height: num
     try {
       // iOS may render camera captures as 16-bit RGBA PNGs even after resizing.
       // A local JPEG round-trip normalizes color depth; only the final PNG is uploaded.
-      const normalized = await image.saveAsync({ format: SaveFormat.JPEG, compress: 0.95 });
+      // Existing PNGs keep alpha instead of passing through JPEG.
+      const normalized = await image.saveAsync({ format: preserveTransparency ? SaveFormat.PNG : SaveFormat.JPEG, compress: 0.95 });
       let longestSide = Math.min(1280, Math.max(width, height));
       for (let attempt = 0; attempt < 5; attempt += 1) {
         // Restart from the normalized image to avoid accumulating resize artifacts.

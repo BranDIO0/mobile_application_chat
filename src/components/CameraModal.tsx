@@ -6,9 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Camera, CameraOff, ImagePlus, SwitchCamera, X } from 'lucide-react-native';
 import { formatFileSize } from '../utils/roomParser';
 import {
-  normalizeBase64DataUrl,
   pickWebFile,
-  uriToBase64DataUrl,
   webFileToAttachment,
   type SelectedAttachment,
 } from '../utils/fileToBase64';
@@ -102,27 +100,23 @@ export function CameraModal({
 
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
-        quality: 0.6,
-        base64: true,
+        quality: 1,
       });
       if (result.canceled || !result.assets?.[0]) return;
       const asset = result.assets[0];
-      const mime = asset.mimeType || 'image/jpeg';
-      const dataUrl = asset.base64
-        ? normalizeBase64DataUrl(asset.base64, mime)
-        : await uriToBase64DataUrl(asset.uri, mime);
-      const sizeBytes =
-        Math.round(((dataUrl.split(',')[1]?.length ?? 0) * 3) / 4) || asset.fileSize || 0;
-      const fileName = asset.fileName || `Bild_${Date.now()}.jpg`;
+      const preserveTransparency = asset.mimeType === 'image/png' || /\.png$/i.test(asset.fileName ?? '');
+      const png = await prepareCameraPhoto(asset.uri, asset.width, asset.height, preserveTransparency);
+      const originalName = asset.fileName || `Bild_${Date.now()}`;
+      const fileName = `${originalName.replace(/\.[^.]+$/, '')}.png`;
       setCaptured({
         attachment: {
           name: fileName,
-          mimeType: mime,
-          sizeBytes,
-          base64DataUrl: dataUrl,
+          mimeType: 'image/png',
+          sizeBytes: png.sizeBytes,
+          base64DataUrl: png.base64DataUrl,
         },
-        previewUri: asset.uri,
-        sizeLabel: formatFileSize(sizeBytes),
+        previewUri: png.uri,
+        sizeLabel: formatFileSize(png.sizeBytes),
       });
     } catch {
       setErrorMsg('Galerie konnte nicht geöffnet werden.');
