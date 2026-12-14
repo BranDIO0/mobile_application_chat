@@ -4,8 +4,9 @@ import * as ImagePicker from 'expo-image-picker';
 import { prepareCameraPhoto } from '../../utils/prepareCameraPhoto';
 import { prepareNativeDocument } from '../../utils/prepareNativeDocument';
 import * as DocumentPicker from 'expo-document-picker';
+import { requestRecordingPermissionsAsync } from 'expo-audio';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Camera, FileText, ImagePlus, Paperclip, Pin, SendHorizontal } from 'lucide-react-native';
+import { Camera, FileText, ImagePlus, Mic, Paperclip, Pin, SendHorizontal } from 'lucide-react-native';
 import type { Channel, ReplyReference } from '../../data/catalog';
 import { useServerState, useUI } from '../../context/AppContext';
 import { useTheme } from '../../theme/theme';
@@ -17,6 +18,7 @@ import {
 import { AttachmentPreviewModal } from './AttachmentPreviewModal';
 import { CameraModal } from '../CameraModal';
 import { ReplyPreviewBar } from './ReplyPreviewBar';
+import { VoiceRecorderBar } from './VoiceRecorderBar';
 
 /**
  * Native Chat InputBar with CameraModal (`expo-camera`), DocumentPicker (`expo-document-picker`),
@@ -40,6 +42,7 @@ export function InputBar({
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [important, setImportant] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [voiceActive, setVoiceActive] = useState(false);
   const [pendingFile, setPendingFile] = useState<{ attachment: SelectedAttachment; localUri?: string; channelId: string } | null>(null);
   const pickingRef = useRef(false);
   const currentChannelRef = useRef(channel.id);
@@ -53,6 +56,7 @@ export function InputBar({
     setPreviousPreviewScope(previewScope);
     setPendingFile(null);
     setSourcesOpen(false);
+    setVoiceActive(false);
   }
 
   const text = getDraft(channel.id);
@@ -162,6 +166,27 @@ export function InputBar({
     } finally { pickingRef.current = false; }
   };
 
+  const handleStartVoice = async () => {
+    if (pickingRef.current || voiceActive) return;
+    const selectedChannelId = channel.id;
+    inputRef.current?.blur();
+    Keyboard.dismiss();
+    setSourcesOpen(false);
+    setCameraOpen(false);
+    try {
+      const perm = await requestRecordingPermissionsAsync();
+      if (!perm.granted) {
+        toast('Bitte erlaube den Mikrofonzugriff für Sprachnachrichten');
+        return;
+      }
+      if (currentChannelRef.current === selectedChannelId) {
+        setVoiceActive(true);
+      }
+    } catch {
+      toast('Mikrofonberechtigung konnte nicht geprüft werden');
+    }
+  };
+
   const selectSource = (pick: () => Promise<void>) => {
     setSourcesOpen(false);
     void pick();
@@ -177,91 +202,117 @@ export function InputBar({
         <ReplyPreviewBar replyTo={replyTarget} onCancel={onCancelReply} />
       ) : null}
 
-      <View
-        style={[
-          styles.inputBar,
-          {
-            backgroundColor: colors.surface,
-            borderTopColor: colors.line,
-            paddingBottom: sourcesOpen ? 10 : Math.max(insets.bottom, 10),
-          },
-        ]}
-      >
-        <Pressable
-          onPress={() => { setSourcesOpen(false); setCameraOpen(true); }}
-          accessibilityLabel="Foto mit Kamera aufnehmen"
-          style={styles.inputIconBtn}
-        >
-          <Camera size={21} color={colors.g600} />
-        </Pressable>
-
-        <Pressable
-          onPress={() => {
-            inputRef.current?.blur();
-            Keyboard.dismiss();
-            setSourcesOpen((open) => !open);
+      {voiceActive ? (
+        <VoiceRecorderBar
+          onCancel={() => setVoiceActive(false)}
+          onSendVoice={async (att) => {
+            await attachFile(channel.id, att);
           }}
-          accessibilityLabel="Anhang auswählen"
-          accessibilityRole="button"
-          accessibilityState={{ expanded: sourcesOpen }}
-          style={styles.inputIconBtn}
-        >
-          <Paperclip size={20} color={colors.g600} />
-        </Pressable>
-
-        <Pressable
-          onPress={() => setImportant((v) => !v)}
-          accessibilityLabel={important ? 'Wichtig deaktivieren' : 'Nachricht als wichtig markieren'}
-          style={[
-            styles.inputIconBtn,
-            important && { backgroundColor: colors.warnBg, borderRadius: 10 },
-          ]}
-        >
-          <Pin size={19} color={important ? colors.warn : colors.g600} strokeWidth={important ? 2.6 : 2} />
-        </Pressable>
-
-        <TextInput
-          ref={inputRef}
-          onFocus={() => setSourcesOpen(false)}
-          value={text}
-          onChangeText={(val) => setDraft(channel.id, val)}
-          placeholder={
-            isOffline
-              ? 'Offline – wird gesendet, sobald wieder online…'
-              : important
-                ? 'Wichtige Nachricht schreiben…'
-                : 'Nachricht schreiben…'
-          }
-          placeholderTextColor={colors.g500}
-          multiline
-          maxLength={1000}
-          onSubmitEditing={Platform.OS === 'web' ? handleSend : undefined}
-          style={[
-            styles.textInput,
-            {
-              backgroundColor: colors.input,
-              borderColor: important ? colors.warn : colors.line,
-              color: colors.g900,
-              fontSize: fs(14),
-            },
-          ]}
+          bottomPadding={sourcesOpen ? 10 : Math.max(insets.bottom, 10)}
         />
-
-        <Pressable
-          disabled={!text.trim()}
-          onPress={handleSend}
-          accessibilityLabel="Nachricht senden"
-          style={({ pressed }) => [
-            styles.sendBtn,
+      ) : (
+        <View
+          style={[
+            styles.inputBar,
             {
-              backgroundColor: text.trim() ? colors.red : colors.g300,
-              opacity: pressed ? 0.85 : 1,
+              backgroundColor: colors.surface,
+              borderTopColor: colors.line,
+              paddingBottom: sourcesOpen ? 10 : Math.max(insets.bottom, 10),
             },
           ]}
         >
-          <SendHorizontal size={18} color="#ffffff" />
-        </Pressable>
-      </View>
+          <Pressable
+            onPress={() => { setSourcesOpen(false); setCameraOpen(true); }}
+            accessibilityLabel="Foto mit Kamera aufnehmen"
+            style={styles.inputIconBtn}
+          >
+            <Camera size={21} color={colors.g600} />
+          </Pressable>
+
+          <Pressable
+            onPress={() => {
+              inputRef.current?.blur();
+              Keyboard.dismiss();
+              setSourcesOpen((open) => !open);
+            }}
+            accessibilityLabel="Anhang auswählen"
+            accessibilityRole="button"
+            accessibilityState={{ expanded: sourcesOpen }}
+            style={styles.inputIconBtn}
+          >
+            <Paperclip size={20} color={colors.g600} />
+          </Pressable>
+
+          <Pressable
+            onPress={() => setImportant((v) => !v)}
+            accessibilityLabel={important ? 'Wichtig deaktivieren' : 'Nachricht als wichtig markieren'}
+            style={[
+              styles.inputIconBtn,
+              important && { backgroundColor: colors.warnBg, borderRadius: 10 },
+            ]}
+          >
+            <Pin size={19} color={important ? colors.warn : colors.g600} strokeWidth={important ? 2.6 : 2} />
+          </Pressable>
+
+          <TextInput
+            ref={inputRef}
+            onFocus={() => setSourcesOpen(false)}
+            value={text}
+            onChangeText={(val) => setDraft(channel.id, val)}
+            placeholder={
+              isOffline
+                ? 'Offline – wird gesendet, sobald wieder online…'
+                : important
+                  ? 'Wichtige Nachricht schreiben…'
+                  : 'Nachricht schreiben…'
+            }
+            placeholderTextColor={colors.g500}
+            multiline
+            maxLength={1000}
+            onSubmitEditing={Platform.OS === 'web' ? handleSend : undefined}
+            style={[
+              styles.textInput,
+              {
+                backgroundColor: colors.input,
+                borderColor: important ? colors.warn : colors.line,
+                color: colors.g900,
+                fontSize: fs(14),
+              },
+            ]}
+          />
+
+          {text.trim() ? (
+            <Pressable
+              onPress={handleSend}
+              accessibilityLabel="Nachricht senden"
+              style={({ pressed }) => [
+                styles.sendBtn,
+                {
+                  backgroundColor: colors.red,
+                  opacity: pressed ? 0.85 : 1,
+                },
+              ]}
+            >
+              <SendHorizontal size={18} color="#ffffff" />
+            </Pressable>
+          ) : (
+            <Pressable
+              onPress={() => void handleStartVoice()}
+              accessibilityRole="button"
+              accessibilityLabel="Sprachnachricht aufnehmen"
+              style={({ pressed }) => [
+                styles.sendBtn,
+                {
+                  backgroundColor: colors.navy,
+                  opacity: pressed ? 0.85 : 1,
+                },
+              ]}
+            >
+              <Mic size={18} color="#ffffff" />
+            </Pressable>
+          )}
+        </View>
+      )}
 
       {sourcesOpen ? (
         <View

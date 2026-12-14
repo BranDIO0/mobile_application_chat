@@ -19,7 +19,7 @@ export const MEDIA_CACHE_MAX_BYTES = 15 * 1024 * 1024;
 export interface CachedMediaBlob {
   mediaKey: string;
   fileName: string;
-  kind: 'img' | 'pdf';
+  kind: 'img' | 'pdf' | 'audio';
   dataUrl: string;
   sizeBytes: number;
   createdAt: number;
@@ -29,7 +29,7 @@ export interface CachedMediaBlob {
 interface MediaIndexEntry {
   mediaKey: string;
   fileName: string;
-  kind: 'img' | 'pdf';
+  kind: 'img' | 'pdf' | 'audio';
   sizeBytes: number;
   createdAt: number;
   lastAccessedAt: number;
@@ -149,7 +149,7 @@ export async function getCachedMediaBlob(mediaKey: string): Promise<CachedMediaB
 export async function putCachedMediaBlob(
   mediaKey: string,
   fileName: string,
-  kind: 'img' | 'pdf',
+  kind: 'img' | 'pdf' | 'audio',
   dataUrl: string,
 ): Promise<void> {
   try {
