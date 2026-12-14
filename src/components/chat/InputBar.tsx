@@ -10,7 +10,9 @@ import {
   pickWebFile,
   uriToBase64DataUrl,
   webFileToAttachment,
+  type SelectedAttachment,
 } from '../../utils/fileToBase64';
+import { AttachmentPreviewModal } from './AttachmentPreviewModal';
 import { CameraModal } from '../CameraModal';
 import { ReplyPreviewBar } from './ReplyPreviewBar';
 
@@ -34,6 +36,19 @@ export function InputBar({
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const [important, setImportant] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [pendingFile, setPendingFile] = useState<{ attachment: SelectedAttachment; localUri?: string; channelId: string } | null>(null);
+  const pickingRef = useRef(false);
+  const currentChannelRef = useRef(channel.id);
+  useEffect(() => {
+    currentChannelRef.current = channel.id;
+    return () => { currentChannelRef.current = ''; };
+  }, [channel.id]);
+  const previewScope = `${channel.id}:${channel.archived}`;
+  const [previousPreviewScope, setPreviousPreviewScope] = useState(previewScope);
+  if (previousPreviewScope !== previewScope) {
+    setPreviousPreviewScope(previewScope);
+    setPendingFile(null);
+  }
 
   const text = getDraft(channel.id);
 
@@ -74,12 +89,15 @@ export function InputBar({
   };
 
   const handlePickDocument = async () => {
+    if (pickingRef.current) return;
+    pickingRef.current = true;
+    const selectedChannelId = channel.id;
     try {
       if (Platform.OS === 'web') {
         const picked = await pickWebFile('image/*,application/pdf,.pdf');
         if (!picked) return;
         const att = await webFileToAttachment(picked);
-        await attachFile(channel.id, att);
+        if (currentChannelRef.current === selectedChannelId) setPendingFile({ attachment: att, channelId: selectedChannelId });
         return;
       }
 
@@ -95,16 +113,17 @@ export function InputBar({
       const dataUrl = await uriToBase64DataUrl(asset.uri, mime);
       const sizeBytes =
         asset.size ?? Math.round(((dataUrl.split(',')[1]?.length ?? 0) * 3) / 4);
-      await attachFile(channel.id, {
+      if (currentChannelRef.current !== selectedChannelId) return;
+      setPendingFile({ channelId: selectedChannelId, localUri: asset.uri, attachment: {
         name: asset.name,
         mimeType: mime,
         sizeBytes,
         base64DataUrl: dataUrl,
-      });
+      } });
     } catch (err) {
       console.warn('[HEy! Upload] Dateiauswahl fehlgeschlagen:', err);
       toast('Datei konnte nicht ausgewählt werden');
-    }
+    } finally { pickingRef.current = false; }
   };
 
   return (
@@ -194,6 +213,21 @@ export function InputBar({
           <SendHorizontal size={18} color="#ffffff" />
         </Pressable>
       </View>
+
+      {pendingFile && pendingFile.channelId === channel.id ? (
+        <AttachmentPreviewModal
+          attachment={pendingFile.attachment}
+          localUri={pendingFile.localUri}
+          channelName={channel.name}
+          initialCaption={text}
+          onClose={() => setPendingFile(null)}
+          onSend={async (caption) => {
+            await attachFile(pendingFile.channelId, pendingFile.attachment, caption);
+            setDraft(pendingFile.channelId, '');
+            setPendingFile(null);
+          }}
+        />
+      ) : null}
 
       <CameraModal
         visible={cameraOpen}

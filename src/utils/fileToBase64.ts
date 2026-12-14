@@ -1,5 +1,6 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { Platform } from 'react-native';
+import { prepareWebPhotoDataUrl } from './prepareWebPhoto';
 
 export interface SelectedAttachment {
   name: string;
@@ -7,9 +8,6 @@ export interface SelectedAttachment {
   sizeBytes: number;
   base64DataUrl: string;
 }
-
-const MAX_WEB_IMAGE_DIM = 1440;
-const WEB_COMPRESS_THRESHOLD_BYTES = 700 * 1024;
 
 /**
  * Ensures a raw base64 string or existing data URL has exactly one valid
@@ -23,54 +21,13 @@ export function normalizeBase64DataUrl(raw: string, mimeType = 'image/jpeg'): st
   return `data:${mimeType};base64,${trimmed}`;
 }
 
-/**
- * Compresses large images on Web via an offscreen canvas (max 1440px, JPEG 0.78)
- * so PC uploads never exceed the HSE chat server's POST payload limit.
- */
-async function compressWebImageDataUrl(dataUrl: string, mimeType: string): Promise<string> {
-  if (Platform.OS !== 'web' || typeof document === 'undefined' || !mimeType.startsWith('image/')) {
-    return dataUrl;
-  }
-  const approxBytes = Math.round((dataUrl.length * 3) / 4);
-  if (approxBytes <= WEB_COMPRESS_THRESHOLD_BYTES) {
-    return dataUrl;
-  }
-
-  return new Promise((resolve) => {
-    const img = new window.Image();
-    img.onload = () => {
-      try {
-        let { naturalWidth: w, naturalHeight: h } = img;
-        if (!w || !h) {
-          resolve(dataUrl);
-          return;
-        }
-        if (w > MAX_WEB_IMAGE_DIM || h > MAX_WEB_IMAGE_DIM) {
-          const ratio = Math.min(MAX_WEB_IMAGE_DIM / w, MAX_WEB_IMAGE_DIM / h);
-          w = Math.max(1, Math.round(w * ratio));
-          h = Math.max(1, Math.round(h * ratio));
-        }
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(dataUrl);
-          return;
-        }
-        ctx.drawImage(img, 0, 0, w, h);
-        const compressed = canvas.toDataURL('image/jpeg', 0.78);
-        resolve(compressed.length < dataUrl.length ? compressed : dataUrl);
-      } catch {
-        resolve(dataUrl);
-      }
-    };
-    img.onerror = () => resolve(dataUrl);
-    img.src = dataUrl;
-  });
+/** Converts Web images to the PNG format required by the server's photo field. */
+async function prepareImageDataUrl(dataUrl: string, mimeType: string): Promise<string> {
+  if (Platform.OS !== 'web' || !mimeType.startsWith('image/')) return dataUrl;
+  return prepareWebPhotoDataUrl(dataUrl);
 }
 
-/** Reads a browser DOM File into a (compressed if large image) data URL. */
+/** Reads files unchanged; Web photos are resized and re-encoded as PNG before upload. */
 export async function webFileToAttachment(file: File): Promise<SelectedAttachment> {
   const mime =
     file.type || (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/jpeg');
@@ -80,11 +37,13 @@ export async function webFileToAttachment(file: File): Promise<SelectedAttachmen
     reader.onerror = () => reject(reader.error ?? new Error('Datei konnte nicht gelesen werden'));
     reader.readAsDataURL(file);
   });
-  const finalDataUrl = await compressWebImageDataUrl(rawDataUrl, mime);
+  const finalDataUrl = await prepareImageDataUrl(rawDataUrl, mime);
   const finalMime = finalDataUrl.match(/^data:([^;]+);base64,/i)?.[1] ?? mime;
   const sizeBytes = Math.round(((finalDataUrl.split(',')[1]?.length ?? 0) * 3) / 4) || file.size;
   return {
-    name: file.name,
+    name: finalMime === 'image/png' && mime.startsWith('image/')
+      ? `${file.name.replace(/\.[^.]+$/, '')}.png`
+      : file.name,
     mimeType: finalMime,
     sizeBytes,
     base64DataUrl: finalDataUrl,
@@ -121,7 +80,7 @@ export function pickWebFile(accept = 'image/*,application/pdf,.pdf'): Promise<Fi
  */
 export async function uriToBase64DataUrl(uri: string, mimeType = 'image/jpeg'): Promise<string> {
   if (uri.startsWith('data:')) {
-    return compressWebImageDataUrl(uri, mimeType);
+    return prepareImageDataUrl(uri, mimeType);
   }
 
   if (Platform.OS === 'web') {
@@ -133,7 +92,7 @@ export async function uriToBase64DataUrl(uri: string, mimeType = 'image/jpeg'): 
       reader.onerror = () => reject(reader.error);
       reader.readAsDataURL(blob);
     });
-    return compressWebImageDataUrl(rawDataUrl, blob.type || mimeType);
+    return prepareImageDataUrl(rawDataUrl, blob.type || mimeType);
   }
 
   const base64 = await FileSystem.readAsStringAsync(uri, {
