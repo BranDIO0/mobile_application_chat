@@ -31,7 +31,8 @@ export function sanitizeProtocolField(raw: string, maxLen: number): string {
 export function buildReplyReference(msg: Msg): ReplyReference {
   const sender = sanitizeProtocolField(msg.from === 'self' ? 'Du' : msg.from, 32) || 'Nutzer';
   const rawSnippet =
-    msg.text?.trim() || (msg.file ? `📎 ${msg.file.name}` : 'Nachricht');
+    msg.text?.trim() ||
+    (msg.file ? (msg.file.kind === 'audio' ? '🎤 Sprachnachricht' : `📎 ${msg.file.name}`) : 'Nachricht');
   const snippet = sanitizeProtocolField(rawSnippet, 90) || 'Nachricht';
   return {
     msgId: sanitizeProtocolField(msg.id, 40),

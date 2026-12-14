@@ -19,11 +19,12 @@ function setup({ platform = 'ios', canceled = false, pickedImage = false, docume
       useRef: initial => { const i = ri++; return refs[i] ??= { current: initial }; },
       useEffect: fn => { const i = ei++; if (!effects.has(i)) { effects.add(i); fn(); } },
     },
-    'react-native': { Keyboard: { dismiss() {} }, BackHandler: { addEventListener: () => ({ remove() {} }) }, useWindowDimensions: () => ({ width: 390, height: 844 }), Platform: { OS: platform }, StyleSheet: { create: x => x } },
+    'react-native': { Keyboard: { dismiss() {}, addListener: () => ({ remove() {} }) }, BackHandler: { addEventListener: () => ({ remove() {} }) }, useWindowDimensions: () => ({ width: 390, height: 844 }), Platform: { OS: platform }, StyleSheet: { create: x => x } },
     'expo-image-picker': { launchImageLibraryAsync: async () => ({ canceled, assets: [{ uri: 'cache://photo.jpg', width: 400, height: 600, fileName: 'photo.jpg', mimeType: 'image/jpeg' }] }) },
     '../../utils/prepareNativeDocument': { prepareNativeDocument: async () => { if (documentPreparationFails) throw new Error('test conversion failure'); return { attachment: preparedDocument, localUri: pickedImage ? 'cache://prepared.png' : 'cache://Test.pdf' }; } },
     '../../utils/prepareCameraPhoto': { prepareCameraPhoto: async () => ({ uri: 'cache://photo.png', sizeBytes: 8, base64DataUrl: 'data:image/png;base64,PNG' }) },
     'expo-document-picker': { getDocumentAsync: async () => ({ canceled, assets: [{ name: 'Test.pdf', mimeType: 'application/pdf', size: 8, uri: 'cache://Test.pdf' }] }) },
+    'expo-audio': { requestRecordingPermissionsAsync: async () => ({ granted: true }) },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ bottom: 0 }) },
     'lucide-react-native': {}, '../../theme/theme': { useTheme: () => ({ colors: {}, fs: x => x }) },
     '../../context/AppContext': {
@@ -32,6 +33,7 @@ function setup({ platform = 'ios', canceled = false, pickedImage = false, docume
     },
     '../../utils/fileToBase64': { pickWebFile: async () => canceled ? null : {}, webFileToAttachment: async () => attachment, uriToBase64DataUrl: async () => attachment.base64DataUrl },
     '../CameraModal': {}, './ReplyPreviewBar': {}, './AttachmentPreviewModal': { AttachmentPreviewModal: Preview },
+    './VoiceRecorderBar': { VoiceRecorderBar: () => null },
   };
   const exports = {};
   const source = readFileSync(new URL('../src/components/chat/InputBar.tsx', import.meta.url), 'utf8');

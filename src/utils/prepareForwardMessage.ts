@@ -31,8 +31,25 @@ export async function prepareForwardMessage(src: Msg, channelId: string, token: 
   const isPhoto = file.kind === 'img' && check.mime === 'image/png';
   const b64 = check.pureBase64;
   const bytes = b64.length * 3 / 4 - (b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0);
-  const forwardedFile: FileAtt = { name: file.name, kind: file.kind, size: formatFileSize(bytes), url: check.dataUrl };
-  const header = `[ATTACHMENT::${forwardedFile.name}::${forwardedFile.size}::${forwardedFile.kind}]`;
+  const durationSec = file.kind === 'audio' ? file.durationSec : undefined;
+  const waveform = file.kind === 'audio' && file.waveform && file.waveform.length >= 8 ? file.waveform : undefined;
+  const waveformTag = waveform
+    ? waveform.map((n) => String(Math.max(0, Math.min(9, Math.round(n))))).join('')
+    : undefined;
+  const forwardedFile: FileAtt = {
+    name: file.name,
+    kind: file.kind,
+    size: formatFileSize(bytes),
+    ...(durationSec != null ? { durationSec } : {}),
+    ...(waveform ? { waveform } : {}),
+    url: check.dataUrl,
+  };
+  const header =
+    forwardedFile.kind === 'audio' && durationSec != null
+      ? waveformTag
+        ? `[ATTACHMENT::${forwardedFile.name}::${forwardedFile.size}::audio::${durationSec}::${waveformTag}]`
+        : `[ATTACHMENT::${forwardedFile.name}::${forwardedFile.size}::audio::${durationSec}]`
+      : `[ATTACHMENT::${forwardedFile.name}::${forwardedFile.size}::${forwardedFile.kind}]`;
   return {
     text: caption ? `${header} ${caption}` : header,
     caption,

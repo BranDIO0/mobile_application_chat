@@ -111,7 +111,7 @@ export async function getCachedMediaBlob(mediaKey: string): Promise<CachedMediaB
 export async function putCachedMediaBlob(
   mediaKey: string,
   fileName: string,
-  kind: 'img' | 'pdf',
+  kind: 'img' | 'pdf' | 'audio',
   dataUrl: string,
 ): Promise<void> {
   try {

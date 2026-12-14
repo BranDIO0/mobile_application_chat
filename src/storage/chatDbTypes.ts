@@ -41,7 +41,7 @@ export type MessageOverrideKind = 'pins' | 'reactions' | 'deleted';
 export interface MediaBlobRecord {
   mediaKey: string;
   fileName: string;
-  kind: 'img' | 'pdf';
+  kind: 'img' | 'pdf' | 'audio';
   dataUrl: string;
   sizeBytes: number;
   createdAt: number;

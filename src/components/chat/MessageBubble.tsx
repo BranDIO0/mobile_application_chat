@@ -275,6 +275,7 @@ export function MessageBubble({
                   {m.file ? (
                     <MessageFileCard
                       file={m.file}
+                      footer={m.file.kind === 'audio' && !m.text ? <MessageFooter message={m} channelId={channelId} onRetry={onRetry} dark={self} inline /> : undefined}
                       channelId={channelId}
                       selecting={isSelecting}
                       onImageWidthChange={setImageWidth}
@@ -288,6 +289,7 @@ export function MessageBubble({
                           onToggleSelect?.(m.id);
                           return;
                         }
+                        if (m.file!.kind === 'audio') return;
                         onOpenFile(m.file!, self ? 'dir' : m.from, channelId);
                       }}
                       onLongPress={handleLongPress}
@@ -306,7 +308,7 @@ export function MessageBubble({
                       }}
                     />
                   ) : null}
-                  <MessageFooter message={m} channelId={channelId} onRetry={onRetry} dark={self} />
+                  {m.file?.kind !== 'audio' || m.text ? <MessageFooter message={m} channelId={channelId} onRetry={onRetry} dark={self} /> : null}
                   </View>
                 </View>
               ) : null}

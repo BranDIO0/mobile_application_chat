@@ -4,6 +4,7 @@ import { FileText, Pin } from 'lucide-react-native';
 import type { FileAtt, Msg } from '../../data/catalog';
 import { useTheme } from '../../theme/theme';
 import { HighlightedText } from '../common/HighlightedText';
+import { ChatAudioAttachment } from './ChatAudioAttachment';
 import { ChatImageAttachment } from './ChatImageAttachment';
 import { MessageStatusBadge } from './MessageStatusBadge';
 
@@ -65,14 +66,15 @@ interface MessageFooterProps {
   channelId: string;
   onRetry: (channelId: string, msgId: string) => void;
   dark?: boolean;
+  inline?: boolean;
 }
 
 /** Time and delivery state share a dedicated bottom row without overlapping content. */
-export function MessageFooter({ message, channelId, onRetry, dark = false }: MessageFooterProps) {
+export function MessageFooter({ message, channelId, onRetry, dark = false, inline = false }: MessageFooterProps) {
   const { colors, fs } = useTheme();
   const color = dark ? '#dbeaf5' : colors.chatMuted;
   return (
-    <View style={styles.messageFooter}>
+    <View style={[styles.messageFooter, inline && { marginTop: 0, flexShrink: 0 }]}>
       <Text style={{ fontSize: fs(10.5), color }}>{message.time}</Text>
       <MessageStatusBadge msg={message} channelId={channelId} onRetry={onRetry} dark={dark} />
     </View>
@@ -116,6 +118,9 @@ export function MessageFileCard({
   const dark = embedded && isSelf;
   if (file.kind === 'img') {
     return <ChatImageAttachment file={file} channelId={channelId} dark={dark} selecting={selecting} onWidthChange={onImageWidthChange} onPress={onPress} onLongPress={onLongPress} />;
+  }
+  if (file.kind === 'audio') {
+    return <ChatAudioAttachment file={file} channelId={channelId} dark={dark} selecting={selecting} onPress={onPress} onLongPress={onLongPress} footer={footer} />;
   }
   return (
     <Pressable

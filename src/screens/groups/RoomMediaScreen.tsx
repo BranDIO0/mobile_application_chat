@@ -44,7 +44,7 @@ export function RoomMedia() {
     .reverse();
 
   const photos = allAttachments.filter((a) => a.file.kind === 'img');
-  const docs = allAttachments.filter((a) => a.file.kind !== 'img');
+  const docs = allAttachments.filter((a) => a.file.kind === 'pdf');
   const displayed = activeTab === 'photos' ? photos : docs;
 
   useEffect(() => {
@@ -79,7 +79,7 @@ export function RoomMedia() {
       <SubHeader
         tone="chat"
         title="Dateien & Medien"
-        sub={`${ch.name}${mod ? ` · ${mod.short}` : ''} · ${allAttachments.length} Einträge`}
+        sub={`${ch.name}${mod ? ` · ${mod.short}` : ''} · ${photos.length + docs.length} Einträge`}
       />
 
       <View

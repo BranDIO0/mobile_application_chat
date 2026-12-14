@@ -9,11 +9,12 @@ import {
   type Msg,
 } from '../../data/catalog';
 import type { ChatInvite, ChatMessage } from '../../types';
+import { decodeWaveform } from '../voiceFormatting';
 import { parseForwardPrefix, parseReplyPrefix } from './messageProtocol';
 import { CUSTOM_REGEX, MOD_REGEX } from './roomNameBuilder';
 
 const ATTACHMENT_REGEX =
-  /^\[ATTACHMENT::(?<name>[^:]+)::(?<size>[^:]+)::(?<kind>img|pdf)\](?:\s*(?<rest>.*))?$/is;
+  /^\[ATTACHMENT::(?<name>[^:]+)::(?<size>[^:]+)::(?<kind>img|pdf|audio)(?:::(?<duration>\d+))?(?:::(?<waveform>[0-9]{8,48}))?\](?:\s*(?<rest>.*))?$/is;
 
 const DOZENT_PREFIX_REGEX = /^\[Dozent\]\s*/i;
 
@@ -86,7 +87,15 @@ export function parseChatMessage(m: ChatMessage, currentUserId: string, token?: 
   if (text) {
     const attMatch = text.match(ATTACHMENT_REGEX);
     if (attMatch && attMatch.groups) {
-      const kind = attMatch.groups.kind === 'img' ? 'img' : 'pdf';
+      const rawKind = attMatch.groups.kind?.toLowerCase();
+      const kind: FileAtt['kind'] =
+        rawKind === 'img' ? 'img' : rawKind === 'audio' ? 'audio' : 'pdf';
+      const parsedDuration = attMatch.groups.duration ? Number(attMatch.groups.duration) : undefined;
+      const durationSec =
+        kind === 'audio' && parsedDuration != null && Number.isFinite(parsedDuration) && parsedDuration >= 0
+          ? parsedDuration
+          : undefined;
+      const waveform = kind === 'audio' ? decodeWaveform(attMatch.groups.waveform) : undefined;
       const url =
         kind === 'img' && photoid
           ? chatApi.photoUrl(photoid, token)
@@ -97,6 +106,8 @@ export function parseChatMessage(m: ChatMessage, currentUserId: string, token?: 
         name: attMatch.groups.name,
         size: attMatch.groups.size,
         kind,
+        ...(durationSec != null ? { durationSec } : {}),
+        ...(waveform ? { waveform } : {}),
         url,
         photoid,
         fileid,
