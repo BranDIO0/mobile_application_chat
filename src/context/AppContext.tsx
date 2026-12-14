@@ -171,6 +171,7 @@ function useAppState() {
 
   const logout = async () => {
     await auth.logout();
+    ui.resetUserUiStateOnLogout();
     await chat.wipeLocalCacheOnLogout();
     ui.reset('login', 'pop');
     ui.toast('Abgemeldet · Lokaler Cache gelöscht');
@@ -178,6 +179,7 @@ function useAppState() {
 
   const deleteAccount = async () => {
     await auth.deleteAccount();
+    ui.resetUserUiStateOnLogout();
     await chat.wipeLocalCacheOnLogout();
   };
 

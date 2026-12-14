@@ -18,6 +18,7 @@ import { Login, Onboarding, Register, Splash } from './screens/Auth';
 import { Archive, ChatView, Chats, ModuleModal, SubgroupModal } from './screens/Chat';
 import { Catalog, FileView, FreeGroup, Invitations, Invite, RoomMedia } from './screens/Groups';
 import { useTheme } from './theme/theme';
+import { hydrateSecureStorage } from './storage/secureStorage';
 import { hydratePlatformStorage } from './utils/platformStorage';
 
 const SCREENS: Record<ScreenId, ComponentType> = {
@@ -120,13 +121,15 @@ function AppShell() {
 }
 
 export default function App() {
-  const [storageReady, setStorageReady] = useState(Platform.OS === 'web');
+  const [storageReady, setStorageReady] = useState(false);
 
   useEffect(() => {
     let mounted = true;
-    void hydratePlatformStorage().then(() => {
-      if (mounted) setStorageReady(true);
-    });
+    void hydratePlatformStorage()
+      .then(() => hydrateSecureStorage())
+      .finally(() => {
+        if (mounted) setStorageReady(true);
+      });
     return () => {
       mounted = false;
     };

@@ -1,5 +1,11 @@
 import { Platform } from 'react-native';
 import { ERROR_CODES, type ApiResponse } from '../types';
+import {
+  getSecureItemSync,
+  removeSecureItem,
+  setSecureItem,
+} from '../storage/secureStorage';
+import { KV_DEVICE_KEYS, SECURE_KEYS } from '../storage/storageKeys';
 import { getServerMode, handleMockRequest, isMockModeEnabled } from './mockServer';
 import { emitAppEvent, getItemSync, removeItemSync, setItemSync } from '../utils/platformStorage';
 
@@ -11,38 +17,35 @@ export const DIRECT_BACKUP_URL = 'https://api.chat.throin.de';
 const WEB_LIVE_PROXY_URL = '/api-proxy';
 const WEB_BACKUP_PROXY_URL = '/api-backup-proxy';
 
-const ACCESS_TOKEN_KEY = 'hse_chat_access_token';
-const SIMULATE_OFFLINE_KEY = 'hse_chat_simulate_offline';
-
 export function isSimulatedOffline(): boolean {
-  return getItemSync(SIMULATE_OFFLINE_KEY) === 'true';
+  return getItemSync(KV_DEVICE_KEYS.SIMULATE_OFFLINE) === 'true';
 }
 
 export function setSimulatedOfflineStore(offline: boolean): void {
   if (offline) {
-    setItemSync(SIMULATE_OFFLINE_KEY, 'true');
+    setItemSync(KV_DEVICE_KEYS.SIMULATE_OFFLINE, 'true');
   } else {
-    removeItemSync(SIMULATE_OFFLINE_KEY);
+    removeItemSync(KV_DEVICE_KEYS.SIMULATE_OFFLINE);
   }
   emitAppEvent('hse-offline-mode-change');
 }
 
-/** Reads the X-Access-Token from local storage (or optional EXPO_PUBLIC_ACCESS_TOKEN). */
+/** Reads the X-Access-Token from Secure Storage (or optional EXPO_PUBLIC_ACCESS_TOKEN). */
 export function getAccessToken(): string {
   const envToken =
     typeof process !== 'undefined' && process.env
       ? (process.env.EXPO_PUBLIC_ACCESS_TOKEN as string | undefined)
       : undefined;
-  return getItemSync(ACCESS_TOKEN_KEY)?.trim() || envToken?.trim() || '';
+  return getSecureItemSync(SECURE_KEYS.ACCESS_TOKEN)?.trim() || envToken?.trim() || '';
 }
 
-/** Persists or clears the X-Access-Token locally on the device (never committed to Git). */
+/** Persists or clears the X-Access-Token in Secure Storage (never committed to Git or localStorage). */
 export function setAccessToken(token: string): void {
   const cleaned = token.trim();
   if (cleaned) {
-    setItemSync(ACCESS_TOKEN_KEY, cleaned);
+    void setSecureItem(SECURE_KEYS.ACCESS_TOKEN, cleaned, { persistent: true });
   } else {
-    removeItemSync(ACCESS_TOKEN_KEY);
+    void removeSecureItem(SECURE_KEYS.ACCESS_TOKEN);
   }
 }
 

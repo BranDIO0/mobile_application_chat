@@ -1,7 +1,6 @@
-import { getItemSync, removeItemSync, setItemSync } from './platformStorage';
-
-const REACTION_OVERRIDES_STORAGE_KEY = 'hey_chat_reaction_overrides_v1';
-const DELETED_OVERRIDES_STORAGE_KEY = 'hey_chat_deleted_overrides_v1';
+import { getChatDb, saveOverridesGuarded } from '../storage/chatDb';
+import { LEGACY_KEYS } from '../storage/storageKeys';
+import { removeItemSync } from './platformStorage';
 
 /**
  * Maps `channelId -> msgId -> emoji -> normalizedUserId -> active`.
@@ -16,48 +15,87 @@ export type ReactionOverridesMap = Record<
  */
 export type DeletedOverridesMap = Record<string, Record<string, boolean>>;
 
-export function loadReactionOverrides(): ReactionOverridesMap {
-  try {
-    const raw = getItemSync(REACTION_OVERRIDES_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? (parsed as ReactionOverridesMap) : {};
-  } catch {
-    return {};
-  }
-}
+/**
+ * Maps `channelId -> msgId -> pinned`.
+ */
+export type PinOverridesMap = Record<string, Record<string, boolean>>;
 
-export function saveReactionOverrides(overrides: ReactionOverridesMap): void {
-  try {
-    setItemSync(REACTION_OVERRIDES_STORAGE_KEY, JSON.stringify(overrides));
-  } catch {
-    // ignore storage quota errors
-  }
-}
+let activeOverridesScopeKey = 'default';
+let cachedPins: PinOverridesMap = {};
+let cachedReactions: ReactionOverridesMap = {};
+let cachedDeleted: DeletedOverridesMap = {};
 
-export function loadDeletedOverrides(): DeletedOverridesMap {
-  try {
-    const raw = getItemSync(DELETED_OVERRIDES_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? (parsed as DeletedOverridesMap) : {};
-  } catch {
-    return {};
-  }
-}
-
-export function saveDeletedOverrides(overrides: DeletedOverridesMap): void {
-  try {
-    setItemSync(DELETED_OVERRIDES_STORAGE_KEY, JSON.stringify(overrides));
-  } catch {
-    // ignore storage quota errors
-  }
+export function setActiveOverridesScope(scopeKey: string): void {
+  activeOverridesScopeKey = scopeKey;
 }
 
 /**
- * Clears all local message-interaction override caches (called on logout).
+ * Hydrates pin, reaction, and soft-delete overrides from the local database
+ * (SQLite on Native, IndexedDB on Web) into the fast synchronous mirror.
+ */
+export async function hydrateMessageOverridesFromDb(scopeKey: string): Promise<{
+  pins: PinOverridesMap;
+  reactions: ReactionOverridesMap;
+  deleted: DeletedOverridesMap;
+}> {
+  activeOverridesScopeKey = scopeKey;
+  const db = getChatDb();
+  const [pins, reactions, deleted] = await Promise.all([
+    db.loadOverrides<PinOverridesMap>(scopeKey, 'pins'),
+    db.loadOverrides<ReactionOverridesMap>(scopeKey, 'reactions'),
+    db.loadOverrides<DeletedOverridesMap>(scopeKey, 'deleted'),
+  ]);
+  cachedPins = pins ?? {};
+  cachedReactions = reactions ?? {};
+  cachedDeleted = deleted ?? {};
+  return {
+    pins: cachedPins,
+    reactions: cachedReactions,
+    deleted: cachedDeleted,
+  };
+}
+
+export function loadPinOverrides(): PinOverridesMap {
+  return cachedPins;
+}
+
+export function savePinOverrides(overrides: PinOverridesMap, scopeKey = activeOverridesScopeKey): void {
+  cachedPins = overrides;
+  void saveOverridesGuarded(scopeKey, 'pins', overrides);
+}
+
+export function loadReactionOverrides(): ReactionOverridesMap {
+  return cachedReactions;
+}
+
+export function saveReactionOverrides(
+  overrides: ReactionOverridesMap,
+  scopeKey = activeOverridesScopeKey,
+): void {
+  cachedReactions = overrides;
+  void saveOverridesGuarded(scopeKey, 'reactions', overrides);
+}
+
+export function loadDeletedOverrides(): DeletedOverridesMap {
+  return cachedDeleted;
+}
+
+export function saveDeletedOverrides(
+  overrides: DeletedOverridesMap,
+  scopeKey = activeOverridesScopeKey,
+): void {
+  cachedDeleted = overrides;
+  void saveOverridesGuarded(scopeKey, 'deleted', overrides);
+}
+
+/**
+ * Clears in-memory override mirrors and any legacy KV keys (DB rows are cleared via `chatDb.clearAll()`).
  */
 export function clearMessageExtrasStorage(): void {
-  removeItemSync(REACTION_OVERRIDES_STORAGE_KEY);
-  removeItemSync(DELETED_OVERRIDES_STORAGE_KEY);
+  cachedPins = {};
+  cachedReactions = {};
+  cachedDeleted = {};
+  removeItemSync(LEGACY_KEYS.PIN_OVERRIDES);
+  removeItemSync(LEGACY_KEYS.REACTION_OVERRIDES);
+  removeItemSync(LEGACY_KEYS.DELETED_OVERRIDES);
 }

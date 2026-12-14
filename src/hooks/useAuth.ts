@@ -12,53 +12,46 @@ import {
   resolveBaseRoleFromUserId,
   type UserRole,
 } from '../data/roles';
+import {
+  clearAllSessionTokens,
+  getSecureItemSync,
+  removeSecureItem,
+  setSecureItem,
+} from '../storage/secureStorage';
+import {
+  getSessionTokenKey,
+  KV_DEVICE_KEYS,
+  KV_USER_KEYS,
+  LEGACY_KEYS,
+} from '../storage/storageKeys';
 import { isNetworkOrOfflineError } from '../utils/networkErrors';
 import { getItemSync, removeItemSync, setItemSync } from '../utils/platformStorage';
 
 export type { UserRole };
 
-const LEGACY_USER_ROLE_KEY = 'hey_user_role';
-const ROLE_SIMULATION_STORAGE_KEY = 'hey_user_role_sim';
-
 function readStoredSimulatedRole(initialUserId: string): { userId: string; role: UserRole } | null {
   if (resolveBaseRoleFromUserId(initialUserId) !== 'admin') {
-    removeItemSync(LEGACY_USER_ROLE_KEY);
-    removeItemSync(ROLE_SIMULATION_STORAGE_KEY);
+    removeItemSync(LEGACY_KEYS.USER_ROLE);
+    removeItemSync(KV_USER_KEYS.ROLE_SIMULATION);
     return null;
   }
-  const saved = getItemSync(ROLE_SIMULATION_STORAGE_KEY);
+  const saved = getItemSync(KV_USER_KEYS.ROLE_SIMULATION);
   if (saved === 'admin' || saved === 'dozent' || saved === 'student') {
     return { userId: initialUserId, role: saved };
   }
   return null;
 }
 
-function getTokenStorageKey(mode: ServerMode): string {
-  if (mode === 'mock') return 'token_mock';
-  if (mode === 'backup') return 'token_backup';
-  return 'token_live';
-}
-
 function readStoredToken(mode: ServerMode): string | null {
-  if (getItemSync('remember') === 'false') return null;
-  const key = getTokenStorageKey(mode);
-  const stored = getItemSync(key);
+  if (getItemSync(KV_DEVICE_KEYS.REMEMBER_SESSION) === 'false') return null;
+  const key = getSessionTokenKey(mode);
+  const stored = getSecureItemSync(key);
   if (stored) {
     if (mode !== 'mock' && stored.startsWith('mock_tok_')) {
-      removeItemSync(key);
+      void removeSecureItem(key);
       return null;
     }
     return stored;
-  }
-  const legacy = getItemSync('token');
-  if (legacy) {
-    const isMockTok = legacy.startsWith('mock_tok_');
-    if ((mode === 'mock') === isMockTok) {
-      setItemSync(key, legacy);
-      removeItemSync('token');
-      return legacy;
-    }
-    removeItemSync('token');
   }
   return null;
 }
@@ -90,8 +83,8 @@ export function useAuth() {
   const setUserId = useCallback((nextId: string) => {
     setUserIdState(nextId);
     setSimulatedRoleState(null);
-    removeItemSync(ROLE_SIMULATION_STORAGE_KEY);
-    removeItemSync(LEGACY_USER_ROLE_KEY);
+    removeItemSync(KV_USER_KEYS.ROLE_SIMULATION);
+    removeItemSync(LEGACY_KEYS.USER_ROLE);
   }, []);
 
   const setUserRole = useCallback(
@@ -99,10 +92,10 @@ export function useAuth() {
       if (!isAdminUser) return;
       if (role === baseRole) {
         setSimulatedRoleState(null);
-        removeItemSync(ROLE_SIMULATION_STORAGE_KEY);
+        removeItemSync(KV_USER_KEYS.ROLE_SIMULATION);
       } else {
         setSimulatedRoleState({ userId, role });
-        setItemSync(ROLE_SIMULATION_STORAGE_KEY, role);
+        setItemSync(KV_USER_KEYS.ROLE_SIMULATION, role);
       }
     },
     [baseRole, isAdminUser, userId],
@@ -110,10 +103,12 @@ export function useAuth() {
 
   const [displayName, setDisplayName] = useState(
     () =>
-      getItemSync('displayName') ??
-      (isMockModeEnabled() ? 'Max Mustermann' : getItemSync('userId') || 'Studierender'),
+      getItemSync(KV_USER_KEYS.DISPLAY_NAME) ??
+      (isMockModeEnabled() ? 'Max Mustermann' : getItemSync(KV_USER_KEYS.USER_ID) || 'Studierender'),
   );
-  const [remember, setRememberState] = useState(() => getItemSync('remember') !== 'false');
+  const [remember, setRememberState] = useState(
+    () => getItemSync(KV_DEVICE_KEYS.REMEMBER_SESSION) !== 'false',
+  );
   const [token, setTokenState] = useState<string | null>(() => readStoredToken(getServerMode()));
   const [validatedToken, setValidatedToken] = useState<string | null>(null);
   const [offlineSessionToken, setOfflineSessionToken] = useState<string | null>(null);
@@ -121,20 +116,24 @@ export function useAuth() {
   const [sessionError, setSessionError] = useState<string | null>(null);
 
   useEffect(() => {
-    setItemSync('userId', userId);
+    setItemSync(KV_USER_KEYS.USER_ID, userId);
   }, [userId]);
 
   useEffect(() => {
-    setItemSync('displayName', displayName);
+    if (displayName) {
+      setItemSync(KV_USER_KEYS.DISPLAY_NAME, displayName);
+    } else {
+      removeItemSync(KV_USER_KEYS.DISPLAY_NAME);
+    }
   }, [displayName]);
 
   useEffect(() => {
-    const key = getTokenStorageKey(getServerMode());
-    setItemSync('remember', String(remember));
+    const key = getSessionTokenKey(getServerMode());
+    setItemSync(KV_DEVICE_KEYS.REMEMBER_SESSION, String(remember));
     if (!remember || !token) {
-      removeItemSync(key);
+      void removeSecureItem(key);
     } else {
-      setItemSync(key, token);
+      void setSecureItem(key, token, { persistent: true });
     }
   }, [remember, token]);
 
@@ -144,9 +143,8 @@ export function useAuth() {
   }, []);
 
   const invalidateStoredSession = useCallback((errorText?: string) => {
-    const key = getTokenStorageKey(getServerMode());
-    removeItemSync(key);
-    removeItemSync('token');
+    const key = getSessionTokenKey(getServerMode());
+    void removeSecureItem(key);
     setTokenState(null);
     setValidatedToken(null);
     setOfflineSessionToken(null);
@@ -226,12 +224,11 @@ export function useAuth() {
       if (keepSession !== undefined) {
         setRememberState(keepSession);
       }
-      const key = getTokenStorageKey(getServerMode());
+      const key = getSessionTokenKey(getServerMode());
       if (nextToken && keep) {
-        setItemSync(key, nextToken);
-      } else if (!nextToken) {
-        removeItemSync(key);
-        removeItemSync('token');
+        void setSecureItem(key, nextToken, { persistent: true });
+      } else {
+        void removeSecureItem(key);
       }
       if (nextToken) {
         setValidatedToken(nextToken);
@@ -272,14 +269,14 @@ export function useAuth() {
 
   const logout = useCallback(async () => {
     setLoggingOut(true);
-    const key = getTokenStorageKey(getServerMode());
     try {
       if (token) await chatApi.logout(token).catch(() => {});
     } finally {
-      removeItemSync(key);
-      removeItemSync('token');
-      removeItemSync(ROLE_SIMULATION_STORAGE_KEY);
-      removeItemSync(LEGACY_USER_ROLE_KEY);
+      await clearAllSessionTokens();
+      removeItemSync(KV_USER_KEYS.ROLE_SIMULATION);
+      removeItemSync(LEGACY_KEYS.USER_ROLE);
+      removeItemSync(KV_USER_KEYS.DISPLAY_NAME);
+      setDisplayName('');
       setSimulatedRoleState(null);
       setTokenState(null);
       setValidatedToken(null);
@@ -290,12 +287,12 @@ export function useAuth() {
 
   const deleteAccount = useCallback(async () => {
     if (!token) return;
-    const key = getTokenStorageKey(getServerMode());
     await chatApi.deregister(token);
-    removeItemSync(key);
-    removeItemSync('token');
-    removeItemSync(ROLE_SIMULATION_STORAGE_KEY);
-    removeItemSync(LEGACY_USER_ROLE_KEY);
+    await clearAllSessionTokens();
+    removeItemSync(KV_USER_KEYS.ROLE_SIMULATION);
+    removeItemSync(LEGACY_KEYS.USER_ROLE);
+    removeItemSync(KV_USER_KEYS.DISPLAY_NAME);
+    setDisplayName('');
     setSimulatedRoleState(null);
     setTokenState(null);
     setValidatedToken(null);
