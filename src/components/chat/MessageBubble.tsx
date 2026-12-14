@@ -163,7 +163,7 @@ export function MessageBubble({
     ? 'rgba(0, 18, 32, 0.14)'
     : 'rgba(0, 43, 73, 0.09)';
 
-  const hasBubbleContent = Boolean(m.text || m.replyTo);
+  const hasBubbleContent = Boolean(m.text || m.replyTo || m.file);
 
   return (
     <Pressable
@@ -216,6 +216,7 @@ export function MessageBubble({
                 <View
                   style={[
                     styles.msgBubble,
+                    m.file && styles.attachmentBubble,
                     self
                       ? {
                           backgroundColor:
@@ -267,6 +268,24 @@ export function MessageBubble({
                       }
                     />
                   ) : null}
+                  {m.file ? (
+                    <MessageFileCard
+                      file={m.file}
+                      embedded
+                      isSelf={self}
+                      isHighlighted={isHighlighted}
+                      isMenuTarget={isMenuTarget}
+                      searchQuery={searchQuery}
+                      onPress={() => {
+                        if (isSelecting) {
+                          onToggleSelect?.(m.id);
+                          return;
+                        }
+                        onOpenFile(m.file!, self ? 'dir' : m.from, channelId);
+                      }}
+                      onLongPress={handleLongPress}
+                    />
+                  ) : null}
                   {m.text ? (
                     <HighlightedText
                       text={m.text}
@@ -279,29 +298,8 @@ export function MessageBubble({
                       }}
                     />
                   ) : null}
-                  {!m.file && (
-                    <MessageFooter message={m} channelId={channelId} onRetry={onRetry} dark={self} />
-                  )}
+                  <MessageFooter message={m} channelId={channelId} onRetry={onRetry} dark={self} />
                 </View>
-              ) : null}
-
-              {m.file ? (
-                <MessageFileCard
-                  file={m.file}
-                  footer={<MessageFooter message={m} channelId={channelId} onRetry={onRetry} />}
-                  isSelf={self}
-                  isHighlighted={isHighlighted}
-                  isMenuTarget={isMenuTarget}
-                  searchQuery={searchQuery}
-                  onPress={() => {
-                    if (isSelecting) {
-                      onToggleSelect?.(m.id);
-                      return;
-                    }
-                    onOpenFile(m.file!, self ? 'dir' : m.from, channelId);
-                  }}
-                  onLongPress={handleLongPress}
-                />
               ) : null}
             </Pressable>
 
@@ -391,6 +389,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 13,
     paddingVertical: 9,
     borderRadius: 16,
+  },
+  attachmentBubble: {
+    minWidth: 200,
+    maxWidth: 296,
+    gap: 6,
   },
   forwardedRow: {
     flexDirection: 'row',
