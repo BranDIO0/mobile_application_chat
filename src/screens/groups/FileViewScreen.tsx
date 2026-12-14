@@ -19,6 +19,7 @@ import {
   Share2,
 } from 'lucide-react-native';
 import { chatApi } from '../../api/chatApi';
+import PdfDocumentPreview from '../../components/chat/PdfDocumentPreview';
 import { SubHeader } from '../../components/Layout';
 import { useAuthContext, useServerState, useUI } from '../../context/AppContext';
 import { useTheme } from '../../theme/theme';
@@ -48,11 +49,14 @@ export function FileView() {
   const ext = file.name.split('.').pop()?.toUpperCase();
   const cachedLocally = isMediaCachedLocally(file, channelId);
 
-  const [resolvedUrl, setResolvedUrl] = useState<string | null>(() =>
-    file.url && file.url.startsWith('data:') ? file.url : null,
-  );
+  const [resolvedMedia, setResolvedMedia] = useState<{ file: typeof file; url: string | null }>(() => ({
+    file, url: file.url?.startsWith('data:') ? file.url : null,
+  }));
+  // Never show bytes from the previously opened attachment while a new one loads.
+  const resolvedUrl = resolvedMedia.file === file ? resolvedMedia.url : null;
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [localFileUri, setLocalFileUri] = useState<string | null>(null);
-  const [loadingOnDemand, setLoadingOnDemand] = useState<boolean>(false);
+  const [loadingOnDemand, setLoadingOnDemand] = useState<boolean>(true);
   const [busyAction, setBusyAction] = useState<'save' | 'share' | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [fromLocalCache, setFromLocalCache] = useState<boolean>(() =>
@@ -72,6 +76,7 @@ export function FileView() {
     let cancelled = false;
 
     const loadOnDemand = async () => {
+      setLoadingOnDemand(true);
       setLoadError(null);
       setLocalFileUri(null);
 
@@ -83,7 +88,7 @@ export function FileView() {
             ? serverMediaUrl
             : null;
       if (inlineDataUrl) {
-        setResolvedUrl(inlineDataUrl);
+        setResolvedMedia({ file, url: inlineDataUrl });
         setFromLocalCache(true);
         await cacheMediaOnDemand(file, channelId, inlineDataUrl);
         return;
@@ -99,14 +104,14 @@ export function FileView() {
           resolveMimeType(cachedDataUrl, file.name, isImg),
         );
         if (check.ok) {
-          setResolvedUrl(check.dataUrl);
+          setResolvedMedia({ file, url: check.dataUrl });
           setFromLocalCache(true);
           return;
         }
       }
 
       if (!serverMediaUrl || isOffline) {
-        setResolvedUrl(null);
+        setResolvedMedia({ file, url: null });
         setFromLocalCache(false);
         return;
       }
@@ -122,13 +127,13 @@ export function FileView() {
         });
         if (cancelled) return;
         setLocalFileUri(result.localFileUri);
-        setResolvedUrl(result.dataUrl);
+        setResolvedMedia({ file, url: result.dataUrl });
         setFromLocalCache(true);
         await cacheMediaOnDemand(file, channelId, result.dataUrl);
       } catch (err) {
         console.warn('[HEy! Media] On-Demand-Download fehlgeschlagen:', err);
         if (!cancelled) {
-          setResolvedUrl(null);
+          setResolvedMedia({ file, url: null });
           setFromLocalCache(false);
           setLoadError(
             err instanceof Error
@@ -140,11 +145,15 @@ export function FileView() {
         if (!cancelled) setLoadingOnDemand(false);
       }
     };
-    void loadOnDemand();
+    void loadOnDemand().catch((err) => {
+      if (!cancelled) setLoadError(err instanceof Error ? err.message : 'Datei konnte nicht geladen werden.');
+    }).finally(() => {
+      if (!cancelled) setLoadingOnDemand(false);
+    });
     return () => {
       cancelled = true;
     };
-  }, [file, channelId, isImg, serverMediaUrl, isOffline, serverMode, loadMediaFromCache, cacheMediaOnDemand]);
+  }, [file, channelId, isImg, serverMediaUrl, isOffline, serverMode, loadMediaFromCache, cacheMediaOnDemand, loadAttempt]);
 
   const handleSaveToDevice = async () => {
     if (busyAction || loadingOnDemand) return;
@@ -208,6 +217,56 @@ export function FileView() {
   };
 
   const previewImageUri = Platform.OS !== 'web' && localFileUri ? localFileUri : resolvedUrl;
+
+  const isPdf = !isImg && (ext === 'PDF' || resolvedUrl?.startsWith('data:application/pdf;'));
+  if (isPdf) {
+    return (
+      <View style={[styles.flex1, { backgroundColor: colors.surface }]}>
+        <SubHeader title={file.name} sub={file.size} />
+        <View style={styles.pdfViewer}>
+          {resolvedUrl ? (
+            <PdfDocumentPreview
+              dataUrl={resolvedUrl}
+              navy={colors.navy}
+              dom={{
+                useExpoDOMWebView: false,
+                style: { flex: 1, width: '100%', backgroundColor: colors.chatBg },
+                containerStyle: { flex: 1, width: '100%' },
+                scrollEnabled: false,
+              }}
+            />
+          ) : (
+            <View style={[styles.fileLoaderBox, { flex: 1, justifyContent: 'center', paddingHorizontal: 24 }]}>
+              {loadingOnDemand ? <ActivityIndicator size="large" color={colors.navy} /> : <AlertCircle size={32} color={colors.red} />}
+              <Text accessibilityRole={loadingOnDemand ? undefined : 'alert'} style={{ color: colors.g900, fontSize: fs(14), textAlign: 'center' }}>
+                {loadingOnDemand ? 'PDF wird geladen…' : loadError || (isOffline ? 'Offline: PDF ist nicht auf diesem Gerät gespeichert.' : 'PDF ist nicht verfügbar.')}
+              </Text>
+              {!loadingOnDemand && !isOffline ? (
+                <Pressable accessibilityRole="button" accessibilityLabel="PDF erneut laden" onPress={() => setLoadAttempt(n => n + 1)} style={[styles.pdfAction, { flex: 0, backgroundColor: colors.input }]}>
+                  <Text style={{ color: colors.navy, fontSize: fs(14) }}>Erneut versuchen</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          )}
+        </View>
+        <View style={[styles.pdfFooter, { borderTopColor: colors.line }]}>
+          <Text numberOfLines={1} style={{ color: colors.g600, fontSize: fs(12) }}>
+            Geteilt von {sharedBy}{ch ? ` · ${ch.name}` : ''}
+          </Text>
+          <View style={styles.pdfActions}>
+            <Pressable accessibilityRole="button" accessibilityLabel="PDF auf Gerät speichern" disabled={!resolvedUrl || Boolean(busyAction)} onPress={() => void handleSaveToDevice()} style={[styles.pdfAction, { backgroundColor: colors.red, opacity: !resolvedUrl || busyAction ? 0.6 : 1 }]}>
+              {busyAction === 'save' ? <ActivityIndicator color={colors.white} /> : <Download size={18} color={colors.white} />}
+              <Text style={{ color: colors.white, fontSize: fs(14), fontWeight: '600' }}>{Platform.OS === 'web' ? 'Herunterladen' : 'Speichern'}</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="PDF teilen" disabled={!resolvedUrl || Boolean(busyAction)} onPress={() => void handleShare()} style={[styles.pdfAction, { backgroundColor: colors.input, opacity: !resolvedUrl || busyAction ? 0.6 : 1 }]}>
+              {busyAction === 'share' ? <ActivityIndicator color={colors.navy} /> : <Share2 size={18} color={colors.navy} />}
+              <Text style={{ color: colors.navy, fontSize: fs(14) }}>Teilen</Text>
+            </Pressable>
+          </View>
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.flex1, { backgroundColor: colors.bg }]}>
@@ -371,6 +430,10 @@ export function FileView() {
 }
 
 const styles = StyleSheet.create({
+  pdfViewer: { flex: 1, minHeight: 0, width: '100%' },
+  pdfFooter: { padding: 14, gap: 10, borderTopWidth: 1 },
+  pdfActions: { flexDirection: 'row', gap: 10 },
+  pdfAction: { flex: 1, minHeight: 44, padding: 10, borderRadius: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   flex1: {
     flex: 1,
   },
