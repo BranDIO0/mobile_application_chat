@@ -1,9 +1,10 @@
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { FileText, Image as ImageIcon, Pin } from 'lucide-react-native';
+import { FileText, Pin } from 'lucide-react-native';
 import type { FileAtt, Msg } from '../../data/catalog';
 import { useTheme } from '../../theme/theme';
 import { HighlightedText } from '../common/HighlightedText';
+import { ChatImageAttachment } from './ChatImageAttachment';
 import { MessageStatusBadge } from './MessageStatusBadge';
 
 interface MessageMetaRowProps {
@@ -81,6 +82,9 @@ export function MessageFooter({ message, channelId, onRetry, dark = false }: Mes
 interface MessageFileCardProps {
   footer?: ReactNode;
   embedded?: boolean;
+  channelId: string;
+  selecting?: boolean;
+  onImageWidthChange?: (width: number) => void;
   file: FileAtt;
   isSelf: boolean;
   isHighlighted: boolean;
@@ -97,6 +101,9 @@ export function MessageFileCard({
   file,
   footer,
   embedded = false,
+  channelId,
+  selecting,
+  onImageWidthChange,
   isSelf,
   isHighlighted,
   isMenuTarget,
@@ -107,6 +114,9 @@ export function MessageFileCard({
   const { colors, fs } = useTheme();
 
   const dark = embedded && isSelf;
+  if (file.kind === 'img') {
+    return <ChatImageAttachment file={file} channelId={channelId} dark={dark} selecting={selecting} onWidthChange={onImageWidthChange} onPress={onPress} onLongPress={onLongPress} />;
+  }
   return (
     <Pressable
       accessibilityRole="button"
@@ -124,11 +134,7 @@ export function MessageFileCard({
     >
       <View style={styles.fileContentRow}>
         <View style={[styles.msgFileIcon, { backgroundColor: dark ? 'rgba(255,255,255,0.12)' : colors.chatBg }]}>
-          {file.kind === 'img' ? (
-            <ImageIcon size={18} color={dark ? '#ffffff' : colors.navy} />
-          ) : (
-            <FileText size={18} color={dark ? '#ffffff' : colors.navy} />
-          )}
+          <FileText size={18} color={dark ? '#ffffff' : colors.navy} />
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
           <HighlightedText
@@ -140,7 +146,6 @@ export function MessageFileCard({
           />
           <Text style={{ fontSize: fs(11), color: dark ? '#dbeaf5' : colors.chatMuted }}>
             {file.size}
-            {file.kind === 'img' && !isSelf ? ' · Tippen zum Öffnen' : ''}
           </Text>
         </View>
       </View>
