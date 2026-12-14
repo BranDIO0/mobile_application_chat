@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
-import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Keyboard, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
   CheckSquare,
   Copy,
@@ -76,6 +76,16 @@ export function ChatArea({
     }, 60);
     return () => clearTimeout(t);
   }, [channel.messages.length, channel.id, isTyping, highlightedMsgId]);
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const sub = Keyboard.addListener('keyboardDidShow', () => {
+      if (!highlightedMsgId) {
+        setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 60);
+      }
+    });
+    return () => sub.remove();
+  }, [highlightedMsgId]);
 
   useEffect(() => {
     if (!highlightedMsgId) {
