@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { BackHandler, Keyboard, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { prepareCameraPhoto } from '../../utils/prepareCameraPhoto';
+import { prepareNativeDocument } from '../../utils/prepareNativeDocument';
 import * as DocumentPicker from 'expo-document-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Camera, FileText, ImagePlus, Paperclip, Pin, SendHorizontal } from 'lucide-react-native';
@@ -10,7 +11,6 @@ import { useServerState, useUI } from '../../context/AppContext';
 import { useTheme } from '../../theme/theme';
 import {
   pickWebFile,
-  uriToBase64DataUrl,
   webFileToAttachment,
   type SelectedAttachment,
 } from '../../utils/fileToBase64';
@@ -120,20 +120,9 @@ export function InputBar({
         copyToCacheDirectory: true,
       });
       if (res.canceled || !res.assets?.[0]) return;
-      const asset = res.assets[0];
-      const mime =
-        asset.mimeType ||
-        (asset.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/jpeg');
-      const dataUrl = await uriToBase64DataUrl(asset.uri, mime);
-      const sizeBytes =
-        asset.size ?? Math.round(((dataUrl.split(',')[1]?.length ?? 0) * 3) / 4);
+      const prepared = await prepareNativeDocument(res.assets[0]);
       if (currentChannelRef.current !== selectedChannelId) return;
-      setPendingFile({ channelId: selectedChannelId, localUri: asset.uri, attachment: {
-        name: asset.name,
-        mimeType: mime,
-        sizeBytes,
-        base64DataUrl: dataUrl,
-      } });
+      setPendingFile({ channelId: selectedChannelId, ...prepared });
     } catch (err) {
       console.warn('[HEy! Upload] Dateiauswahl fehlgeschlagen:', err);
       toast('Datei konnte nicht ausgewählt werden');
