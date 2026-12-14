@@ -21,6 +21,7 @@
       }
     },
     "android": {
+      "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
         "foregroundImage": "./assets/hey-logo.png",
         "backgroundColor": "#002b49"
@@ -59,7 +60,9 @@
         {
           "microphonePermission": "HEy! Chat benötigt Zugriff auf das Mikrofon, um Sprachnachrichten aufzunehmen."
         }
-      ]
+      ],
+      "expo-secure-store",
+      "expo-sqlite"
     ]
   }
 }

@@ -1,28 +1,38 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as FileSystem from 'expo-file-system/legacy';
 import type { ServerMode } from '../api/mockServer';
-import type { Channel, FileAtt, Invitation, Module, ReplyReference } from '../data/catalog';
+import type { Channel, Invitation, Module } from '../data/catalog';
 import type { UserProfile } from '../types';
 import {
-  MEDIA_BLOB_PREFIX,
+  getChatDb,
+  migrateLegacyChatKvToDb,
+  putOutboxItemGuarded,
+  saveChatDbSnapshotGuarded,
+} from '../storage/chatDb';
+import {
+  sanitizeChannelsForDb,
+  type ChatDbSnapshot,
+  type QueuedOutboxRecord,
+} from '../storage/chatDbTypes';
+import { wipeAllUserDataOnLogout } from '../storage/logoutWipe';
+import { KV_USER_KEYS, LEGACY_KEYS } from '../storage/storageKeys';
+import {
   MEDIA_CACHE_MAX_BYTES,
   MEDIA_CACHE_MAX_ITEMS,
   MEDIA_CACHE_TTL_MS,
-  MEDIA_INDEX_KEY,
   getCachedMediaBlob,
   getMediaCacheKey,
   getMediaCacheStats,
-  getNativeMediaDir,
   listCachedMediaKeys,
   pruneOldMediaCache,
   putCachedMediaBlob,
   type CachedMediaBlob,
   type MediaCacheStats,
 } from './mediaCache';
-import { clearMessageExtrasStorage } from './messageExtrasStorage';
-import { clearModuleFacultyOverrides } from './moduleFacultyStorage';
-import { clearAllOfflineCommandQueues } from './offlineCommandQueue';
-import { getAllKeysSync, getItemSync, removeItemSync, setItemSync } from './platformStorage';
+import {
+  hydrateMessageOverridesFromDb,
+  loadPinOverrides,
+  savePinOverrides,
+} from './messageExtrasStorage';
+import { getItemSync, removeItemSync, setItemSync } from './platformStorage';
 
 export {
   MEDIA_CACHE_MAX_BYTES,
@@ -31,57 +41,33 @@ export {
   getCachedMediaBlob,
   getMediaCacheKey,
   getMediaCacheStats,
+  hydrateMessageOverridesFromDb,
   listCachedMediaKeys,
+  loadPinOverrides,
   pruneOldMediaCache,
   putCachedMediaBlob,
+  savePinOverrides,
   type CachedMediaBlob,
   type MediaCacheStats,
 };
 
-const CACHE_KEY_PREFIX = 'hey_chat_cache_v2::';
-const OUTBOX_KEY_PREFIX = 'hey_chat_outbox_v2::';
-const DRAFTS_STORAGE_KEY = 'hey_chat_drafts_v1';
-const LAST_CHANNEL_KEY_PREFIX = 'hey_last_channel_';
-const PIN_OVERRIDES_STORAGE_KEY = 'hey_chat_pin_overrides_v1';
-
-export interface CachedChatSnapshot {
-  key: string;
-  channels: Channel[];
-  modules: Module[];
-  invitations?: Invitation[];
-  profiles?: UserProfile[];
-  updatedAt: number;
-}
-
-export interface QueuedOutboxItem {
-  tempId: string;
-  scopeKey: string;
-  channelId: string;
-  chatid: number;
-  createdAt: number;
-  timeLabel: string;
-  text?: string;
-  file?: FileAtt;
-  replyTo?: ReplyReference;
-  payload: {
-    text?: string;
-    photo?: string;
-    file?: string;
-    important?: boolean;
-  };
-}
+export type CachedChatSnapshot = ChatDbSnapshot;
+export type QueuedOutboxItem = QueuedOutboxRecord;
 
 export function buildStorageScopeKey(serverMode: ServerMode, userId: string): string {
   return `${serverMode}::${(userId || 'anon').trim().toLowerCase()}`;
 }
 
+/**
+ * Tier 3 (Local DB — SQLite nativ / IndexedDB Web):
+ * Loads cached chat list, per-chat message histories, modules, invitations, and profiles.
+ */
 export async function loadCachedChatSnapshot(
   scopeKey: string,
 ): Promise<CachedChatSnapshot | null> {
   try {
-    const raw = await AsyncStorage.getItem(`${CACHE_KEY_PREFIX}${scopeKey}`);
-    if (!raw) return null;
-    return JSON.parse(raw) as CachedChatSnapshot;
+    await migrateLegacyChatKvToDb(scopeKey);
+    return await getChatDb().loadSnapshot(scopeKey);
   } catch {
     return null;
   }
@@ -95,41 +81,28 @@ export async function saveCachedChatSnapshot(
   profiles?: UserProfile[],
 ): Promise<void> {
   try {
-    const sanitizedChannels: Channel[] = channels.map((ch) => ({
-      ...ch,
-      messages: ch.messages.slice(-120).map((m) => ({
-        ...m,
-        file: m.file
-          ? {
-              ...m.file,
-              url:
-                m.file.url && m.file.url.startsWith('data:') && m.file.url.length > 250000
-                  ? undefined
-                  : m.file.url,
-            }
-          : undefined,
-      })),
-    }));
     const payload: CachedChatSnapshot = {
       key: scopeKey,
-      channels: sanitizedChannels,
+      channels: sanitizeChannelsForDb(channels),
       modules,
       invitations,
       profiles,
       updatedAt: Date.now(),
     };
-    await AsyncStorage.setItem(`${CACHE_KEY_PREFIX}${scopeKey}`, JSON.stringify(payload));
+    await saveChatDbSnapshotGuarded(scopeKey, payload);
   } catch {
     // ignore storage quota errors
   }
 }
 
+/**
+ * Tier 3 (Local DB — SQLite nativ / IndexedDB Web):
+ * Offline outbox queue for messages written without network connectivity.
+ */
 export async function loadOutboxQueue(scopeKey: string): Promise<QueuedOutboxItem[]> {
   try {
-    const raw = await AsyncStorage.getItem(`${OUTBOX_KEY_PREFIX}${scopeKey}`);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as QueuedOutboxItem[];
-    return Array.isArray(parsed) ? parsed.sort((a, b) => a.createdAt - b.createdAt) : [];
+    await migrateLegacyChatKvToDb(scopeKey);
+    return await getChatDb().loadOutbox(scopeKey);
   } catch {
     return [];
   }
@@ -137,9 +110,7 @@ export async function loadOutboxQueue(scopeKey: string): Promise<QueuedOutboxIte
 
 export async function putOutboxItem(item: QueuedOutboxItem): Promise<void> {
   try {
-    const existing = await loadOutboxQueue(item.scopeKey);
-    const next = [...existing.filter((x) => x.tempId !== item.tempId), item];
-    await AsyncStorage.setItem(`${OUTBOX_KEY_PREFIX}${item.scopeKey}`, JSON.stringify(next));
+    await putOutboxItemGuarded(item);
   } catch {
     // ignore
   }
@@ -147,106 +118,72 @@ export async function putOutboxItem(item: QueuedOutboxItem): Promise<void> {
 
 export async function removeOutboxItem(tempId: string): Promise<void> {
   try {
-    const keys = await AsyncStorage.getAllKeys();
-    const outboxKeys = keys.filter((k) => k.startsWith(OUTBOX_KEY_PREFIX));
-    for (const k of outboxKeys) {
-      const raw = await AsyncStorage.getItem(k);
-      if (!raw) continue;
-      const items = JSON.parse(raw) as QueuedOutboxItem[];
-      const filtered = items.filter((x) => x.tempId !== tempId);
-      if (filtered.length !== items.length) {
-        await AsyncStorage.setItem(k, JSON.stringify(filtered));
-      }
-    }
-  } catch {
-    // ignore
-  }
-}
-
-export function loadStoredDrafts(): Record<string, string> {
-  try {
-    const raw = getItemSync(DRAFTS_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, string>) : {};
-  } catch {
-    return {};
-  }
-}
-
-export function saveStoredDrafts(drafts: Record<string, string>): void {
-  try {
-    setItemSync(DRAFTS_STORAGE_KEY, JSON.stringify(drafts));
-  } catch {
-    // ignore
-  }
-}
-
-export function loadLastActiveChannelId(scopeKey: string): string | null {
-  return getItemSync(`${LAST_CHANNEL_KEY_PREFIX}${scopeKey}`);
-}
-
-export function saveLastActiveChannelId(scopeKey: string, channelId: string): void {
-  setItemSync(`${LAST_CHANNEL_KEY_PREFIX}${scopeKey}`, channelId);
-}
-
-export function loadPinOverrides(): Record<string, Record<string, boolean>> {
-  try {
-    const raw = getItemSync(PIN_OVERRIDES_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object'
-      ? (parsed as Record<string, Record<string, boolean>>)
-      : {};
-  } catch {
-    return {};
-  }
-}
-
-export function savePinOverrides(overrides: Record<string, Record<string, boolean>>): void {
-  try {
-    setItemSync(PIN_OVERRIDES_STORAGE_KEY, JSON.stringify(overrides));
+    await getChatDb().removeOutboxItem(tempId);
   } catch {
     // ignore
   }
 }
 
 /**
- * Privacy / Security: Wipes all cached chat histories, offline outbox queues,
- * cached media blobs, drafts, and pin overrides on logout.
+ * Tier 2b (Key-Value Storage, user-scoped & wiped on logout):
+ * Unsent per-room message drafts.
  */
-export async function wipeAllLocalChatStorage(): Promise<void> {
-  removeItemSync(DRAFTS_STORAGE_KEY);
-  removeItemSync(PIN_OVERRIDES_STORAGE_KEY);
-  clearMessageExtrasStorage();
-  clearModuleFacultyOverrides();
+function getDraftsKey(scopeKey: string): string {
+  return `${KV_USER_KEYS.DRAFTS_PREFIX}${scopeKey}`;
+}
 
-  const isChatStorageKey = (k: string) =>
-    k.startsWith(LAST_CHANNEL_KEY_PREFIX) ||
-    k.startsWith(CACHE_KEY_PREFIX) ||
-    k.startsWith(OUTBOX_KEY_PREFIX) ||
-    k.startsWith(MEDIA_BLOB_PREFIX) ||
-    k === MEDIA_INDEX_KEY ||
-    k === DRAFTS_STORAGE_KEY ||
-    k === PIN_OVERRIDES_STORAGE_KEY;
-
-  for (const key of getAllKeysSync()) {
-    if (isChatStorageKey(key)) removeItemSync(key);
-  }
-
+export function loadStoredDrafts(scopeKey = 'default'): Record<string, string> {
   try {
-    const allAsyncKeys = await AsyncStorage.getAllKeys();
-    const toDelete = allAsyncKeys.filter(isChatStorageKey);
-    if (toDelete.length > 0) {
-      await AsyncStorage.multiRemove(toDelete);
+    const scopedRaw = getItemSync(getDraftsKey(scopeKey));
+    if (scopedRaw) {
+      const parsed = JSON.parse(scopedRaw);
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, string>) : {};
+    }
+    // One-time migration from legacy unscoped `hey_chat_drafts_v1`
+    const legacyRaw = getItemSync(LEGACY_KEYS.DRAFTS_V1);
+    if (legacyRaw) {
+      const parsed = JSON.parse(legacyRaw);
+      removeItemSync(LEGACY_KEYS.DRAFTS_V1);
+      if (parsed && typeof parsed === 'object') {
+        const drafts = parsed as Record<string, string>;
+        setItemSync(getDraftsKey(scopeKey), JSON.stringify(drafts));
+        return drafts;
+      }
+    }
+    return {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveStoredDrafts(drafts: Record<string, string>, scopeKey = 'default'): void {
+  try {
+    if (Object.keys(drafts).length === 0) {
+      removeItemSync(getDraftsKey(scopeKey));
+    } else {
+      setItemSync(getDraftsKey(scopeKey), JSON.stringify(drafts));
     }
   } catch {
     // ignore
   }
+}
 
-  const nativeDir = getNativeMediaDir();
-  if (nativeDir) {
-    await FileSystem.deleteAsync(nativeDir, { idempotent: true }).catch(() => {});
-  }
-  await clearAllOfflineCommandQueues();
+/**
+ * Tier 2b (Key-Value Storage, user-scoped & wiped on logout):
+ * Last opened channel ID per user/server scope.
+ */
+export function loadLastActiveChannelId(scopeKey: string): string | null {
+  return getItemSync(`${KV_USER_KEYS.LAST_CHANNEL_PREFIX}${scopeKey}`);
+}
+
+export function saveLastActiveChannelId(scopeKey: string, channelId: string): void {
+  setItemSync(`${KV_USER_KEYS.LAST_CHANNEL_PREFIX}${scopeKey}`, channelId);
+}
+
+/**
+ * Privacy / Security (AC 3): Wipes all session tokens, local chat database tables/stores,
+ * cached media blobs, user-scoped drafts, last-channel pointers, and overrides on logout.
+ */
+export async function wipeAllLocalChatStorage(): Promise<void> {
+  await wipeAllUserDataOnLogout();
 }

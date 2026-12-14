@@ -237,7 +237,7 @@ test('InputBar shows mic button when draft is empty, checks permission, and open
         },
       },
       'react-native': {
-        Keyboard: { dismiss() {} },
+        Keyboard: { dismiss() {}, addListener: () => ({ remove() {} }) },
         BackHandler: { addEventListener: () => ({ remove() {} }) },
         useWindowDimensions: () => ({ width: 390, height: 844 }),
         Platform: { OS: 'ios' },

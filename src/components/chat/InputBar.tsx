@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
-import { BackHandler, Keyboard, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { BackHandler, Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { prepareCameraPhoto } from '../../utils/prepareCameraPhoto';
 import { prepareNativeDocument } from '../../utils/prepareNativeDocument';
@@ -43,9 +43,22 @@ export function InputBar({
   const [important, setImportant] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [voiceActive, setVoiceActive] = useState(false);
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
   const [pendingFile, setPendingFile] = useState<{ attachment: SelectedAttachment; localUri?: string; channelId: string } | null>(null);
   const pickingRef = useRef(false);
   const currentChannelRef = useRef(channel.id);
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, () => setKeyboardVisible(true));
+    const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardVisible(false));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
   useEffect(() => {
     currentChannelRef.current = channel.id;
     return () => { currentChannelRef.current = ''; };
@@ -193,11 +206,7 @@ export function InputBar({
   };
 
   return (
-    <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      keyboardVerticalOffset={0}
-      enabled={!sourcesOpen}
-    >
+    <View>
       {replyTarget && onCancelReply ? (
         <ReplyPreviewBar replyTo={replyTarget} onCancel={onCancelReply} />
       ) : null}
@@ -208,7 +217,7 @@ export function InputBar({
           onSendVoice={async (att) => {
             await attachFile(channel.id, att);
           }}
-          bottomPadding={sourcesOpen ? 10 : Math.max(insets.bottom, 10)}
+          bottomPadding={keyboardVisible ? 8 : Math.max(insets.bottom, 10)}
         />
       ) : (
         <View
@@ -217,7 +226,7 @@ export function InputBar({
             {
               backgroundColor: colors.surface,
               borderTopColor: colors.line,
-              paddingBottom: sourcesOpen ? 10 : Math.max(insets.bottom, 10),
+              paddingBottom: sourcesOpen || keyboardVisible ? 8 : Math.max(insets.bottom, 10),
             },
           ]}
         >
@@ -373,7 +382,7 @@ export function InputBar({
           await attachFile(channel.id, att, caption);
         }}
       />
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 

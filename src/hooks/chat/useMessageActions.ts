@@ -80,19 +80,37 @@ export function useMessageActions({
   toast,
   onActionComplete,
 }: UseMessageActionsParams) {
-  const [drafts, setDrafts] = useState<Record<string, string>>(() => loadStoredDrafts());
+  const [draftState, setDraftState] = useState<{
+    scopeKey: string;
+    map: Record<string, string>;
+  }>(() => ({ scopeKey, map: loadStoredDrafts(scopeKey) }));
+
+  const drafts =
+    draftState.scopeKey === scopeKey ? draftState.map : loadStoredDrafts(scopeKey);
+
+  const setDrafts = useCallback(
+    (next: Record<string, string>) => {
+      setDraftState({ scopeKey, map: next });
+    },
+    [scopeKey],
+  );
+
   const [flushingOutbox, setFlushingOutbox] = useState<boolean>(false);
   const flushingOutboxRef = useRef<boolean>(false);
 
-  const setDraft = useCallback((channelId: string, text: string) => {
-    setDrafts((prev) => {
-      const next = { ...prev };
-      if (text) next[channelId] = text;
-      else delete next[channelId];
-      saveStoredDrafts(next);
-      return next;
-    });
-  }, []);
+  const setDraft = useCallback(
+    (channelId: string, text: string) => {
+      setDraftState((prev) => {
+        const base = prev.scopeKey === scopeKey ? prev.map : loadStoredDrafts(scopeKey);
+        const next = { ...base };
+        if (text) next[channelId] = text;
+        else delete next[channelId];
+        saveStoredDrafts(next, scopeKey);
+        return { scopeKey, map: next };
+      });
+    },
+    [scopeKey],
+  );
 
   const getDraft = useCallback((channelId: string) => drafts[channelId] ?? '', [drafts]);
 

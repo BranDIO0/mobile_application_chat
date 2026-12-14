@@ -19,7 +19,7 @@ function setup({ platform = 'ios', canceled = false, pickedImage = false, docume
       useRef: initial => { const i = ri++; return refs[i] ??= { current: initial }; },
       useEffect: fn => { const i = ei++; if (!effects.has(i)) { effects.add(i); fn(); } },
     },
-    'react-native': { Keyboard: { dismiss() {} }, BackHandler: { addEventListener: () => ({ remove() {} }) }, useWindowDimensions: () => ({ width: 390, height: 844 }), Platform: { OS: platform }, StyleSheet: { create: x => x } },
+    'react-native': { Keyboard: { dismiss() {}, addListener: () => ({ remove() {} }) }, BackHandler: { addEventListener: () => ({ remove() {} }) }, useWindowDimensions: () => ({ width: 390, height: 844 }), Platform: { OS: platform }, StyleSheet: { create: x => x } },
     'expo-image-picker': { launchImageLibraryAsync: async () => ({ canceled, assets: [{ uri: 'cache://photo.jpg', width: 400, height: 600, fileName: 'photo.jpg', mimeType: 'image/jpeg' }] }) },
     '../../utils/prepareNativeDocument': { prepareNativeDocument: async () => { if (documentPreparationFails) throw new Error('test conversion failure'); return { attachment: preparedDocument, localUri: pickedImage ? 'cache://prepared.png' : 'cache://Test.pdf' }; } },
     '../../utils/prepareCameraPhoto': { prepareCameraPhoto: async () => ({ uri: 'cache://photo.png', sizeBytes: 8, base64DataUrl: 'data:image/png;base64,PNG' }) },
