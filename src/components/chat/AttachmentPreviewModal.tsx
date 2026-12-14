@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { ActivityIndicator, Image, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { FileText, SendHorizontal, X } from 'lucide-react-native';
+import { SendHorizontal, X } from 'lucide-react-native';
 import { useTheme } from '../../theme/theme';
-import { dataUrlToBlob, type SelectedAttachment } from '../../utils/fileToBase64';
+import { type SelectedAttachment } from '../../utils/fileToBase64';
 import { formatFileSize } from '../../utils/roomParser';
-import { shareMediaFile } from '../../utils/mediaDownload';
+import PdfDocumentPreview from './PdfDocumentPreview';
 
 interface Props {
   attachment: SelectedAttachment;
@@ -17,37 +17,13 @@ interface Props {
 }
 
 /** Selection is local only. Upload begins exclusively through the explicit send action. */
-export function AttachmentPreviewModal({ attachment, localUri, channelName, initialCaption, onClose, onSend }: Props) {
+export function AttachmentPreviewModal({ attachment, channelName, initialCaption, onClose, onSend }: Props) {
   const { colors, fs } = useTheme();
   const [caption, setCaption] = useState(initialCaption);
   const [busy, setBusy] = useState(false);
-  const [opening, setOpening] = useState(false);
   const [error, setError] = useState('');
   const sendingRef = useRef(false);
-  const pdfUrlRef = useRef<string | null>(null);
   const isImage = attachment.mimeType.startsWith('image/');
-
-  useEffect(() => {
-    if (Platform.OS !== 'web' || isImage) return;
-    const url = URL.createObjectURL(dataUrlToBlob(attachment.base64DataUrl));
-    pdfUrlRef.current = url;
-    return () => { URL.revokeObjectURL(url); pdfUrlRef.current = null; };
-  }, [attachment.base64DataUrl, isImage]);
-
-  const openDocument = async () => {
-    setError('');
-    if (Platform.OS === 'web') {
-      if (pdfUrlRef.current) window.open(pdfUrlRef.current, '_blank', 'noopener,noreferrer');
-      return;
-    }
-    setOpening(true);
-    try {
-      await shareMediaFile({ sourceUrl: attachment.base64DataUrl, localFileUri: localUri ?? null,
-        fileName: attachment.name, isImg: false, serverMode: 'live' });
-    } catch {
-      setError('Datei konnte nicht geöffnet werden. Bitte erneut versuchen.');
-    } finally { setOpening(false); }
-  };
 
   const send = async () => {
     if (sendingRef.current) return;
@@ -72,15 +48,30 @@ export function AttachmentPreviewModal({ attachment, localUri, channelName, init
               <Text numberOfLines={1} style={{ color: '#dbeaf5', fontSize: fs(12) }}>Für {channelName}</Text>
             </View>
           </View>
-          <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-            {isImage ? <Image source={{ uri: attachment.base64DataUrl }} style={styles.image} resizeMode="contain" accessibilityLabel={attachment.name} />
-              : <FileText size={64} color={colors.navy} />}
-            <Text selectable style={{ color: colors.g900, fontSize: fs(15), fontWeight: '600', textAlign: 'center' }}>{attachment.name}</Text>
-            <Text style={{ color: colors.chatMuted, fontSize: fs(12) }}>{formatFileSize(attachment.sizeBytes)}</Text>
-            {!isImage && <Pressable disabled={opening || busy} onPress={() => void openDocument()} accessibilityRole="button" style={[styles.open, { borderColor: colors.line }]}>
-              {opening ? <ActivityIndicator color={colors.navy} /> : <Text style={{ color: colors.navy, fontSize: fs(14) }}>{Platform.OS === 'web' ? 'PDF öffnen' : 'PDF öffnen / teilen'}</Text>}
-            </Pressable>}
-          </ScrollView>
+          {isImage ? (
+            <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+              <Image source={{ uri: attachment.base64DataUrl }} style={styles.image} resizeMode="contain" accessibilityLabel={attachment.name} />
+              <Text selectable style={{ color: colors.g900, fontSize: fs(15), fontWeight: '600', textAlign: 'center' }}>{attachment.name}</Text>
+              <Text style={{ color: colors.chatMuted, fontSize: fs(12) }}>{formatFileSize(attachment.sizeBytes)}</Text>
+            </ScrollView>
+          ) : (
+            <View style={styles.pdfContent}>
+              <View style={styles.fileInfo}>
+                <Text numberOfLines={2} selectable style={{ color: colors.g900, fontSize: fs(13), fontWeight: '600' }}>{attachment.name}</Text>
+                <Text style={{ color: colors.chatMuted, fontSize: fs(12) }}>{formatFileSize(attachment.sizeBytes)}</Text>
+              </View>
+              <PdfDocumentPreview
+                dataUrl={attachment.base64DataUrl}
+                navy={colors.navy}
+                dom={{
+                  useExpoDOMWebView: false,
+                  style: { flex: 1, width: '100%', backgroundColor: colors.chatBg },
+                  containerStyle: { flex: 1, width: '100%' },
+                  scrollEnabled: false,
+                }}
+              />
+            </View>
+          )}
           <View style={[styles.controls, { borderTopColor: colors.line }]}>
             <TextInput value={caption} onChangeText={setCaption} editable={!busy} multiline maxLength={1000}
               placeholder="Nachricht hinzufügen (optional)…" accessibilityLabel="Nachricht zum Anhang"
@@ -91,7 +82,7 @@ export function AttachmentPreviewModal({ attachment, localUri, channelName, init
               <Pressable disabled={busy} onPress={onClose} accessibilityRole="button" style={styles.button}>
                 <Text style={{ color: colors.navy, fontSize: fs(14) }}>Abbrechen</Text>
               </Pressable>
-              <Pressable disabled={busy || opening} onPress={() => void send()} accessibilityRole="button" style={[styles.button, { backgroundColor: colors.red, opacity: busy || opening ? 0.6 : 1 }]}>
+              <Pressable disabled={busy} onPress={() => void send()} accessibilityRole="button" style={[styles.button, { backgroundColor: colors.red, opacity: busy ? 0.6 : 1 }]}>
                 {busy ? <ActivityIndicator color="#ffffff" /> : <><SendHorizontal size={18} color="#ffffff" /><Text style={{ color: '#ffffff', fontSize: fs(14), fontWeight: '600' }}>Senden</Text></>}
               </Pressable>
             </View>
@@ -109,7 +100,8 @@ const styles = StyleSheet.create({
   title: { flex: 1, minWidth: 0, gap: 3 },
   content: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 12 },
   image: { width: '100%', height: 260 },
-  open: { minHeight: 44, paddingHorizontal: 20, justifyContent: 'center', borderWidth: 1, borderRadius: 12 },
+  pdfContent: { flex: 1, minHeight: 0 },
+  fileInfo: { paddingHorizontal: 14, paddingVertical: 8, gap: 4 },
   controls: { padding: 14, gap: 12, borderTopWidth: 1 },
   caption: { minHeight: 48, maxHeight: 120, padding: 12, borderWidth: 1, borderRadius: 12 },
   actions: { flexDirection: 'row', gap: 12 },
