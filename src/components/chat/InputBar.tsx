@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { BackHandler, Keyboard, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
+import { prepareCameraPhoto } from '../../utils/prepareCameraPhoto';
 import * as DocumentPicker from 'expo-document-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Camera, Paperclip, Pin, SendHorizontal } from 'lucide-react-native';
+import { Camera, FileText, ImagePlus, Paperclip, Pin, SendHorizontal } from 'lucide-react-native';
 import type { Channel, ReplyReference } from '../../data/catalog';
 import { useServerState, useUI } from '../../context/AppContext';
 import { useTheme } from '../../theme/theme';
@@ -34,6 +36,8 @@ export function InputBar({
   const { colors, fs } = useTheme();
   const insets = useSafeAreaInsets();
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const { height: windowHeight } = useWindowDimensions();
+  const [sourcesOpen, setSourcesOpen] = useState(false);
   const [important, setImportant] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [pendingFile, setPendingFile] = useState<{ attachment: SelectedAttachment; localUri?: string; channelId: string } | null>(null);
@@ -48,6 +52,7 @@ export function InputBar({
   if (previousPreviewScope !== previewScope) {
     setPreviousPreviewScope(previewScope);
     setPendingFile(null);
+    setSourcesOpen(false);
   }
 
   const text = getDraft(channel.id);
@@ -57,6 +62,15 @@ export function InputBar({
       inputRef.current?.focus();
     }
   }, [replyTarget, channel.archived]);
+
+  useEffect(() => {
+    if (!sourcesOpen) return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      setSourcesOpen(false);
+      return true;
+    });
+    return () => back.remove();
+  }, [sourcesOpen]);
 
   if (channel.archived) {
     return (
@@ -126,10 +140,49 @@ export function InputBar({
     } finally { pickingRef.current = false; }
   };
 
+  // Reuse the already accepted Gallery PNG preparation from #80 unchanged.
+  const handlePickPhoto = async () => {
+    if (pickingRef.current) return;
+    pickingRef.current = true;
+    const selectedChannelId = channel.id;
+    try {
+      if (Platform.OS === 'web') {
+        const picked = await pickWebFile('image/*');
+        if (!picked) return;
+        const attachment = await webFileToAttachment(picked);
+        if (currentChannelRef.current === selectedChannelId) {
+          setPendingFile({ attachment, channelId: selectedChannelId });
+        }
+        return;
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 1 });
+      if (result.canceled || !result.assets?.[0]) return;
+      const asset = result.assets[0];
+      const preserveTransparency = asset.mimeType === 'image/png' || /\.png$/i.test(asset.fileName ?? '');
+      const png = await prepareCameraPhoto(asset.uri, asset.width, asset.height, preserveTransparency);
+      if (currentChannelRef.current !== selectedChannelId) return;
+      const originalName = asset.fileName || `Bild_${Date.now()}`;
+      setPendingFile({ channelId: selectedChannelId, localUri: png.uri, attachment: {
+        name: `${originalName.replace(/\.[^.]+$/, '')}.png`,
+        mimeType: 'image/png',
+        sizeBytes: png.sizeBytes,
+        base64DataUrl: png.base64DataUrl,
+      } });
+    } catch {
+      toast('Foto konnte nicht ausgewählt werden');
+    } finally { pickingRef.current = false; }
+  };
+
+  const selectSource = (pick: () => Promise<void>) => {
+    setSourcesOpen(false);
+    void pick();
+  };
+
   return (
     <KeyboardAvoidingView
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       keyboardVerticalOffset={0}
+      enabled={!sourcesOpen}
     >
       {replyTarget && onCancelReply ? (
         <ReplyPreviewBar replyTo={replyTarget} onCancel={onCancelReply} />
@@ -141,12 +194,12 @@ export function InputBar({
           {
             backgroundColor: colors.surface,
             borderTopColor: colors.line,
-            paddingBottom: Math.max(insets.bottom, 10),
+            paddingBottom: sourcesOpen ? 10 : Math.max(insets.bottom, 10),
           },
         ]}
       >
         <Pressable
-          onPress={() => setCameraOpen(true)}
+          onPress={() => { setSourcesOpen(false); setCameraOpen(true); }}
           accessibilityLabel="Foto mit Kamera aufnehmen"
           style={styles.inputIconBtn}
         >
@@ -154,8 +207,14 @@ export function InputBar({
         </Pressable>
 
         <Pressable
-          onPress={() => void handlePickDocument()}
-          accessibilityLabel="Datei anhängen"
+          onPress={() => {
+            inputRef.current?.blur();
+            Keyboard.dismiss();
+            setSourcesOpen((open) => !open);
+          }}
+          accessibilityLabel="Anhang auswählen"
+          accessibilityRole="button"
+          accessibilityState={{ expanded: sourcesOpen }}
           style={styles.inputIconBtn}
         >
           <Paperclip size={20} color={colors.g600} />
@@ -174,6 +233,7 @@ export function InputBar({
 
         <TextInput
           ref={inputRef}
+          onFocus={() => setSourcesOpen(false)}
           value={text}
           onChangeText={(val) => setDraft(channel.id, val)}
           placeholder={
@@ -214,6 +274,42 @@ export function InputBar({
         </Pressable>
       </View>
 
+      {sourcesOpen ? (
+        <View
+          accessibilityLabel="Anhangauswahl"
+          onAccessibilityEscape={() => setSourcesOpen(false)}
+          style={[styles.sourcePanel, {
+            backgroundColor: colors.surface,
+            borderTopColor: colors.line,
+            minHeight: Math.min(300, windowHeight * 0.36),
+            paddingBottom: Math.max(insets.bottom, 16),
+          }]}
+        >
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Fotos aus der Galerie auswählen"
+            onPress={() => selectSource(handlePickPhoto)}
+            style={({ pressed }) => [styles.sourceOption, { opacity: pressed ? 0.65 : 1 }]}
+          >
+            <View style={[styles.sourceIcon, { backgroundColor: colors.navy }]}>
+              <ImagePlus size={27} color={colors.white} />
+            </View>
+            <Text style={{ color: colors.g900, fontSize: fs(14), fontWeight: '500' }}>Fotos</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Dateien auswählen"
+            onPress={() => selectSource(handlePickDocument)}
+            style={({ pressed }) => [styles.sourceOption, { opacity: pressed ? 0.65 : 1 }]}
+          >
+            <View style={[styles.sourceIcon, { backgroundColor: colors.navy }]}>
+              <FileText size={27} color={colors.white} />
+            </View>
+            <Text style={{ color: colors.g900, fontSize: fs(14), fontWeight: '500' }}>Dateien</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
       {pendingFile && pendingFile.channelId === channel.id ? (
         <AttachmentPreviewModal
           attachment={pendingFile.attachment}
@@ -242,6 +338,27 @@ export function InputBar({
 }
 
 const styles = StyleSheet.create({
+  sourcePanel: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-evenly',
+    paddingTop: 28,
+    paddingHorizontal: 24,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  sourceOption: {
+    alignItems: 'center',
+    gap: 10,
+    minWidth: 88,
+    padding: 8,
+  },
+  sourceIcon: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   inputBar: {
     flexDirection: 'row',
     alignItems: 'flex-end',

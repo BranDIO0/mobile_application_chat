@@ -160,15 +160,6 @@ export function CameraModal({
                 Für {channelName}
               </Text>
             </View>
-            {!captured && hasPermission && (
-              <Pressable
-                onPress={() => setFacing((f) => (f === 'back' ? 'front' : 'back'))}
-                style={styles.headerBtn}
-                accessibilityLabel="Kamera wechseln"
-              >
-                <SwitchCamera size={21} color="#ffffff" />
-              </Pressable>
-            )}
           </View>
 
           {captured ? (
@@ -229,7 +220,12 @@ export function CameraModal({
               </View>
 
               <View style={styles.captureControls}>
-                <Pressable onPress={() => void handlePickFromGallery()} style={styles.sideCtrlBtn}>
+                <Pressable
+                  onPress={() => void handlePickFromGallery()}
+                  style={styles.sideCtrlBtn}
+                  accessibilityLabel="Foto aus Galerie wählen"
+                  accessibilityRole="button"
+                >
                   <ImagePlus size={22} color="#ffffff" />
                   <Text style={styles.sideCtrlText}>Galerie</Text>
                 </Pressable>
@@ -248,6 +244,8 @@ export function CameraModal({
 
                 <Pressable
                   disabled={!hasPermission}
+                  accessibilityLabel="Kamera wechseln"
+                  accessibilityRole="button"
                   onPress={() => setFacing((f) => (f === 'back' ? 'front' : 'back'))}
                   style={[styles.sideCtrlBtn, { opacity: hasPermission ? 1 : 0.45 }]}
                 >

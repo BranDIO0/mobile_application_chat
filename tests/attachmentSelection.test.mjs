@@ -18,7 +18,9 @@ function setup({ platform = 'ios', canceled = false } = {}) {
       useRef: initial => { const i = ri++; return refs[i] ??= { current: initial }; },
       useEffect: fn => { const i = ei++; if (!effects.has(i)) { effects.add(i); fn(); } },
     },
-    'react-native': { Platform: { OS: platform }, StyleSheet: { create: x => x } },
+    'react-native': { Keyboard: { dismiss() {} }, BackHandler: { addEventListener: () => ({ remove() {} }) }, useWindowDimensions: () => ({ width: 390, height: 844 }), Platform: { OS: platform }, StyleSheet: { create: x => x } },
+    'expo-image-picker': { launchImageLibraryAsync: async () => ({ canceled, assets: [{ uri: 'cache://photo.jpg', width: 400, height: 600, fileName: 'photo.jpg', mimeType: 'image/jpeg' }] }) },
+    '../../utils/prepareCameraPhoto': { prepareCameraPhoto: async () => ({ uri: 'cache://photo.png', sizeBytes: 8, base64DataUrl: 'data:image/png;base64,PNG' }) },
     'expo-document-picker': { getDocumentAsync: async () => ({ canceled, assets: [{ name: 'Test.pdf', mimeType: 'application/pdf', size: 8, uri: 'cache://Test.pdf' }] }) },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ bottom: 0 }) },
     'lucide-react-native': {}, '../../theme/theme': { useTheme: () => ({ colors: {}, fs: x => x }) },
@@ -41,7 +43,16 @@ function setup({ platform = 'ios', canceled = false } = {}) {
     for (const child of Array.isArray(children) ? children : [children]) { const match = find(child, predicate); if (match) return match; }
   };
   return { sends, drafts, notices, attachment, render,
-    choose: async () => { const tree = render(); find(tree, node => node.props?.accessibilityLabel === 'Datei anhängen').props.onPress(); await new Promise(resolve => setImmediate(resolve)); },
+    choose: async (source = 'Dateien auswählen') => {
+      const button = find(render(), node => node.props?.accessibilityLabel === 'Anhang auswählen');
+      button.props.onPress();
+      const menu = find(render(), node => node.props?.accessibilityLabel === 'Anhangauswahl');
+      assert.ok(menu);
+      assert.equal(find(render(), node => node.props?.accessibilityLabel === 'Anhang auswählen').props.accessibilityState.expanded, true);
+      find(menu, node => node.props?.accessibilityLabel === source).props.onPress();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(find(render(), node => node.props?.accessibilityLabel === 'Anhangauswahl'), undefined);
+    },
     preview: () => find(render(), node => node.type === Preview),
   };
 }
@@ -70,4 +81,16 @@ test('canceling the system picker does not open preview or upload', async () => 
   const s = setup({ canceled: true }); await s.choose();
   assert.equal(s.preview(), undefined);
   assert.equal(s.sends.length + s.notices.length, 0);
+});
+
+test('Fotos opens the gallery and previews its prepared PNG before sending', async () => {
+  const s = setup();
+  await s.choose('Fotos aus der Galerie auswählen');
+  assert.equal(s.sends.length, 0);
+  const preview = s.preview();
+  assert.equal(preview.props.attachment.name, 'photo.png');
+  assert.equal(preview.props.attachment.mimeType, 'image/png');
+  assert.equal(preview.props.localUri, 'cache://photo.png');
+  preview.props.onClose();
+  assert.equal(s.sends.length + s.drafts.length, 0);
 });
