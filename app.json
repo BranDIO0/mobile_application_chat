@@ -51,7 +51,9 @@
         {
           "savePhotosPermission": "HEy! Chat benötigt Zugriff, um heruntergeladene Chat-Fotos in deiner Galerie zu speichern."
         }
-      ]
+      ],
+      "expo-secure-store",
+      "expo-sqlite"
     ]
   }
 }

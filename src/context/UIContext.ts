@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { INITIAL_MODULES, TAFEL, type FileAtt, type ScreenId } from '../data/catalog';
 import { useStuckDetection } from '../hooks/useStuckDetection';
-import { getItemSync, setItemSync } from '../utils/platformStorage';
+import { KV_DEVICE_KEYS, KV_USER_KEYS } from '../storage/storageKeys';
+import { getItemSync, removeItemSync, setItemSync } from '../utils/platformStorage';
 
 export type Dir = 'push' | 'pop' | 'fade';
 export type OpenFile = { file: FileAtt; sharedBy: string; channelId: string };
@@ -38,10 +39,12 @@ export function useUIState(sessionKey: string | null, cooldownScope: string) {
   const [toastMsg, setToastMsg] = useState<{ id: number; text: string } | null>(null);
   const [activeChatTab, setActiveChatTab] = useState<ChatCategoryTab>('ws26');
 
-  const [onboarded, setOnboarded] = useState(() => getItemSync('onboarded') === 'true');
+  const [onboarded, setOnboarded] = useState(
+    () => getItemSync(KV_DEVICE_KEYS.ONBOARDED) === 'true',
+  );
   const [obDone, setObDone] = useState<number[]>(() => {
     try {
-      const raw = getItemSync('obDone');
+      const raw = getItemSync(KV_DEVICE_KEYS.ONBOARDING_DONE);
       return raw ? (JSON.parse(raw) as number[]) : [];
     } catch {
       return [];
@@ -49,11 +52,11 @@ export function useUIState(sessionKey: string | null, cooldownScope: string) {
   });
 
   useEffect(() => {
-    setItemSync('onboarded', String(onboarded));
+    setItemSync(KV_DEVICE_KEYS.ONBOARDED, String(onboarded));
   }, [onboarded]);
 
   useEffect(() => {
-    setItemSync('obDone', JSON.stringify(obDone));
+    setItemSync(KV_DEVICE_KEYS.ONBOARDING_DONE, JSON.stringify(obDone));
   }, [obDone]);
 
   const markOb = useCallback(
@@ -73,7 +76,7 @@ export function useUIState(sessionKey: string | null, cooldownScope: string) {
 
   const [settings, setSettings] = useState<AppSettings>(() => {
     try {
-      const saved = getItemSync('hey_settings');
+      const saved = getItemSync(KV_DEVICE_KEYS.SETTINGS);
       if (saved) return { ...DEFAULT_SETTINGS, ...JSON.parse(saved) };
     } catch {
       // fallback
@@ -83,7 +86,7 @@ export function useUIState(sessionKey: string | null, cooldownScope: string) {
 
   useEffect(() => {
     try {
-      setItemSync('hey_settings', JSON.stringify(settings));
+      setItemSync(KV_DEVICE_KEYS.SETTINGS, JSON.stringify(settings));
     } catch {
       // ignore
     }
@@ -95,10 +98,10 @@ export function useUIState(sessionKey: string | null, cooldownScope: string) {
   );
   const [accordionMode, setAccordionMode] = useState<boolean>(false);
 
-  // Muted subrooms (persisted in platformStorage)
+  // Muted subrooms (persisted in Key-Value storage, cleared on logout)
   const [mutedChannelIds, setMutedChannelIds] = useState<string[]>(() => {
     try {
-      const raw = getItemSync('hey_muted_channels_v1');
+      const raw = getItemSync(KV_USER_KEYS.MUTED_CHANNELS);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) return parsed.map(String);
@@ -111,11 +114,21 @@ export function useUIState(sessionKey: string | null, cooldownScope: string) {
 
   useEffect(() => {
     try {
-      setItemSync('hey_muted_channels_v1', JSON.stringify(mutedChannelIds));
+      if (mutedChannelIds.length > 0) {
+        setItemSync(KV_USER_KEYS.MUTED_CHANNELS, JSON.stringify(mutedChannelIds));
+      } else {
+        removeItemSync(KV_USER_KEYS.MUTED_CHANNELS);
+      }
     } catch {
       // ignore
     }
   }, [mutedChannelIds]);
+
+  const resetUserUiStateOnLogout = useCallback(() => {
+    setMutedChannelIds([]);
+    removeItemSync(KV_USER_KEYS.MUTED_CHANNELS);
+    setPendingChatJump(null);
+  }, []);
 
   const isChannelMuted = useCallback(
     (channelId: string): boolean => mutedChannelIds.includes(channelId),
@@ -247,6 +260,7 @@ export function useUIState(sessionKey: string | null, cooldownScope: string) {
     mutedChannelIds,
     isChannelMuted,
     toggleMuteChannel,
+    resetUserUiStateOnLogout,
   };
 }
 

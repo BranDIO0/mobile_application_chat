@@ -14,6 +14,7 @@ import type { ChatRoom, UserProfile } from '../types';
 import type { UserRole } from './useAuth';
 import {
   buildStorageScopeKey,
+  hydrateMessageOverridesFromDb,
   loadCachedChatSnapshot,
   loadLastActiveChannelId,
   loadOutboxQueue,
@@ -151,13 +152,20 @@ export function useChat({
   const connection = useConnectionState(screen, toast);
   const mediaCache = useMediaCache(toast);
 
-  // Hydrate cached channels, modules, and outbox queue on startup / user switch
+  // Hydrate cached channels, modules, overrides, and outbox queue from local DB on startup / user switch
   useEffect(() => {
     if (!token) return;
     let cancelled = false;
-    Promise.all([loadCachedChatSnapshot(scopeKey), loadOutboxQueue(scopeKey)])
-      .then(([snapshot, storedQueue]) => {
+    Promise.all([
+      loadCachedChatSnapshot(scopeKey),
+      loadOutboxQueue(scopeKey),
+      hydrateMessageOverridesFromDb(scopeKey),
+    ])
+      .then(([snapshot, storedQueue, storedOverrides]) => {
         if (cancelled) return;
+        pinOverridesRef.current = storedOverrides.pins;
+        reactionOverridesRef.current = storedOverrides.reactions;
+        deletedOverridesRef.current = storedOverrides.deleted;
         setOutboxQueue(storedQueue);
         if (snapshot) {
           setChannels((prev) => {
@@ -210,7 +218,10 @@ export function useChat({
 
   useEffect(() => {
     if (!token || channels.length === 0) return;
-    void saveCachedChatSnapshot(scopeKey, channels, modules, invitations, profiles);
+    const timer = setTimeout(() => {
+      void saveCachedChatSnapshot(scopeKey, channels, modules, invitations, profiles);
+    }, 250);
+    return () => clearTimeout(timer);
   }, [token, scopeKey, channels, modules, invitations, profiles]);
 
   const resetServerStateForMode = useCallback(
@@ -410,6 +421,8 @@ export function useChat({
   });
 
   const wipeLocalCacheOnLogout = useCallback(async () => {
+    activeChannelIdRef.current = '0';
+    setActiveChannelIdState('0');
     messageActions.setDrafts({});
     setOutboxQueue([]);
     pinOverridesRef.current = {};
