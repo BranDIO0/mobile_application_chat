@@ -7,6 +7,7 @@ import {
   setServerModeStore,
   type ServerMode,
 } from '../api/mockServer';
+import { parseProgramFromUserId } from '../data/programs';
 import {
   resolveBaseRoleFromUserId,
   type UserRole,
@@ -79,6 +80,7 @@ export function useAuth() {
   } | null>(() => readStoredSimulatedRole(getItemSync('userId') ?? 'jaehit00'));
 
   const baseRole: UserRole = resolveBaseRoleFromUserId(userId);
+  const detectedProgram = parseProgramFromUserId(userId);
   const isAdminUser = baseRole === 'admin';
   const activeSimulatedRole =
     isAdminUser && simulatedRoleState?.userId === userId ? simulatedRoleState.role : null;
@@ -318,6 +320,7 @@ export function useAuth() {
     accessToken,
     setAccessToken,
     baseRole,
+    detectedProgram,
     isAdminUser,
     isSimulatingRole,
     userRole,

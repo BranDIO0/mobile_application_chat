@@ -1,25 +1,34 @@
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { FACULTIES, type FacultyId } from '../../data/faculties';
+import { FACULTIES, getFacultyById, type FacultyId } from '../../data/faculties';
+import type { ProgramInfo } from '../../data/programs';
 import { useTheme } from '../../theme/theme';
 import { FacultyIcon } from '../common/FacultyIcon';
 
-export type FacultyFilterValue = FacultyId | 'all';
+export type FacultyFilterValue = 'my-program' | 'all' | FacultyId;
 
 interface FacultyFilterBarProps {
   selected: FacultyFilterValue;
   counts: Record<FacultyFilterValue, number>;
+  detectedProgram?: ProgramInfo | null;
   onSelect: (value: FacultyFilterValue) => void;
 }
 
 /**
- * Horizontal scrollable faculty filter chip bar for the module catalog.
- * Displays an "Alle" chip followed by all 7 HS Esslingen faculties with their dedicated icons.
+ * Horizontal scrollable filter chip bar for the module catalog.
+ * When a student study program is detected, shows "Mein Studiengang (...)" first
+ * alongside "Alle Studiengänge anzeigen" and all 7 HS Esslingen faculty chips.
  */
-export function FacultyFilterBar({ selected, counts, onSelect }: FacultyFilterBarProps) {
+export function FacultyFilterBar({
+  selected,
+  counts,
+  detectedProgram,
+  onSelect,
+}: FacultyFilterBarProps) {
   const { colors, fs, highContrast } = useTheme();
 
   const renderChip = (
     id: FacultyFilterValue,
+    iconId: FacultyId | 'all',
     label: string,
     a11yLabel: string,
     accent: string,
@@ -45,7 +54,7 @@ export function FacultyFilterBar({ selected, counts, onSelect }: FacultyFilterBa
           },
         ]}
       >
-        <FacultyIcon facultyId={id} size={14} color={iconColor} strokeWidth={2.3} />
+        <FacultyIcon facultyId={iconId} size={14} color={iconColor} strokeWidth={2.3} />
         <Text
           numberOfLines={1}
           style={{
@@ -78,14 +87,31 @@ export function FacultyFilterBar({ selected, counts, onSelect }: FacultyFilterBa
     );
   };
 
+  const programFaculty = detectedProgram ? getFacultyById(detectedProgram.facultyId) : null;
+
   return (
     <ScrollView
       horizontal
       showsHorizontalScrollIndicator={false}
       contentContainerStyle={styles.row}
     >
-      {renderChip('all', 'Alle', 'Alle Fakultäten', colors.navy)}
-      {FACULTIES.map((fac) => renderChip(fac.id, fac.shortName, fac.name, fac.accent))}
+      {detectedProgram && programFaculty
+        ? renderChip(
+            'my-program',
+            detectedProgram.facultyId,
+            `Mein Studiengang (${detectedProgram.chipLabel})`,
+            `Mein Studiengang ${detectedProgram.chipLabel}`,
+            programFaculty.accent,
+          )
+        : null}
+      {renderChip(
+        'all',
+        'all',
+        detectedProgram ? 'Alle Studiengänge anzeigen' : 'Alle',
+        'Alle Studiengänge anzeigen',
+        colors.navy,
+      )}
+      {FACULTIES.map((fac) => renderChip(fac.id, fac.id, fac.shortName, fac.name, fac.accent))}
     </ScrollView>
   );
 }

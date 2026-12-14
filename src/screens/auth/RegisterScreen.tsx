@@ -13,6 +13,7 @@ import { SubHeader } from '../../components/Layout';
 import { AccessTokenInput } from '../../components/common/AccessTokenInput';
 import { ServerModeSelector } from '../../components/common/ServerModeSelector';
 import { useAuthContext, useUI } from '../../context/AppContext';
+import { parseProgramFromUserId } from '../../data/programs';
 import {
   getRoleDisplayLabel,
   isDozentUserId,
@@ -136,7 +137,13 @@ export function Register() {
             ) : (
               <Text style={{ color: colors.g500, fontSize: fs(11.5) }}>
                 {isValidUserId(id)
-                  ? `Erkannte Rolle: ${getRoleDisplayLabel(resolveBaseRoleFromUserId(id))}`
+                  ? (() => {
+                      const roleText = getRoleDisplayLabel(resolveBaseRoleFromUserId(id));
+                      const prog = parseProgramFromUserId(id);
+                      return prog
+                        ? `Erkannt: ${roleText} · ${prog.chipLabel}`
+                        : `Erkannte Rolle: ${roleText}`;
+                    })()
                   : 'Studierende: 6 Buchst. + 2 Ziffern (z. B. jaehit00) · Dozierende: 6 Buchst. (z. B. chkohl)'}
               </Text>
             )}

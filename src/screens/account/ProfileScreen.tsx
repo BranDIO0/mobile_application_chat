@@ -8,8 +8,15 @@ import { useTheme } from '../../theme/theme';
 import { LogoutButton } from './LogoutButton';
 
 export function Profile() {
-  const { displayName, setDisplayName, userId, mockMode, userRole, isSimulatingRole } =
-    useAuthContext();
+  const {
+    displayName,
+    setDisplayName,
+    userId,
+    mockMode,
+    userRole,
+    isSimulatingRole,
+    detectedProgram,
+  } = useAuthContext();
   const { modules, channels, openChannel, activeSemesterCode, activeSemesterLabel } =
     useServerState();
   const { navigate, toast } = useUI();
@@ -103,7 +110,9 @@ export function Profile() {
             </View>
             <View style={styles.profileChip}>
               <Text style={styles.profileChipText}>
-                {userRole === 'dozent' ? 'Hochschule Esslingen' : 'Informatik B.Sc.'}
+                {userRole === 'dozent'
+                  ? 'Hochschule Esslingen'
+                  : (detectedProgram?.profileLabel ?? 'Hochschule Esslingen')}
               </Text>
             </View>
             <View style={styles.profileChip}>
