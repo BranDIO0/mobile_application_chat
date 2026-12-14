@@ -1,0 +1,73 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+import ts from 'typescript';
+
+// Exercise the real picker handlers and preview callbacks, without a device or server.
+function setup({ platform = 'ios', canceled = false } = {}) {
+  const states = [], refs = [], effects = new Set(), sends = [], drafts = [], notices = [];
+  let si = 0, ri = 0, ei = 0;
+  const attachment = { name: 'Test.pdf', mimeType: 'application/pdf', sizeBytes: 8, base64DataUrl: 'data:application/pdf;base64,JVBERi0xLjQ=' };
+  const Preview = () => null;
+  const jsx = (type, props) => ({ type, props });
+  const dependencies = {
+    'react/jsx-runtime': { jsx, jsxs: jsx },
+    react: {
+      useState: initial => { const i = si++; if (!(i in states)) states[i] = initial; return [states[i], value => { states[i] = typeof value === 'function' ? value(states[i]) : value; }]; },
+      useRef: initial => { const i = ri++; return refs[i] ??= { current: initial }; },
+      useEffect: fn => { const i = ei++; if (!effects.has(i)) { effects.add(i); fn(); } },
+    },
+    'react-native': { Platform: { OS: platform }, StyleSheet: { create: x => x } },
+    'expo-document-picker': { getDocumentAsync: async () => ({ canceled, assets: [{ name: 'Test.pdf', mimeType: 'application/pdf', size: 8, uri: 'cache://Test.pdf' }] }) },
+    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ bottom: 0 }) },
+    'lucide-react-native': {}, '../../theme/theme': { useTheme: () => ({ colors: {}, fs: x => x }) },
+    '../../context/AppContext': {
+      useServerState: () => ({ getDraft: () => 'draft', setDraft: (...args) => drafts.push(args), attachFile: async (...args) => sends.push(args) }),
+      useUI: () => ({ toast: msg => notices.push(msg) }),
+    },
+    '../../utils/fileToBase64': { pickWebFile: async () => canceled ? null : {}, webFileToAttachment: async () => attachment, uriToBase64DataUrl: async () => attachment.base64DataUrl },
+    '../CameraModal': {}, './ReplyPreviewBar': {}, './AttachmentPreviewModal': { AttachmentPreviewModal: Preview },
+  };
+  const exports = {};
+  const source = readFileSync(new URL('../src/components/chat/InputBar.tsx', import.meta.url), 'utf8');
+  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText,
+    { exports, console, require: name => { assert.ok(name in dependencies, name); return dependencies[name]; } });
+  const render = () => { si = ri = ei = 0; return exports.InputBar({ channel: { id: 'room', name: 'Room' } }); };
+  const find = (tree, predicate) => {
+    if (!tree || typeof tree !== 'object') return undefined;
+    if (predicate(tree)) return tree;
+    const children = tree.props?.children;
+    for (const child of Array.isArray(children) ? children : [children]) { const match = find(child, predicate); if (match) return match; }
+  };
+  return { sends, drafts, notices, attachment, render,
+    choose: async () => { const tree = render(); find(tree, node => node.props?.accessibilityLabel === 'Datei anhängen').props.onPress(); await new Promise(resolve => setImmediate(resolve)); },
+    preview: () => find(render(), node => node.type === Preview),
+  };
+}
+for (const platform of ['ios', 'web']) {
+  test(`${platform}: selection waits for confirmation, then sends caption with the same PDF`, async () => {
+    const s = setup({ platform });
+    await s.choose();
+    assert.equal(s.sends.length, 0);
+    const preview = s.preview();
+    assert.equal(preview.props.initialCaption, 'draft');
+    await preview.props.onSend('caption');
+    assert.equal(s.sends.length, 1);
+    assert.equal(s.sends[0][0], 'room');
+    assert.equal(s.sends[0][1].base64DataUrl, s.attachment.base64DataUrl);
+    assert.equal(s.sends[0][2], 'caption');
+    assert.equal(s.preview(), undefined);
+  });
+}
+test('canceling preview never uploads or clears the draft', async () => {
+  const s = setup(); await s.choose();
+  s.preview().props.onClose();
+  assert.equal(s.preview(), undefined);
+  assert.equal(s.sends.length + s.drafts.length, 0);
+});
+test('canceling the system picker does not open preview or upload', async () => {
+  const s = setup({ canceled: true }); await s.choose();
+  assert.equal(s.preview(), undefined);
+  assert.equal(s.sends.length + s.notices.length, 0);
+});
