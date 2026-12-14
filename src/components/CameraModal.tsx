@@ -13,6 +13,7 @@ import {
   type SelectedAttachment,
 } from '../utils/fileToBase64';
 import { useTheme } from '../theme/theme';
+import { prepareCameraPhoto } from '../utils/prepareCameraPhoto';
 import { CameraPreview, type CapturedPhoto } from './camera/CameraPreview';
 
 export type { CapturedPhoto } from './camera/CameraPreview';
@@ -60,27 +61,22 @@ export function CameraModal({
     try {
       const pic = await cameraRef.current.takePictureAsync({
         quality: 0.55,
-        base64: true,
       });
       if (!pic?.uri) {
         throw new Error('Kein Foto aufgenommen.');
       }
-      const rawDataUrl = pic.base64
-        ? normalizeBase64DataUrl(pic.base64, 'image/jpeg')
-        : await uriToBase64DataUrl(pic.uri, 'image/jpeg');
-      const dataUrl = await uriToBase64DataUrl(rawDataUrl, 'image/jpeg');
-      const approxBytes = Math.round(((dataUrl.split(',')[1]?.length ?? 0) * 3) / 4);
+      const png = await prepareCameraPhoto(pic.uri, pic.width, pic.height);
       const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-      const fileName = `Foto_${stamp}.jpg`;
+      const fileName = `Foto_${stamp}.png`;
       setCaptured({
         attachment: {
           name: fileName,
-          mimeType: 'image/jpeg',
-          sizeBytes: approxBytes,
-          base64DataUrl: dataUrl,
+          mimeType: 'image/png',
+          sizeBytes: png.sizeBytes,
+          base64DataUrl: png.base64DataUrl,
         },
-        previewUri: pic.uri,
-        sizeLabel: formatFileSize(approxBytes),
+        previewUri: png.uri,
+        sizeLabel: formatFileSize(png.sizeBytes),
       });
     } catch {
       setErrorMsg('Foto konnte nicht aufgenommen werden. Du kannst alternativ die Galerie öffnen.');
