@@ -66,11 +66,11 @@ export function useAuth() {
   const [serverMode, setServerModeState] = useState<ServerMode>(() => getServerMode());
   const mockMode = serverMode === 'mock';
   const [accessToken, setAccessTokenState] = useState<string>(() => getAccessToken());
-  const [userId, setUserIdState] = useState(() => getItemSync('userId') ?? 'jaehit00');
+  const [userId, setUserIdState] = useState(() => getItemSync('userId') ?? '');
   const [simulatedRoleState, setSimulatedRoleState] = useState<{
     userId: string;
     role: UserRole;
-  } | null>(() => readStoredSimulatedRole(getItemSync('userId') ?? 'jaehit00'));
+  } | null>(() => readStoredSimulatedRole(getItemSync('userId') ?? ''));
 
   const baseRole: UserRole = resolveBaseRoleFromUserId(userId);
   const detectedProgram = parseProgramFromUserId(userId);
