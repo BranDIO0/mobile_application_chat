@@ -1,5 +1,13 @@
 import { useState } from 'react';
-import { Animated, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  Animated,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type TextStyle,
+} from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { Ban, Check, Ellipsis, Forward } from 'lucide-react-native';
 import type { FileAtt, Msg } from '../../data/catalog';
@@ -9,6 +17,12 @@ import { HighlightedText } from '../common/HighlightedText';
 import { MessageFileCard, MessageFooter, MessageMetaRow } from './MessageMetaAndFile';
 import { MessageReactionsRow } from './MessageReactionsRow';
 import { ReplyQuoteBox } from './ReplyQuoteBox';
+
+// Web-Umbruch für überlange Wörter/Links ohne Leerzeichen.
+const WEB_WORD_WRAP_STYLE: TextStyle | undefined =
+  Platform.OS === 'web'
+    ? ({ overflowWrap: 'anywhere', wordBreak: 'break-word' } as TextStyle)
+    : undefined;
 
 function triggerMenuHaptic() {
   if (Platform.OS !== 'web') {
@@ -295,17 +309,25 @@ export function MessageBubble({
                       onLongPress={handleLongPress}
                     />
                   ) : null}
-                  <View style={m.file?.kind === 'img' ? styles.imageCaption : undefined}>
+                  <View
+                    style={[
+                      styles.bubbleBody,
+                      m.file?.kind === 'img' && styles.imageCaption,
+                    ]}
+                  >
                   {m.text ? (
                     <HighlightedText
                       text={m.text}
                       query={searchQuery}
                       tone={self ? 'dark' : 'light'}
-                      style={{
-                        fontSize: fs(14),
-                        lineHeight: fs(20),
-                        color: self ? '#ffffff' : colors.g900,
-                      }}
+                      style={[
+                        {
+                          fontSize: fs(14),
+                          lineHeight: fs(20),
+                          color: self ? '#ffffff' : colors.g900,
+                        },
+                        WEB_WORD_WRAP_STYLE,
+                      ]}
                     />
                   ) : null}
                   {m.file?.kind !== 'audio' || m.text ? <MessageFooter message={m} channelId={channelId} onRetry={onRetry} dark={self} /> : null}
@@ -353,6 +375,7 @@ const styles = StyleSheet.create({
   },
   rowContent: {
     flex: 1,
+    minWidth: 0,
   },
   rowSelf: {
     alignItems: 'flex-end',
@@ -362,6 +385,7 @@ const styles = StyleSheet.create({
   },
   msgWrap: {
     maxWidth: '86%',
+    minWidth: 0,
     gap: 3,
   },
   msgSelf: {
@@ -375,6 +399,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     maxWidth: '100%',
+    minWidth: 0,
   },
   bubbleActionRowSelf: {
     justifyContent: 'flex-end',
@@ -382,6 +407,8 @@ const styles = StyleSheet.create({
   bubbleStack: {
     gap: 4,
     flexShrink: 1,
+    maxWidth: '100%',
+    minWidth: 0,
   },
   hoverActionBtn: {
     width: 30,
@@ -400,6 +427,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 13,
     paddingVertical: 9,
     borderRadius: 16,
+    maxWidth: '100%',
+    minWidth: 0,
+  },
+  bubbleBody: {
+    maxWidth: '100%',
+    minWidth: 0,
   },
   imageBubble: {
     minWidth: 0,
