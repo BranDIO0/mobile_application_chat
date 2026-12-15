@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { Keyboard, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
   CheckSquare,
@@ -15,6 +15,7 @@ import { useAuthContext, useServerState, useUI } from '../../context/AppContext'
 import { useTheme } from '../../theme/theme';
 import { copyTextToClipboard } from '../../utils/clipboard';
 import { getCopyableMessageText } from '../../utils/messageFormatting';
+import { formatTodayDateKey, resolveMessageDateLabel } from '../../utils/room/messageParser';
 import { EmojiQuickBar } from './EmojiQuickBar';
 import { MessageBubble } from './MessageBubble';
 import { MessageContextMenu, type MessageMenuAction } from './MessageContextMenu';
@@ -60,7 +61,22 @@ export function ChatArea({
   const msgPositionsRef = useRef<Record<string, number>>({});
   const pendingScrollTargetRef = useRef<string | null>(null);
   const [menuTarget, setMenuTarget] = useState<{ channelId: string; msgId: string } | null>(null);
+  const [todayKey, setTodayKey] = useState(() => formatTodayDateKey());
   const isTyping = typing === channel.id;
+
+  // Bei Tageswechsel um 00:00 Uhr Labels (Heute/Gestern) automatisch aktualisieren.
+  useEffect(() => {
+    const now = new Date();
+    const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 1);
+    const delayMs = Math.max(1000, nextMidnight.getTime() - now.getTime());
+    const timer = setTimeout(() => setTodayKey(formatTodayDateKey()), delayMs);
+    return () => clearTimeout(timer);
+  }, [todayKey]);
+
+  const todayDate = useMemo(() => {
+    const [y, mo, d] = todayKey.split('-').map(Number);
+    return new Date(y!, mo! - 1, d!);
+  }, [todayKey]);
 
   const activeMenuMsgId = menuTarget?.channelId === channel.id ? menuTarget.msgId : null;
 
@@ -267,37 +283,52 @@ export function ChatArea({
             </Text>
           </View>
         ) : (
-          <View style={styles.dateDividerRow}>
-            <View style={[styles.dateLine, { backgroundColor: colors.chatLine }]} />
-            <Text style={{ fontSize: fs(11), fontWeight: '600', color: colors.chatMuted }}>
-              {dateLabel}
-            </Text>
-            <View style={[styles.dateLine, { backgroundColor: colors.chatLine }]} />
-          </View>
+          (() => {
+            let lastDividerKey: string | null = null;
+            return channel.messages.map((m, idx) => {
+              const resolvedLabel = resolveMessageDateLabel(m, todayDate);
+              const dividerLabel = resolvedLabel ?? (idx === 0 ? dateLabel : undefined);
+              const dividerKey = m.dateKey ?? dividerLabel;
+              const showDivider = Boolean(dividerLabel && dividerKey && dividerKey !== lastDividerKey);
+              if (showDivider && dividerKey) {
+                lastDividerKey = dividerKey;
+              }
+              return (
+                <Fragment key={m.id}>
+                  {/* Datums-Trenner pro Kalendertag (00:00–24:00); Fragment erhält Scroll-Y-Koordinaten. */}
+                  {showDivider && (
+                    <View style={styles.dateDividerRow}>
+                      <View style={[styles.dateLine, { backgroundColor: colors.chatLine }]} />
+                      <Text style={{ fontSize: fs(11), fontWeight: '600', color: colors.chatMuted }}>
+                        {dividerLabel}
+                      </Text>
+                      <View style={[styles.dateLine, { backgroundColor: colors.chatLine }]} />
+                    </View>
+                  )}
+                  <MessageBubble
+                    message={m}
+                    channelId={channel.id}
+                    currentUserId={userId}
+                    archived={channel.archived}
+                    isHighlighted={highlightedMsgId === m.id}
+                    isMenuTarget={!isSelecting && activeMenuMsgId === m.id}
+                    isSelecting={isSelecting}
+                    isSelected={Boolean(selectedIds?.has(m.id))}
+                    searchQuery={searchQuery}
+                    onLayoutY={handleLayoutY}
+                    onOpenMenu={handleOpenMenu}
+                    onToggleSelect={onToggleSelect}
+                    onReply={onReplyMessage}
+                    onToggleReaction={handleToggleReaction}
+                    onJumpToMessage={onJumpToMessage}
+                    onOpenFile={openFile}
+                    onRetry={retryMessage}
+                  />
+                </Fragment>
+              );
+            });
+          })()
         )}
-
-        {channel.messages.map((m) => (
-          <MessageBubble
-            key={m.id}
-            message={m}
-            channelId={channel.id}
-            currentUserId={userId}
-            archived={channel.archived}
-            isHighlighted={highlightedMsgId === m.id}
-            isMenuTarget={!isSelecting && activeMenuMsgId === m.id}
-            isSelecting={isSelecting}
-            isSelected={Boolean(selectedIds?.has(m.id))}
-            searchQuery={searchQuery}
-            onLayoutY={handleLayoutY}
-            onOpenMenu={handleOpenMenu}
-            onToggleSelect={onToggleSelect}
-            onReply={onReplyMessage}
-            onToggleReaction={handleToggleReaction}
-            onJumpToMessage={onJumpToMessage}
-            onOpenFile={openFile}
-            onRetry={retryMessage}
-          />
-        ))}
 
         {isTyping && (
           <View style={styles.typingWrap}>
