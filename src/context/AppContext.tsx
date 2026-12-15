@@ -107,7 +107,10 @@ function useAppState() {
   }, [auth.token, auth.isSessionReady, auth.remember, ui]);
 
   const login = async (id: string, password: string, keep: boolean): Promise<string | null> => {
-    const cleanId = (id.trim() || auth.userId || 'jaehit00').toLowerCase();
+    const cleanId = id.trim().toLowerCase();
+    if (!cleanId) {
+      return 'Bitte Hochschulkürzel eingeben.';
+    }
     const cleanPw = password;
     if (!cleanPw) {
       return 'Bitte Passwort eingeben.';
