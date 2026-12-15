@@ -24,6 +24,7 @@ import {
   type DeletedOverridesMap,
 } from '../../utils/messageExtrasStorage';
 import { enqueueOfflineCommand } from '../../utils/offlineCommandQueue';
+import { formatTodayDateKey } from '../../utils/roomParser';
 import {
   buildDeleteCommand,
   buildForwardPrefix,
@@ -102,6 +103,8 @@ export function useMessageForwardDelete({
           senderId: userId,
           dozent: isDozentMsg,
           time: timeLabel,
+          dateKey: formatTodayDateKey(),
+          dateLabel: 'Heute',
           text: displayText,
           file: prepared.file,
           forwarded: true,

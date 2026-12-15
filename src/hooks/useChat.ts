@@ -37,6 +37,7 @@ import {
   saveSemesterConfig,
   type SemesterConfig,
 } from '../utils/semesterConfig';
+import { formatMessageDateLabel, formatTodayDateKey } from '../utils/roomParser';
 import {
   MOCK_ARCHIVED_INVITATIONS,
   MOCK_INITIAL_NOTIFS,
@@ -177,18 +178,23 @@ export function useChat({
               const existingTempIds = new Set(ch.messages.map((m) => m.clientTempId ?? m.id));
               const missingMsgs: Msg[] = roomQueued
                 .filter((q) => !existingTempIds.has(q.tempId))
-                .map((q) => ({
-                  id: q.tempId,
-                  clientTempId: q.tempId,
-                  from: 'self',
-                  senderId: userId,
-                  time: q.timeLabel,
-                  text: q.text,
-                  file: q.file,
-                  replyTo: q.replyTo,
-                  deliveryStatus: 'queued' as const,
-                  rawPayload: q.payload,
-                }));
+                .map((q) => {
+                  const dateKey = formatTodayDateKey(new Date(q.createdAt));
+                  return {
+                    id: q.tempId,
+                    clientTempId: q.tempId,
+                    from: 'self',
+                    senderId: userId,
+                    time: q.timeLabel,
+                    dateKey,
+                    dateLabel: formatMessageDateLabel(dateKey),
+                    text: q.text,
+                    file: q.file,
+                    replyTo: q.replyTo,
+                    deliveryStatus: 'queued' as const,
+                    rawPayload: q.payload,
+                  };
+                });
               return missingMsgs.length > 0
                 ? { ...ch, messages: [...ch.messages, ...missingMsgs] }
                 : ch;

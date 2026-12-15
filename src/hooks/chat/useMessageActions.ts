@@ -21,6 +21,7 @@ import {
 import type { UserRole } from '../useAuth';
 import type { SelectedAttachment } from '../../utils/fileToBase64';
 import { encodeWaveform } from '../../utils/voiceFormatting';
+import { formatTodayDateKey } from '../../utils/roomParser';
 import {
   loadOutboxQueue,
   loadStoredDrafts,
@@ -257,6 +258,8 @@ export function useMessageActions({
       senderId: userId,
       dozent: isDozentMsg,
       time: timeLabel,
+      dateKey: formatTodayDateKey(),
+      dateLabel: 'Heute',
       text: cleanText,
       replyTo,
       important,
@@ -413,6 +416,8 @@ export function useMessageActions({
         senderId: userId,
         dozent: isDozentMsg,
         time: timeLabel,
+        dateKey: formatTodayDateKey(),
+        dateLabel: 'Heute',
         text: cleanCaption,
         file: optimisticFile,
         deliveryStatus: initialStatus,

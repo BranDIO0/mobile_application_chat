@@ -10,7 +10,13 @@ import {
 import { DEFAULT_FACULTY_ID } from '../data/faculties';
 import type { ChatInvite, ChatRoom } from '../types';
 import { getActiveSemesterCode } from './semesterConfig';
-import { parseChatInvite as parseInviteCore, parseChatMessage } from './room/messageParser';
+import {
+  formatMessageDateLabel,
+  formatTodayDateKey,
+  parseChatInvite as parseInviteCore,
+  parseChatMessage,
+  resolveMessageDateLabel,
+} from './room/messageParser';
 import {
   CUSTOM_REGEX,
   MAX_CHATNAME_LENGTH,
@@ -31,8 +37,11 @@ export {
   buildPinToggleCommand,
   buildSubgroupRoomName,
   formatFileSize,
+  formatMessageDateLabel,
+  formatTodayDateKey,
   parseChatMessage,
   parsePinToggleCommand,
+  resolveMessageDateLabel,
   sanitizeServerToken,
 };
 
