@@ -1,18 +1,27 @@
 const MAX_PHOTO_DIMENSION = 1280;
+const REAL_PNG_DATA_URL_RE = /^data:image\/png;base64,iVBORw0KGgo/i;
 
 /**
  * Re-encodes photos as real PNG bytes for postmessage.photo, preserving transparency.
- * Small images keep their dimensions; decode/export failures must stop the upload
+ * Small images keep their dimensions; already-valid PNGs within the size limit pass
+ * through unchanged so exact pixels/transparency stay intact (and browser canvas
+ * anti-fingerprinting cannot alter them). Decode/export failures must stop the upload
  * rather than silently sending an incompatible original image.
  */
 export function prepareWebPhotoDataUrl(dataUrl: string): Promise<string> {
   return new Promise((resolve, reject) => {
+    const trimmed = dataUrl.trim();
     const image = new window.Image();
     image.onload = () => {
       try {
         const { naturalWidth: width, naturalHeight: height } = image;
         if (!width || !height) throw new Error('Bild hat keine gültigen Abmessungen');
         const scale = Math.min(1, MAX_PHOTO_DIMENSION / Math.max(width, height));
+        // Echte PNGs im Größenlimit direkt behalten, damit Transparenz und Pixel nicht über Canvas verändert werden.
+        if (scale === 1 && REAL_PNG_DATA_URL_RE.test(trimmed)) {
+          resolve(trimmed);
+          return;
+        }
         const canvas = document.createElement('canvas');
         canvas.width = Math.max(1, Math.round(width * scale));
         canvas.height = Math.max(1, Math.round(height * scale));
