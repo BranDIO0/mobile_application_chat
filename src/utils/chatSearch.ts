@@ -1,4 +1,5 @@
 import type { Channel, Module, Msg } from '../data/catalog';
+import { resolveMessageDateLabel } from './room/messageParser';
 
 export interface TextSegment {
   text: string;
@@ -158,7 +159,8 @@ export function searchGlobalChatsAndMessages(
       if (!content || !content.toLowerCase().includes(needle)) continue;
 
       const senderLabel = msg.from === 'self' ? 'Du' : msg.from;
-      const dateTimeLabel = msg.dateLabel ? `${msg.dateLabel}, ${msg.time}` : msg.time;
+      const resolvedDateLabel = resolveMessageDateLabel(msg);
+      const dateTimeLabel = resolvedDateLabel ? `${resolvedDateLabel}, ${msg.time}` : msg.time;
       messageHits.push({
         channel: ch,
         channelTitle,

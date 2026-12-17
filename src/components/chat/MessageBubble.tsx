@@ -1,5 +1,13 @@
 import { useState } from 'react';
-import { Animated, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  Animated,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type TextStyle,
+} from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { Ban, Check, Ellipsis, Forward } from 'lucide-react-native';
 import type { FileAtt, Msg } from '../../data/catalog';
@@ -9,6 +17,12 @@ import { HighlightedText } from '../common/HighlightedText';
 import { MessageFileCard, MessageFooter, MessageMetaRow } from './MessageMetaAndFile';
 import { MessageReactionsRow } from './MessageReactionsRow';
 import { ReplyQuoteBox } from './ReplyQuoteBox';
+
+// Web-Umbruch für überlange Wörter/Links ohne Leerzeichen.
+const WEB_WORD_WRAP_STYLE: TextStyle | undefined =
+  Platform.OS === 'web'
+    ? ({ overflowWrap: 'anywhere', wordBreak: 'break-word' } as TextStyle)
+    : undefined;
 
 function triggerMenuHaptic() {
   if (Platform.OS !== 'web') {
@@ -70,6 +84,7 @@ export function MessageBubble({
 }: MessageBubbleProps) {
   const { colors, fs, highContrast, reducedMotion } = useTheme();
   const [hovered, setHovered] = useState(false);
+  const [imageWidth, setImageWidth] = useState(270);
 
   const self = m.from === 'self';
   const isDeleted = Boolean(m.deleted);
@@ -163,7 +178,7 @@ export function MessageBubble({
     ? 'rgba(0, 18, 32, 0.14)'
     : 'rgba(0, 43, 73, 0.09)';
 
-  const hasBubbleContent = Boolean(m.text || m.replyTo);
+  const hasBubbleContent = Boolean(m.text || m.replyTo || m.file);
 
   return (
     <Pressable
@@ -216,6 +231,8 @@ export function MessageBubble({
                 <View
                   style={[
                     styles.msgBubble,
+                    m.file && styles.attachmentBubble,
+                    m.file?.kind === 'img' && [styles.imageBubble, { width: imageWidth }],
                     self
                       ? {
                           backgroundColor:
@@ -240,7 +257,7 @@ export function MessageBubble({
                   ]}
                 >
                   {m.forwarded ? (
-                    <View style={styles.forwardedRow}>
+                    <View style={[styles.forwardedRow, m.file?.kind === 'img' && styles.imageHeader]}>
                       <Forward
                         size={12}
                         color={self ? 'rgba(255, 255, 255, 0.78)' : colors.chatMuted}
@@ -258,6 +275,7 @@ export function MessageBubble({
                     </View>
                   ) : null}
                   {m.replyTo ? (
+                    <View style={m.file?.kind === 'img' ? styles.imageHeader : undefined}>
                     <ReplyQuoteBox
                       replyTo={m.replyTo}
                       isSelfBubble={self}
@@ -266,42 +284,55 @@ export function MessageBubble({
                         onJumpToMessage ? () => onJumpToMessage(m.replyTo!.msgId) : undefined
                       }
                     />
+                    </View>
                   ) : null}
+                  {m.file ? (
+                    <MessageFileCard
+                      file={m.file}
+                      footer={m.file.kind === 'audio' && !m.text ? <MessageFooter message={m} channelId={channelId} onRetry={onRetry} dark={self} inline /> : undefined}
+                      channelId={channelId}
+                      selecting={isSelecting}
+                      onImageWidthChange={setImageWidth}
+                      embedded
+                      isSelf={self}
+                      isHighlighted={isHighlighted}
+                      isMenuTarget={isMenuTarget}
+                      searchQuery={searchQuery}
+                      onPress={() => {
+                        if (isSelecting) {
+                          onToggleSelect?.(m.id);
+                          return;
+                        }
+                        if (m.file!.kind === 'audio') return;
+                        onOpenFile(m.file!, self ? 'dir' : m.from, channelId);
+                      }}
+                      onLongPress={handleLongPress}
+                    />
+                  ) : null}
+                  <View
+                    style={[
+                      styles.bubbleBody,
+                      m.file?.kind === 'img' && styles.imageCaption,
+                    ]}
+                  >
                   {m.text ? (
                     <HighlightedText
                       text={m.text}
                       query={searchQuery}
                       tone={self ? 'dark' : 'light'}
-                      style={{
-                        fontSize: fs(14),
-                        lineHeight: fs(20),
-                        color: self ? '#ffffff' : colors.g900,
-                      }}
+                      style={[
+                        {
+                          fontSize: fs(14),
+                          lineHeight: fs(20),
+                          color: self ? '#ffffff' : colors.g900,
+                        },
+                        WEB_WORD_WRAP_STYLE,
+                      ]}
                     />
                   ) : null}
-                  {!m.file && (
-                    <MessageFooter message={m} channelId={channelId} onRetry={onRetry} dark={self} />
-                  )}
+                  {m.file?.kind !== 'audio' || m.text ? <MessageFooter message={m} channelId={channelId} onRetry={onRetry} dark={self} /> : null}
+                  </View>
                 </View>
-              ) : null}
-
-              {m.file ? (
-                <MessageFileCard
-                  file={m.file}
-                  footer={<MessageFooter message={m} channelId={channelId} onRetry={onRetry} />}
-                  isSelf={self}
-                  isHighlighted={isHighlighted}
-                  isMenuTarget={isMenuTarget}
-                  searchQuery={searchQuery}
-                  onPress={() => {
-                    if (isSelecting) {
-                      onToggleSelect?.(m.id);
-                      return;
-                    }
-                    onOpenFile(m.file!, self ? 'dir' : m.from, channelId);
-                  }}
-                  onLongPress={handleLongPress}
-                />
               ) : null}
             </Pressable>
 
@@ -344,6 +375,7 @@ const styles = StyleSheet.create({
   },
   rowContent: {
     flex: 1,
+    minWidth: 0,
   },
   rowSelf: {
     alignItems: 'flex-end',
@@ -353,6 +385,7 @@ const styles = StyleSheet.create({
   },
   msgWrap: {
     maxWidth: '86%',
+    minWidth: 0,
     gap: 3,
   },
   msgSelf: {
@@ -366,6 +399,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     maxWidth: '100%',
+    minWidth: 0,
   },
   bubbleActionRowSelf: {
     justifyContent: 'flex-end',
@@ -373,6 +407,8 @@ const styles = StyleSheet.create({
   bubbleStack: {
     gap: 4,
     flexShrink: 1,
+    maxWidth: '100%',
+    minWidth: 0,
   },
   hoverActionBtn: {
     width: 30,
@@ -391,6 +427,27 @@ const styles = StyleSheet.create({
     paddingHorizontal: 13,
     paddingVertical: 9,
     borderRadius: 16,
+    maxWidth: '100%',
+    minWidth: 0,
+  },
+  bubbleBody: {
+    maxWidth: '100%',
+    minWidth: 0,
+  },
+  imageBubble: {
+    minWidth: 0,
+    maxWidth: '100%',
+    paddingHorizontal: 0,
+    paddingVertical: 0,
+    gap: 0,
+    overflow: 'hidden',
+  },
+  imageHeader: { paddingHorizontal: 12, paddingTop: 8, paddingBottom: 4 },
+  imageCaption: { paddingHorizontal: 12, paddingTop: 8, paddingBottom: 8 },
+  attachmentBubble: {
+    minWidth: 200,
+    maxWidth: 296,
+    gap: 6,
   },
   forwardedRow: {
     flexDirection: 'row',

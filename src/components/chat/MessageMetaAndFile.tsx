@@ -1,9 +1,11 @@
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { FileText, Image as ImageIcon, Pin } from 'lucide-react-native';
+import { FileText, Pin } from 'lucide-react-native';
 import type { FileAtt, Msg } from '../../data/catalog';
 import { useTheme } from '../../theme/theme';
 import { HighlightedText } from '../common/HighlightedText';
+import { ChatAudioAttachment } from './ChatAudioAttachment';
+import { ChatImageAttachment } from './ChatImageAttachment';
 import { MessageStatusBadge } from './MessageStatusBadge';
 
 interface MessageMetaRowProps {
@@ -64,14 +66,15 @@ interface MessageFooterProps {
   channelId: string;
   onRetry: (channelId: string, msgId: string) => void;
   dark?: boolean;
+  inline?: boolean;
 }
 
 /** Time and delivery state share a dedicated bottom row without overlapping content. */
-export function MessageFooter({ message, channelId, onRetry, dark = false }: MessageFooterProps) {
+export function MessageFooter({ message, channelId, onRetry, dark = false, inline = false }: MessageFooterProps) {
   const { colors, fs } = useTheme();
   const color = dark ? '#dbeaf5' : colors.chatMuted;
   return (
-    <View style={styles.messageFooter}>
+    <View style={[styles.messageFooter, inline && { marginTop: 0, flexShrink: 0 }]}>
       <Text style={{ fontSize: fs(10.5), color }}>{message.time}</Text>
       <MessageStatusBadge msg={message} channelId={channelId} onRetry={onRetry} dark={dark} />
     </View>
@@ -80,6 +83,10 @@ export function MessageFooter({ message, channelId, onRetry, dark = false }: Mes
 
 interface MessageFileCardProps {
   footer?: ReactNode;
+  embedded?: boolean;
+  channelId: string;
+  selecting?: boolean;
+  onImageWidthChange?: (width: number) => void;
   file: FileAtt;
   isSelf: boolean;
   isHighlighted: boolean;
@@ -90,11 +97,15 @@ interface MessageFileCardProps {
 }
 
 /**
- * File / image attachment card rendered below or instead of a text bubble.
+ * Attachment action, optionally embedded in the same bubble as its caption.
  */
 export function MessageFileCard({
   file,
   footer,
+  embedded = false,
+  channelId,
+  selecting,
+  onImageWidthChange,
   isSelf,
   isHighlighted,
   isMenuTarget,
@@ -104,37 +115,42 @@ export function MessageFileCard({
 }: MessageFileCardProps) {
   const { colors, fs } = useTheme();
 
+  const dark = embedded && isSelf;
+  if (file.kind === 'img') {
+    return <ChatImageAttachment file={file} channelId={channelId} dark={dark} selecting={selecting} onWidthChange={onImageWidthChange} onPress={onPress} onLongPress={onLongPress} />;
+  }
+  if (file.kind === 'audio') {
+    return <ChatAudioAttachment file={file} channelId={channelId} dark={dark} selecting={selecting} onPress={onPress} onLongPress={onLongPress} footer={footer} />;
+  }
   return (
     <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${file.name} öffnen`}
       onPress={onPress}
       onLongPress={onLongPress}
       delayLongPress={400}
       style={[
-        styles.msgFileCard,
-        {
+        embedded ? styles.embeddedFile : styles.msgFileCard,
+        !embedded && {
           backgroundColor: colors.surface,
           borderColor: isHighlighted ? colors.red : isMenuTarget ? colors.navy : colors.chatLine,
         },
       ]}
     >
       <View style={styles.fileContentRow}>
-        <View style={[styles.msgFileIcon, { backgroundColor: colors.chatBg }]}>
-          {file.kind === 'img' ? (
-            <ImageIcon size={18} color={colors.navy} />
-          ) : (
-            <FileText size={18} color={colors.navy} />
-          )}
+        <View style={[styles.msgFileIcon, { backgroundColor: dark ? 'rgba(255,255,255,0.12)' : colors.chatBg }]}>
+          <FileText size={18} color={dark ? '#ffffff' : colors.navy} />
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
           <HighlightedText
             text={file.name}
             query={searchQuery}
+            tone={dark ? 'dark' : 'light'}
             numberOfLines={1}
-            style={{ fontSize: fs(13), fontWeight: '600', color: colors.g900 }}
+            style={{ fontSize: fs(13), fontWeight: '600', color: dark ? '#ffffff' : colors.g900 }}
           />
-          <Text style={{ fontSize: fs(11), color: colors.g500 }}>
+          <Text style={{ fontSize: fs(11), color: dark ? '#dbeaf5' : colors.chatMuted }}>
             {file.size}
-            {file.kind === 'img' && !isSelf ? ' · Tippen zum Öffnen' : ''}
           </Text>
         </View>
       </View>
@@ -177,6 +193,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
+  },
+  embeddedFile: {
+    alignSelf: 'stretch',
+    paddingVertical: 4,
+    minHeight: 44,
   },
   msgFileCard: {
     padding: 10,

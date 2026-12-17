@@ -23,7 +23,9 @@ export type ScreenId =
 export type FileAtt = {
   name: string;
   size: string;
-  kind: 'pdf' | 'img';
+  kind: 'pdf' | 'img' | 'audio';
+  durationSec?: number;
+  waveform?: number[];
   url?: string;
   photoid?: string;
   fileid?: string;
@@ -44,6 +46,7 @@ export type Msg = {
   senderId?: string;
   dozent?: boolean;
   time: string;
+  dateKey?: string;
   dateLabel?: string;
   text?: string;
   file?: FileAtt;

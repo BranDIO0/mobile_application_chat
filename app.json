@@ -16,17 +16,20 @@
       "supportsTablet": true,
       "infoPlist": {
         "NSCameraUsageDescription": "HEy! Chat benötigt Zugriff auf die Kamera, um Fotos direkt im Chat aufzunehmen und zu teilen.",
-        "NSPhotoLibraryUsageDescription": "HEy! Chat benötigt Zugriff auf deine Fotos, um Bilder im Chat zu teilen."
+        "NSPhotoLibraryUsageDescription": "HEy! Chat benötigt Zugriff auf deine Fotos, um Bilder im Chat zu teilen.",
+        "NSMicrophoneUsageDescription": "HEy! Chat benötigt Zugriff auf das Mikrofon, um Sprachnachrichten aufzunehmen."
       }
     },
     "android": {
+      "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
         "foregroundImage": "./assets/hey-logo.png",
         "backgroundColor": "#002b49"
       },
       "permissions": [
         "android.permission.CAMERA",
-        "android.permission.READ_EXTERNAL_STORAGE"
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.RECORD_AUDIO"
       ]
     },
     "web": {
@@ -51,7 +54,15 @@
         {
           "savePhotosPermission": "HEy! Chat benötigt Zugriff, um heruntergeladene Chat-Fotos in deiner Galerie zu speichern."
         }
-      ]
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "HEy! Chat benötigt Zugriff auf das Mikrofon, um Sprachnachrichten aufzunehmen."
+        }
+      ],
+      "expo-secure-store",
+      "expo-sqlite"
     ]
   }
 }

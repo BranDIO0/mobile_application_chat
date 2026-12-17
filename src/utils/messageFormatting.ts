@@ -8,6 +8,7 @@ export function getCopyableMessageText(msg: Msg): string {
   if (msg.deleted) return '';
   const cleanText = msg.text?.trim();
   if (cleanText) return cleanText;
+  if (msg.file?.kind === 'audio') return '🎤 Sprachnachricht';
   if (msg.file?.name) return msg.file.name;
   return '';
 }

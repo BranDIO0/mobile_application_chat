@@ -1,6 +1,11 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View, type TextStyle } from 'react-native';
 import type { ReplyReference } from '../../data/catalog';
 import { useTheme } from '../../theme/theme';
+
+const WEB_WORD_WRAP_STYLE: TextStyle | undefined =
+  Platform.OS === 'web'
+    ? ({ overflowWrap: 'anywhere', wordBreak: 'break-word' } as TextStyle)
+    : undefined;
 
 interface ReplyQuoteBoxProps {
   replyTo: ReplyReference;
@@ -49,7 +54,10 @@ export function ReplyQuoteBox({
         <Text numberOfLines={1} style={{ fontSize: fs(11.5), fontWeight: '700', color: senderColor }}>
           {replyTo.sender}
         </Text>
-        <Text numberOfLines={2} style={{ fontSize: fs(12), color: snippetColor, lineHeight: fs(16) }}>
+        <Text
+          numberOfLines={2}
+          style={[{ fontSize: fs(12), color: snippetColor, lineHeight: fs(16) }, WEB_WORD_WRAP_STYLE]}
+        >
           {replyTo.snippet}
         </Text>
       </View>
@@ -67,6 +75,7 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     marginBottom: 5,
     minWidth: 140,
+    maxWidth: '100%',
   },
   bar: {
     width: 3,

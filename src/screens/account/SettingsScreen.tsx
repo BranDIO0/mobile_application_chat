@@ -247,8 +247,8 @@ export function Settings() {
               Kontextsensitive Hilfe
             </Text>
             <Text style={{ fontSize: fs(11), color: colors.g600 }}>
-              Hilfe bei wiederholtem Tippen oder häufigem Bildschirmwechsel anbieten.
-              Nach dem Schließen bleibt der Hinweis 10 Minuten ausgeblendet.
+              Hilfe bei wiederholtem Tippen oder ständigem Hin- und Herwechseln anbieten.
+              Nach dem Schließen bleibt der Hinweis bis zum nächsten App-Start oder Login ausgeblendet.
             </Text>
           </View>
           <Switch

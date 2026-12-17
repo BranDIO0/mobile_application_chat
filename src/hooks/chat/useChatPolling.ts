@@ -78,6 +78,7 @@ export function useChatPolling({
   reloadRooms,
 }: UseChatPollingParams) {
   const pollMessagesNow = useRef<() => Promise<void>>(async () => {});
+  const backfilledDateKeyRoomsRef = useRef<Set<number>>(new Set());
   const isChatScreenOpen = screen === 'chat';
   // Aktuelle Raumliste für den Hintergrund-Abgleich (Issue #65), ohne den Poll-Loop neu zu starten
   const channelsRef = useRef<Channel[]>(channels);
@@ -88,6 +89,11 @@ export function useChatPolling({
   // Keep highestIdByRoomRef synchronized with any already loaded room messages
   useEffect(() => {
     for (const c of channels) {
+      // Ältere Cache-Einträge ohne dateKey einmalig ab ID 0 nachladen.
+      const hasMissingDateKey = c.messages.some((m) => !m.clientTempId && !m.dateKey);
+      if (hasMissingDateKey && !backfilledDateKeyRoomsRef.current.has(c.chatid)) {
+        continue;
+      }
       const highest = getHighestServerMessageId(c.messages);
       const prev = highestIdByRoomRef.current.get(c.chatid) ?? 0;
       if (highest > prev) {
@@ -130,6 +136,9 @@ export function useChatPolling({
       const fromId = highestIdByRoomRef.current.get(chatId) ?? 0;
       const res = await chatApi.getMessages(token, chatId, fromId);
       if (cancelled) return;
+      if (fromId === 0) {
+        backfilledDateKeyRoomsRef.current.add(chatId);
+      }
       const rawMsgs = res.messages ?? [];
       if (rawMsgs.length > 0) {
         const newestServerId = Math.max(fromId, ...rawMsgs.map((m) => Number(m.id)));
