@@ -1,43 +1,29 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import type { ScreenId } from '../data/catalog';
 import { createStuckTracker } from '../utils/stuckTracker';
-import { getItemSync, setItemSync } from '../utils/platformStorage';
+
+type StuckTracker = ReturnType<typeof createStuckTracker>;
 
 const AUTH_SCREENS: ScreenId[] = ['splash', 'login', 'register', 'onboarding'];
+/** Screens that show one specific room; different rooms count as different places. */
+const ROOM_SCREENS: ScreenId[] = ['chat', 'archive'];
 
 /**
- * Connects the session-local heuristic to committed navigation state.
- * sessionKey changes on account, token, or server changes; null disables tracking.
- * Persist only the cooldown deadline per account/server, never the session token.
+ * Owns the session-local heuristic. sessionKey changes on account, token, or server
+ * changes and starts a fresh session (which also brings back a dismissed prompt);
+ * null disables tracking. Nothing is persisted, so an app restart is a new session too.
  */
-export function useStuckDetection(
-  sessionKey: string | null, screen: ScreenId, tabId: string,
-  enabled: boolean, cooldownScope: string,
-) {
+export function useStuckDetection(sessionKey: string | null, enabled: boolean) {
   const [stuckTracker] = useState(() => createStuckTracker());
   const stuckSignal = useSyncExternalStore(stuckTracker.subscribe, stuckTracker.getSnapshot);
 
-  const cooldownKey = `hey_help_cooldown_v1:${cooldownScope}`;
-  // Reset before recording a new session's baseline; reloads keep its saved cooldown.
-  useEffect(() => {
-    stuckTracker.reset();
-    if (sessionKey) stuckTracker.restoreCooldown(Number(getItemSync(cooldownKey)));
-  }, [sessionKey, cooldownKey, stuckTracker]);
+  useEffect(() => { stuckTracker.reset(); }, [sessionKey, stuckTracker]);
   useEffect(() => { stuckTracker.setEnabled(enabled); }, [enabled, stuckTracker]);
 
-  /** Close, swipe, and choosing help/feedback all consume the current prompt once. */
+  /** Close, swipe, and choosing help/feedback all consume the current prompt. */
   const dismissStuckPrompt = useCallback(() => {
-    if (!sessionKey) return;
-    const until = stuckTracker.dismiss();
-    setItemSync(cooldownKey, String(until));
-  }, [sessionKey, cooldownKey, stuckTracker]);
-  useEffect(() => {
-    stuckTracker.visit(
-      sessionKey && !AUTH_SCREENS.includes(screen) ? screen : null,
-      // Chat categories count as navigation only while Chats is actually visible.
-      screen === 'chats' ? tabId : undefined,
-    );
-  }, [sessionKey, screen, tabId, stuckTracker]);
+    stuckTracker.dismiss();
+  }, [stuckTracker]);
 
   // Development-only verification for AC1; no production telemetry is sent.
   useEffect(() => {
@@ -45,4 +31,26 @@ export function useStuckDetection(
   }, [stuckSignal]);
 
   return { stuckTracker, stuckSignal, dismissStuckPrompt };
+}
+
+/**
+ * Feeds committed navigation into the tracker. Called from AppProvider (after
+ * `useStuckDetection`, so a session reset runs before the new baseline is recorded)
+ * because the active room ID lives in server state.
+ */
+export function useStuckNavigationTracking(
+  stuckTracker: StuckTracker,
+  sessionKey: string | null,
+  screen: ScreenId,
+  chatTabId: string,
+  activeRoomId: string,
+) {
+  useEffect(() => {
+    stuckTracker.visit(
+      sessionKey && !AUTH_SCREENS.includes(screen) ? screen : null,
+      // Chat categories count as navigation only while Chats is actually visible.
+      screen === 'chats' ? chatTabId : undefined,
+      ROOM_SCREENS.includes(screen) ? activeRoomId : undefined,
+    );
+  }, [stuckTracker, sessionKey, screen, chatTabId, activeRoomId]);
 }

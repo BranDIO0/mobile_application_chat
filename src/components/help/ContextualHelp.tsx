@@ -14,7 +14,7 @@ const AUTH_SCREENS = ['splash', 'login', 'register', 'onboarding'];
 
 /**
  * Session-local AC2 prompt, mounted above the screen shell rather than per-screen.
- * Consuming a prompt starts the tracker cooldown for close, swipe, help, or feedback.
+ * Consuming a prompt (close, swipe, help, or feedback) hides it for the rest of the session.
  * The shell keys this component by auth session so drafts never cross accounts.
  */
 export function ContextualHelp() {
