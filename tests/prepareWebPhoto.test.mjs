@@ -48,6 +48,20 @@ test('small photos are not enlarged and are still exported as PNG', async (t) =>
   assert.deepEqual([canvas.width, canvas.height], [100, 80]);
 });
 
+test('already-valid PNG within 1280px passes through without canvas re-encoding', async (t) => {
+  const { calls } = browser(t, { width: 1000, height: 1000, output: 'data:image/png;base64,ALTERED' });
+  assert.equal(await prepareWebPhotoDataUrl(png), png);
+  assert.equal(calls.draw, undefined);
+  assert.equal(calls.mime, undefined);
+});
+
+test('oversized PNG still resizes via canvas', async (t) => {
+  const { calls, canvas } = browser(t, { width: 2560, height: 1280 });
+  await prepareWebPhotoDataUrl(png);
+  assert.equal(calls.mime, 'image/png');
+  assert.deepEqual([canvas.width, canvas.height], [1280, 640]);
+});
+
 for (const options of [{ decodeFails: true }, { contextMissing: true }, { width: 0 }, { output: 'data:,' }]) {
   test(`invalid photo/export rejects instead of uploading the original: ${JSON.stringify(options)}`, async (t) => {
     browser(t, options);
