@@ -106,7 +106,11 @@ export function mergeRoomMessages(
     }
 
     const prevMsg = confirmedById.get(serverMsg.id);
-    if (!prevMsg) {
+    if (
+      !prevMsg ||
+      prevMsg.dateKey !== serverMsg.dateKey ||
+      prevMsg.dateLabel !== serverMsg.dateLabel
+    ) {
       changed = true;
     }
     const effectiveImportant =

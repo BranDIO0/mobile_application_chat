@@ -44,14 +44,17 @@ export function MessageContextMenu({
 
   return (
     <Modal visible={Boolean(message)} transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable
-        style={[styles.backdrop, isWeb ? styles.backdropWeb : styles.backdropMobile]}
-        onPress={onClose}
-        accessibilityRole="button"
-        accessibilityLabel="Aktionsmenü schließen"
-      >
+      <View style={[styles.backdrop, isWeb ? styles.backdropWeb : styles.backdropMobile]}>
+        {/* Tap-to-close layer sits behind the sheet instead of wrapping it: on web,
+            role="button" renders a <button>, and the sheet's own buttons must not be nested in it. */}
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={onClose}
+          accessibilityRole="button"
+          accessibilityLabel="Aktionsmenü schließen"
+        />
         {message && (
-          <Pressable
+          <View
             style={[
               styles.sheet,
               isWeb
@@ -59,7 +62,6 @@ export function MessageContextMenu({
                 : [styles.sheetMobile, { paddingBottom: Math.max(insets.bottom, 18) }],
               { backgroundColor: colors.surface },
             ]}
-            onPress={(e) => e.stopPropagation()}
           >
             {!isWeb && <View style={[styles.handle, { backgroundColor: colors.g300 }]} />}
 
@@ -153,9 +155,9 @@ export function MessageContextMenu({
                 </Text>
               </Pressable>
             )}
-          </Pressable>
+          </View>
         )}
-      </Pressable>
+      </View>
     </Modal>
   );
 }

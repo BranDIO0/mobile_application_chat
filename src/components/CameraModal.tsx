@@ -6,13 +6,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Camera, CameraOff, ImagePlus, SwitchCamera, X } from 'lucide-react-native';
 import { formatFileSize } from '../utils/roomParser';
 import {
-  normalizeBase64DataUrl,
   pickWebFile,
-  uriToBase64DataUrl,
   webFileToAttachment,
   type SelectedAttachment,
 } from '../utils/fileToBase64';
 import { useTheme } from '../theme/theme';
+import { prepareCameraPhoto } from '../utils/prepareCameraPhoto';
 import { CameraPreview, type CapturedPhoto } from './camera/CameraPreview';
 
 export type { CapturedPhoto } from './camera/CameraPreview';
@@ -60,27 +59,22 @@ export function CameraModal({
     try {
       const pic = await cameraRef.current.takePictureAsync({
         quality: 0.55,
-        base64: true,
       });
       if (!pic?.uri) {
         throw new Error('Kein Foto aufgenommen.');
       }
-      const rawDataUrl = pic.base64
-        ? normalizeBase64DataUrl(pic.base64, 'image/jpeg')
-        : await uriToBase64DataUrl(pic.uri, 'image/jpeg');
-      const dataUrl = await uriToBase64DataUrl(rawDataUrl, 'image/jpeg');
-      const approxBytes = Math.round(((dataUrl.split(',')[1]?.length ?? 0) * 3) / 4);
+      const png = await prepareCameraPhoto(pic.uri, pic.width, pic.height);
       const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-      const fileName = `Foto_${stamp}.jpg`;
+      const fileName = `Foto_${stamp}.png`;
       setCaptured({
         attachment: {
           name: fileName,
-          mimeType: 'image/jpeg',
-          sizeBytes: approxBytes,
-          base64DataUrl: dataUrl,
+          mimeType: 'image/png',
+          sizeBytes: png.sizeBytes,
+          base64DataUrl: png.base64DataUrl,
         },
-        previewUri: pic.uri,
-        sizeLabel: formatFileSize(approxBytes),
+        previewUri: png.uri,
+        sizeLabel: formatFileSize(png.sizeBytes),
       });
     } catch {
       setErrorMsg('Foto konnte nicht aufgenommen werden. Du kannst alternativ die Galerie öffnen.');
@@ -106,27 +100,23 @@ export function CameraModal({
 
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
-        quality: 0.6,
-        base64: true,
+        quality: 1,
       });
       if (result.canceled || !result.assets?.[0]) return;
       const asset = result.assets[0];
-      const mime = asset.mimeType || 'image/jpeg';
-      const dataUrl = asset.base64
-        ? normalizeBase64DataUrl(asset.base64, mime)
-        : await uriToBase64DataUrl(asset.uri, mime);
-      const sizeBytes =
-        Math.round(((dataUrl.split(',')[1]?.length ?? 0) * 3) / 4) || asset.fileSize || 0;
-      const fileName = asset.fileName || `Bild_${Date.now()}.jpg`;
+      const preserveTransparency = asset.mimeType === 'image/png' || /\.png$/i.test(asset.fileName ?? '');
+      const png = await prepareCameraPhoto(asset.uri, asset.width, asset.height, preserveTransparency);
+      const originalName = asset.fileName || `Bild_${Date.now()}`;
+      const fileName = `${originalName.replace(/\.[^.]+$/, '')}.png`;
       setCaptured({
         attachment: {
           name: fileName,
-          mimeType: mime,
-          sizeBytes,
-          base64DataUrl: dataUrl,
+          mimeType: 'image/png',
+          sizeBytes: png.sizeBytes,
+          base64DataUrl: png.base64DataUrl,
         },
-        previewUri: asset.uri,
-        sizeLabel: formatFileSize(sizeBytes),
+        previewUri: png.uri,
+        sizeLabel: formatFileSize(png.sizeBytes),
       });
     } catch {
       setErrorMsg('Galerie konnte nicht geöffnet werden.');
@@ -170,15 +160,6 @@ export function CameraModal({
                 Für {channelName}
               </Text>
             </View>
-            {!captured && hasPermission && (
-              <Pressable
-                onPress={() => setFacing((f) => (f === 'back' ? 'front' : 'back'))}
-                style={styles.headerBtn}
-                accessibilityLabel="Kamera wechseln"
-              >
-                <SwitchCamera size={21} color="#ffffff" />
-              </Pressable>
-            )}
           </View>
 
           {captured ? (
@@ -239,7 +220,12 @@ export function CameraModal({
               </View>
 
               <View style={styles.captureControls}>
-                <Pressable onPress={() => void handlePickFromGallery()} style={styles.sideCtrlBtn}>
+                <Pressable
+                  onPress={() => void handlePickFromGallery()}
+                  style={styles.sideCtrlBtn}
+                  accessibilityLabel="Foto aus Galerie wählen"
+                  accessibilityRole="button"
+                >
                   <ImagePlus size={22} color="#ffffff" />
                   <Text style={styles.sideCtrlText}>Galerie</Text>
                 </Pressable>
@@ -258,6 +244,8 @@ export function CameraModal({
 
                 <Pressable
                   disabled={!hasPermission}
+                  accessibilityLabel="Kamera wechseln"
+                  accessibilityRole="button"
                   onPress={() => setFacing((f) => (f === 'back' ? 'front' : 'back'))}
                   style={[styles.sideCtrlBtn, { opacity: hasPermission ? 1 : 0.45 }]}
                 >

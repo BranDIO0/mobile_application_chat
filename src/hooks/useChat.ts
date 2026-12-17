@@ -14,6 +14,7 @@ import type { ChatRoom, UserProfile } from '../types';
 import type { UserRole } from './useAuth';
 import {
   buildStorageScopeKey,
+  hydrateMessageOverridesFromDb,
   loadCachedChatSnapshot,
   loadLastActiveChannelId,
   loadOutboxQueue,
@@ -36,6 +37,7 @@ import {
   saveSemesterConfig,
   type SemesterConfig,
 } from '../utils/semesterConfig';
+import { formatMessageDateLabel, formatTodayDateKey } from '../utils/roomParser';
 import {
   MOCK_ARCHIVED_INVITATIONS,
   MOCK_INITIAL_NOTIFS,
@@ -151,13 +153,20 @@ export function useChat({
   const connection = useConnectionState(screen, toast);
   const mediaCache = useMediaCache(toast);
 
-  // Hydrate cached channels, modules, and outbox queue on startup / user switch
+  // Hydrate cached channels, modules, overrides, and outbox queue from local DB on startup / user switch
   useEffect(() => {
     if (!token) return;
     let cancelled = false;
-    Promise.all([loadCachedChatSnapshot(scopeKey), loadOutboxQueue(scopeKey)])
-      .then(([snapshot, storedQueue]) => {
+    Promise.all([
+      loadCachedChatSnapshot(scopeKey),
+      loadOutboxQueue(scopeKey),
+      hydrateMessageOverridesFromDb(scopeKey),
+    ])
+      .then(([snapshot, storedQueue, storedOverrides]) => {
         if (cancelled) return;
+        pinOverridesRef.current = storedOverrides.pins;
+        reactionOverridesRef.current = storedOverrides.reactions;
+        deletedOverridesRef.current = storedOverrides.deleted;
         setOutboxQueue(storedQueue);
         if (snapshot) {
           setChannels((prev) => {
@@ -169,18 +178,23 @@ export function useChat({
               const existingTempIds = new Set(ch.messages.map((m) => m.clientTempId ?? m.id));
               const missingMsgs: Msg[] = roomQueued
                 .filter((q) => !existingTempIds.has(q.tempId))
-                .map((q) => ({
-                  id: q.tempId,
-                  clientTempId: q.tempId,
-                  from: 'self',
-                  senderId: userId,
-                  time: q.timeLabel,
-                  text: q.text,
-                  file: q.file,
-                  replyTo: q.replyTo,
-                  deliveryStatus: 'queued' as const,
-                  rawPayload: q.payload,
-                }));
+                .map((q) => {
+                  const dateKey = formatTodayDateKey(new Date(q.createdAt));
+                  return {
+                    id: q.tempId,
+                    clientTempId: q.tempId,
+                    from: 'self',
+                    senderId: userId,
+                    time: q.timeLabel,
+                    dateKey,
+                    dateLabel: formatMessageDateLabel(dateKey),
+                    text: q.text,
+                    file: q.file,
+                    replyTo: q.replyTo,
+                    deliveryStatus: 'queued' as const,
+                    rawPayload: q.payload,
+                  };
+                });
               return missingMsgs.length > 0
                 ? { ...ch, messages: [...ch.messages, ...missingMsgs] }
                 : ch;
@@ -210,7 +224,10 @@ export function useChat({
 
   useEffect(() => {
     if (!token || channels.length === 0) return;
-    void saveCachedChatSnapshot(scopeKey, channels, modules, invitations, profiles);
+    const timer = setTimeout(() => {
+      void saveCachedChatSnapshot(scopeKey, channels, modules, invitations, profiles);
+    }, 250);
+    return () => clearTimeout(timer);
   }, [token, scopeKey, channels, modules, invitations, profiles]);
 
   const resetServerStateForMode = useCallback(
@@ -410,6 +427,8 @@ export function useChat({
   });
 
   const wipeLocalCacheOnLogout = useCallback(async () => {
+    activeChannelIdRef.current = '0';
+    setActiveChannelIdState('0');
     messageActions.setDrafts({});
     setOutboxQueue([]);
     pinOverridesRef.current = {};

@@ -20,6 +20,8 @@ import {
 } from '../../data/catalog';
 import type { UserRole } from '../useAuth';
 import type { SelectedAttachment } from '../../utils/fileToBase64';
+import { encodeWaveform } from '../../utils/voiceFormatting';
+import { formatTodayDateKey } from '../../utils/roomParser';
 import {
   loadOutboxQueue,
   loadStoredDrafts,
@@ -79,19 +81,37 @@ export function useMessageActions({
   toast,
   onActionComplete,
 }: UseMessageActionsParams) {
-  const [drafts, setDrafts] = useState<Record<string, string>>(() => loadStoredDrafts());
+  const [draftState, setDraftState] = useState<{
+    scopeKey: string;
+    map: Record<string, string>;
+  }>(() => ({ scopeKey, map: loadStoredDrafts(scopeKey) }));
+
+  const drafts =
+    draftState.scopeKey === scopeKey ? draftState.map : loadStoredDrafts(scopeKey);
+
+  const setDrafts = useCallback(
+    (next: Record<string, string>) => {
+      setDraftState({ scopeKey, map: next });
+    },
+    [scopeKey],
+  );
+
   const [flushingOutbox, setFlushingOutbox] = useState<boolean>(false);
   const flushingOutboxRef = useRef<boolean>(false);
 
-  const setDraft = useCallback((channelId: string, text: string) => {
-    setDrafts((prev) => {
-      const next = { ...prev };
-      if (text) next[channelId] = text;
-      else delete next[channelId];
-      saveStoredDrafts(next);
-      return next;
-    });
-  }, []);
+  const setDraft = useCallback(
+    (channelId: string, text: string) => {
+      setDraftState((prev) => {
+        const base = prev.scopeKey === scopeKey ? prev.map : loadStoredDrafts(scopeKey);
+        const next = { ...base };
+        if (text) next[channelId] = text;
+        else delete next[channelId];
+        saveStoredDrafts(next, scopeKey);
+        return { scopeKey, map: next };
+      });
+    },
+    [scopeKey],
+  );
 
   const getDraft = useCallback((channelId: string) => drafts[channelId] ?? '', [drafts]);
 
@@ -238,6 +258,8 @@ export function useMessageActions({
       senderId: userId,
       dozent: isDozentMsg,
       time: timeLabel,
+      dateKey: formatTodayDateKey(),
+      dateLabel: 'Heute',
       text: cleanText,
       replyTo,
       important,
@@ -339,19 +361,38 @@ export function useMessageActions({
     let fileBase64: string | undefined;
     let optimisticFile: FileAtt;
 
+    let sentKind: FileAtt['kind'] = 'pdf';
     try {
       if (selectedFile) {
         const base64 = selectedFile.base64DataUrl;
         const isImg = selectedFile.mimeType.startsWith('image/');
+        const isAudio = selectedFile.mimeType.startsWith('audio/');
+        sentKind = isImg ? 'img' : isAudio ? 'audio' : 'pdf';
         const sizeLabel = formatFileSize(selectedFile.sizeBytes);
-        const header = `[ATTACHMENT::${selectedFile.name}::${sizeLabel}::${isImg ? 'img' : 'pdf'}]`;
+        const durationSec =
+          sentKind === 'audio' && selectedFile.durationSec != null && Number.isFinite(selectedFile.durationSec)
+            ? Math.max(0, Math.round(selectedFile.durationSec))
+            : undefined;
+        const waveform =
+          sentKind === 'audio' && selectedFile.waveform && selectedFile.waveform.length >= 8
+            ? selectedFile.waveform
+            : undefined;
+        const waveformTag = waveform ? encodeWaveform(waveform) : undefined;
+        const header =
+          sentKind === 'audio' && durationSec != null
+            ? waveformTag
+              ? `[ATTACHMENT::${selectedFile.name}::${sizeLabel}::audio::${durationSec}::${waveformTag}]`
+              : `[ATTACHMENT::${selectedFile.name}::${sizeLabel}::audio::${durationSec}]`
+            : `[ATTACHMENT::${selectedFile.name}::${sizeLabel}::${sentKind}]`;
         metaText = cleanCaption ? `${header} ${cleanCaption}` : header;
         photoBase64 = isImg ? base64 : undefined;
         fileBase64 = !isImg ? base64 : undefined;
         optimisticFile = {
           name: selectedFile.name,
           size: sizeLabel,
-          kind: isImg ? 'img' : 'pdf',
+          kind: sentKind,
+          ...(durationSec != null ? { durationSec } : {}),
+          ...(waveform ? { waveform } : {}),
           url: base64,
         };
         await cacheMediaOnDemand(optimisticFile, target.id, base64);
@@ -375,6 +416,8 @@ export function useMessageActions({
         senderId: userId,
         dozent: isDozentMsg,
         time: timeLabel,
+        dateKey: formatTodayDateKey(),
+        dateLabel: 'Heute',
         text: cleanCaption,
         file: optimisticFile,
         deliveryStatus: initialStatus,
@@ -407,7 +450,7 @@ export function useMessageActions({
       onActionComplete();
       updateOptimisticStatus(target.id, tempId, 'sent');
       await pollMessagesNow.current();
-      toast('Datei hochgeladen');
+      toast(sentKind === 'audio' ? 'Sprachnachricht gesendet' : 'Datei hochgeladen');
     } catch (e) {
       if (isNetworkOrOfflineError(e) && metaText) {
         updateOptimisticStatus(target.id, tempId, 'queued');

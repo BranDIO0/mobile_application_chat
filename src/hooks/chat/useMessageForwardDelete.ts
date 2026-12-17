@@ -4,6 +4,7 @@ import {
   type MutableRefObject,
   type SetStateAction,
 } from 'react';
+import { prepareForwardMessage } from '../../utils/prepareForwardMessage';
 import { chatApi } from '../../api/chatApi';
 import { formatError } from '../../api/client';
 import {
@@ -23,6 +24,7 @@ import {
   type DeletedOverridesMap,
 } from '../../utils/messageExtrasStorage';
 import { enqueueOfflineCommand } from '../../utils/offlineCommandQueue';
+import { formatTodayDateKey } from '../../utils/roomParser';
 import {
   buildDeleteCommand,
   buildForwardPrefix,
@@ -75,13 +77,21 @@ export function useMessageForwardDelete({
       let forwardedCount = 0;
 
       for (const src of forwardable) {
-        const displayText = src.text?.trim() || `📎 ${src.file!.name}`;
-        const bodyWithFwd = `${buildForwardPrefix()} ${displayText}`;
+        let prepared;
+        try {
+          prepared = await prepareForwardMessage(src, activeChannel.id, token, isOffline);
+        } catch (err) {
+          toast(formatError(err));
+          continue;
+        }
+        const displayText = prepared.caption;
+        const bodyWithFwd = `${buildForwardPrefix()} ${prepared.text}`;
         const serverText =
           userRole === 'dozent' && !/^\[Dozent\]/i.test(bodyWithFwd)
             ? `[Dozent] ${bodyWithFwd}`
             : bodyWithFwd;
 
+        const payload = { text: serverText, photo: prepared.photo, file: prepared.document };
         const tempId = `temp-fwd-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         const timeLabel = formatNowTime();
         const initialStatus: MsgDeliveryStatus = isOffline ? 'queued' : 'sending';
@@ -93,10 +103,13 @@ export function useMessageForwardDelete({
           senderId: userId,
           dozent: isDozentMsg,
           time: timeLabel,
+          dateKey: formatTodayDateKey(),
+          dateLabel: 'Heute',
           text: displayText,
+          file: prepared.file,
           forwarded: true,
           deliveryStatus: initialStatus,
-          rawPayload: { text: serverText },
+          rawPayload: payload,
         };
 
         setChannels((prev) =>
@@ -113,7 +126,8 @@ export function useMessageForwardDelete({
           createdAt: Date.now(),
           timeLabel,
           text: displayText,
-          payload: { text: serverText },
+          file: prepared.file,
+          payload,
         };
 
         if (isOffline) {
@@ -124,7 +138,7 @@ export function useMessageForwardDelete({
         }
 
         try {
-          await chatApi.postMessage(token, { chatid: target.chatid, text: serverText });
+          await chatApi.postMessage(token, { chatid: target.chatid, ...payload });
           setChannels((prev) =>
             prev.map((c) =>
               c.id === target.id

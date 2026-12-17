@@ -1,5 +1,5 @@
 import { useCallback, useState, type ReactNode } from 'react';
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import {
   EllipsisVertical,
   FolderOpen,
@@ -169,7 +169,11 @@ export function ChatView() {
   );
 
   return (
-    <View style={[styles.flex1, { backgroundColor: colors.chatBg }]}>
+    <KeyboardAvoidingView
+      style={[styles.flex1, { backgroundColor: colors.chatBg }]}
+      behavior={Platform.OS === 'web' ? undefined : 'padding'}
+      keyboardVerticalOffset={0}
+    >
       <SubHeader
         tone="chat"
         title={ch.name}
@@ -393,7 +397,7 @@ export function ChatView() {
         }}
         onClose={() => setDeleteTargets(null)}
       />
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 

@@ -12,6 +12,19 @@ import {
   triggerWebBlobDownload,
 } from './fileToBase64';
 
+let tempDirCounter = 0;
+
+/** Creates a unique temp subfolder so downloaded/shared files keep their original filename. */
+export async function createTempMediaPath(safeName: string): Promise<string> {
+  const rawBase = FileSystem.cacheDirectory ?? FileSystem.documentDirectory ?? '';
+  const baseDir = rawBase && !rawBase.endsWith('/') ? `${rawBase}/` : rawBase;
+  tempDirCounter += 1;
+  // Zeitstempel als Unterordner nutzen, damit der Dateiname unverändert bleibt.
+  const folder = `${baseDir}media_${Date.now()}_${tempDirCounter}/`;
+  await FileSystem.makeDirectoryAsync(folder, { intermediates: true });
+  return `${folder}${safeName}`;
+}
+
 export function buildMediaAuthHeaders(serverMode: string): Record<string, string> {
   const headers: Record<string, string> = {};
   if (serverMode === 'live') {
@@ -53,8 +66,7 @@ export async function fetchMediaOnDemand(params: {
   }
 
   const safeName = ensureSafeFileName(fileName, isImg ? 'image/jpeg' : 'application/pdf', isImg);
-  const baseDir = FileSystem.cacheDirectory ?? FileSystem.documentDirectory ?? '';
-  const dest = `${baseDir}dl_${Date.now()}_${safeName}`;
+  const dest = await createTempMediaPath(safeName);
   const dl = await FileSystem.downloadAsync(serverMediaUrl, dest, { headers });
   if (dl.status < 200 || dl.status >= 300) {
     await FileSystem.deleteAsync(dl.uri, { idempotent: true }).catch(() => {});
@@ -89,11 +101,15 @@ export async function ensureNativeBinaryFile(params: {
   const { localFileUri, sourceUrl, mime, safeName, serverMode } = params;
   if (localFileUri) {
     const info = await FileSystem.getInfoAsync(localFileUri);
-    if (info.exists) return localFileUri;
+    if (info.exists) {
+      if (localFileUri.endsWith(`/${safeName}`)) return localFileUri;
+      const targetPath = await createTempMediaPath(safeName);
+      await FileSystem.copyAsync({ from: localFileUri, to: targetPath });
+      return targetPath;
+    }
   }
 
-  const baseDir = FileSystem.cacheDirectory ?? FileSystem.documentDirectory ?? '';
-  const targetPath = `${baseDir}${Date.now()}_${safeName}`;
+  const targetPath = await createTempMediaPath(safeName);
 
   if (sourceUrl.startsWith('data:')) {
     const b64 = (sourceUrl.split(',')[1] ?? '').replace(/\s+/g, '');
