@@ -45,6 +45,7 @@ import {
   type Member,
   type PollingMode,
 } from './chat/chatHelpers';
+import { useUnreadCounts } from './chat/useUnreadCounts';
 import { useChatPolling } from './chat/useChatPolling';
 import { useConnectionState } from './chat/useConnectionState';
 import { useInviteActions } from './chat/useInviteActions';
@@ -301,6 +302,15 @@ export function useChat({
       messages: [],
     };
 
+  // Issue #65: Ungelesen-Zähler pro Chat (wie bei WhatsApp)
+  const { unreadCounts } = useUnreadCounts({
+    scopeKey,
+    channels,
+    activeChannelId: activeChannel.id,
+    screen,
+    isForeground: connection.isForeground,
+  });
+
   const polling = useChatPolling({
     token,
     isSessionReady,
@@ -471,6 +481,7 @@ export function useChat({
     attachFile: messageActions.attachFile,
     retryMessage: messageActions.retryMessage,
     outboxQueue,
+    unreadCounts,
     flushingOutbox: messageActions.flushingOutbox,
     flushOutboxQueue: messageActions.flushOutboxQueue,
     ...mediaCache,
