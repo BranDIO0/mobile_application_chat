@@ -58,6 +58,7 @@ export function ChatView() {
     pollingMode,
     nextRetryDelayMs,
     activeSemesterCode,
+    firstUnreadMsgId,
   } = useServerState();
   const { colors, fs } = useTheme();
   const mod = moduleOf(ch);
@@ -244,6 +245,7 @@ export function ChatView() {
       <PinnedMessagesBar channel={ch} onJumpToMessage={handleJumpToMessage} />
       <ChatArea
         channel={ch}
+        firstUnreadMsgId={firstUnreadMsgId}
         highlightedMsgId={effectiveHighlightMsgId}
         jumpNonce={effectiveJumpNonce}
         searchQuery={inChatSearch.activeHighlightQuery}
