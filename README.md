@@ -84,13 +84,13 @@ Nach dem Prinzip **„Klein anfangen, bei Bedarf wachsen“** ist der gesamte Ap
   - **Freie Gruppe:** `CUSTOM_<Name>`
 - **Effekt:** Jeder Client rekonstruiert daraus deterministisch die vollständige Modul-Baumstruktur, das zugehörige Semester und den Archivstatus – ganz ohne eigene Datenbank.
 
-### 2.4 Sequenzielles, adaptives Polling, Exponential Backoff & Offline-Outbox ([useChat.ts](src/hooks/useChat.ts))
+### 2.4 Sequenzielles, adaptives Polling, Exponential Backoff & Offline-Outbox ([ADR-004](docs/ADR_004/ADR-004-offline-konzept.md), [useChat.ts](src/hooks/useChat.ts))
 - **Kein Request-Overlap:** Statt `setInterval` plant `useChat` den nächsten Poll erst im `finally`-Block per `setTimeout`, nachdem der vorherige Request abgeschlossen ist.
 - **Inkrementelles `fromid`:** Es wird immer die höchste bestätigte Server-Nachrichten-ID (`getHighestServerMessageId`) mitgesendet, sodass nur wirklich neue Nachrichten übertragen werden.
 - **Adaptive Intervalle & `AppState`:** `2,5 s` im offenen Chat, `10 s` in der Raumliste; sobald die App in den Hintergrund wechselt (`React Native AppState !== 'active'`) oder offline ist, pausiert das Polling akkuschonend.
 - **Resilienz & Zustellstatus:** Bei Verbindungsfehlern greift **Exponential Backoff** (bis `30 s`) inkl. `<ConnectionBanner />`. Offline verfasste Nachrichten landen in der lokalen **Outbox-Warteschleife** (`queued`) und werden bei Rückkehr der Verbindung automatisch in FIFO-Reihenfolge nachgesendet (`queued` → `sending` → `sent` → `synced` bzw. `failed` mit 1-Tap-Retry).
 
-### 2.5 Plattformübergreifender Storage & Medien-Cache-Hygiene ([platformStorage.ts](src/utils/platformStorage.ts), [chatStorage.ts](src/utils/chatStorage.ts))
+### 2.5 Plattformübergreifender Storage & Medien-Cache-Hygiene ([ADR-003](docs/ADR_003/ADR-003.md), [STORAGE_ARCHITECTURE.md](docs/STORAGE_ARCHITECTURE.md))
 - **Hydratisierter Key-Value-Adapter:** Beim App-Start hydratisiert `hydratePlatformStorage()` alle Schlüssel aus `@react-native-async-storage/async-storage` in einen synchronen In-Memory-Cache, sodass Einstellungen, Entwürfe (`[Entwurf]`) und Session-Daten verzögerungsfrei auf iOS, Android und Web verfügbar sind.
 - **On-Demand-Medien & LRU/TTL-Bereinigung:** Anhänge (`photoid`/`fileid`) werden erst beim Öffnen über `getphoto`/`getfile` geladen und nativ in `expo-file-system` (`cacheDirectory`) abgelegt. Eine automatische Bereinigung begrenzt den Medien-Cache auf **max. 25 Dateien / 15 MB (LRU)** und entfernt Einträge älter als **14 Tage (TTL)**.
 - **Datenschutz beim Logout:** `wipeLocalCacheOnLogout()` löscht alle lokal zwischengespeicherten Chatverläufe, Outbox-Einträge, Entwürfe und gecachten Medien vollständig vom Gerät.
@@ -118,11 +118,16 @@ Nach dem Prinzip **„Klein anfangen, bei Bedarf wachsen“** ist der gesamte Ap
 ├── docs/
 │   ├── TECHNICAL_DOCUMENTATION.md               # Gesamte technische Architektur & API-Abläufe
 │   ├── PERMISSIONS_AND_ROLES.md                 # Technische Dokumentation der Rollen & Rechteverteilung
+│   ├── STORAGE_ARCHITECTURE.md                  # Bestandsaufnahme & Zuordnung aller lokalen Speicherarten
 │   ├── ADR_001/
 │   │   └── ADR-001.md                           # Architecture Decision Record 001 (React Native / Expo)
-│   └── ADR_002/
-│       ├── ADR-002.md                           # ADR 002 v1 (Initial State Management & Polling)
-│       └── ADR-002-v2-state-management-concept.md # ADR 002 v2 (Unified 3-Tier State Concept)
+│   ├── ADR_002/
+│   │   ├── ADR-002.md                           # ADR 002 v1 (Initial State Management & Polling)
+│   │   └── ADR-002-v2-state-management-concept.md # ADR 002 v2 (Unified 3-Tier State Concept)
+│   ├── ADR_003/
+│   │   └── ADR-003.md                           # ADR 003 (Lokale Speicher-Architektur & Logout-Datenschutz)
+│   └── ADR_004/
+│       └── ADR-004-offline-konzept.md           # ADR 004 (Offline-Konzept, Outbox, Backoff & Deduplizierung)
 ├── src/
 │   ├── api/
 │   │   ├── mock/           # Mock-Seed-Daten (mockSeed.ts) & In-Memory-Store (mockStore.ts)
@@ -173,16 +178,58 @@ Nach dem Prinzip **„Klein anfangen, bei Bedarf wachsen“** ist der gesamte Ap
 Im Projekt verfolgen wir einen strikten, nachvollziehbaren Issue- und Commit-Workflow:
 
 - **Für jeden Commit existiert ein zugehöriges GitHub-Issue (1 Commit = 1 Issue / 1 abgrenzbares Arbeitspaket):**
-  - Jede neue Funktion, jedes UX-Refactoring und jeder Bugfix wird als eigenes GitHub-Issue mit klaren Akzeptanzkriterien erfasst und in einem atomaren, in sich geschlossenen Commit nach *Conventional Commits* (`feat(...)`, `fix(...)`, `refactor(...)`, `docs(...)`) umgesetzt.
+  - Jede neue Funktion, jedes UX-Refactoring und jeder Bugfix wird als eigenes GitHub-Issue mit klaren Akzeptanzkriterien erfasst und in einem atomaren, in sich geschlossenen Commit nach *Conventional Commits* (`feat(#ID): ...`, `fix(#ID): ...`, `refactor(#ID): ...`, `docs(#ID): ...`) umgesetzt.
   - Dadurch bleibt jede technische Designentscheidung in der Git-Historie direkt mit dem zugehörigen Issue verknüpft.
+
+### 4.1 Definition of Ready (DoR)
+
+Ein GitHub-Issue ist bereit für die Umsetzung, wenn folgende Kriterien erfüllt sind:
+
+- [ ] **Problem & Ziel klar beschrieben:** Das Issue enthält eine verständliche Beschreibung des Nutzerproblems bzw. der User Story sowie den Bezug (z. B. Vorlesungsfolie, Storyboard, Usability-Test oder gemeldeter Bug).
+- [ ] **Testbare Akzeptanzkriterien vorhanden:** Mindestens eine konkrete Checkliste (`[ ]`), anhand derer eindeutig geprüft werden kann, ob das Issue erfüllt ist.
+- [ ] **UI-/UX-Verhalten geklärt:** Betroffene Screens, Zustände (z. B. Leerzustand, Fehlerfall, Offline-Anzeige) sowie Anforderungen an Barrierefreiheit (Hoher Kontrast, Schriftgrößen-Skalierung) sind abgestimmt.
+- [ ] **Technische Rahmenbedingungen & Abhängigkeiten bekannt:** Betroffene API-Endpunkte (`HSE-Live` / `Backup-Server` / `Mockup`), bestehende ADRs (State-Management, Speicher-Architektur, Offline-Konzept) und eventuelle Vorbedingungen sind benannt; es bestehen keine ungeklärten Blocker.
+- [ ] **Umsetzbare Größe:** Das Issue ist so geschnitten, dass es eigenständig auf einem Feature-/Fix-Branch bearbeitet und in einem überschaubaren Pull Request abgeschlossen werden kann.
+
+### 4.2 Definition of Done (DoD)
+
+Ein Issue gilt erst als abgeschlossen (*Done*), wenn alle folgenden Punkte erfüllt sind:
+
+- [ ] **Akzeptanzkriterien erfüllt:** Alle im Issue definierten Akzeptanzkriterien sind vollständig umgesetzt und verifiziert.
+- [ ] **Typprüfung & Linting fehlerfrei:** `npm run typecheck` (`tsc --noEmit`) und `npm run lint` (`oxlint`) laufen ohne Fehler durch.
+- [ ] **Automatisierte Tests grün:** Die bestehenden Unit-Tests (`npm run test:storage`, `npm run test:stuck`, `npm run test:help` sowie betroffene Suiten unter `tests/`) laufen erfolgreich durch; für neue Kernlogik wurden passende Unit-Tests ergänzt.
+- [ ] **Manuell auf Zielplattformen geprüft:** Die Änderung wurde in der mobilen Web-Ansicht (`npm run web`) und – bei UI-, Geräte-, Kamera-, Audio- oder Offline-Änderungen – auf einem echten Smartphone über **Expo Go** (`npm start`) getestet (inkl. Randfällen wie Offline-Modus, Rollenwechsel und Hoher Kontrast).
+- [ ] **Architekturregeln eingehalten:** Die Vorgaben aus [ADR-001](docs/ADR_001/ADR-001.md), [ADR-002 v2](docs/ADR_002/ADR-002-v2-state-management-concept.md), [ADR-003](docs/ADR_003/ADR-003.md) und [ADR-004](docs/ADR_004/ADR-004-offline-konzept.md) werden eingehalten (keine direkten API-Aufrufe aus Screens, keine Tokens im `localStorage`, sauberer Logout-Wipe).
+- [ ] **Review & Merge über Pull Request:** Änderungen wurden über einen eigenen Branch mit klaren Conventional Commits inkl. Issue-Verweis (`#ID`) eingereicht, gereviewt und in `main` gemerged.
+- [ ] **Dokumentation aktuell:** Bei neuen Features, Architekturentscheidungen oder Workflow-Änderungen wurden `README.md`, betroffene ADRs bzw. Dokumente unter `docs/` mitgepflegt.
 
 ---
 
-## 5. Weiterführende Dokumentation & Links
+## 5. KI-Einsatz
+
+Im Projekt setzen wir KI-Werkzeuge gezielt als unterstützende Hilfsmittel für Design, Entwicklung, Tests und Dokumentation ein. Die folgende Übersicht dokumentiert transparent Werkzeug, Einsatzzweck und Umfang und wird im Projektverlauf **laufend gepflegt** *(Stand: Dezember 2026)*.
+
+| Werkzeug | Wofür eingesetzt (Einsatzbereich) | Umfang | Qualitätssicherung durch das Team |
+| :--- | :--- | :--- | :--- |
+| **GitHub Copilot** | Inline-Code-Vervollständigung im Editor, kleinere Bugfixes, Unterstützung bei Merge-Konflikten in Pull Requests (`copilot-swe-agent`). | Punktuell bis mittel (wiederkehrende Code-Muster, Konfliktauflösung, kleinere Korrekturen). | Review jeder Änderung im Diff/PR, Prüfung über `typecheck`, `lint` und manuelle Tests. |
+| **Antigravity (Google Gemini)** | Erstellen von Implementation Plans, Feature-Umsetzung über mehrere Dateien, Refactorings, Unit-Tests sowie technische Dokumentation & ADRs. | Mittel bis hoch bei klar spezifizierten Arbeitspaketen und Dokumentation auf Basis des bestehenden Codebestands. | Freigabe der Pläne vor Umsetzung, vollständiges Code-Review, Ausführung aller Tests sowie Gegentest in Web & Expo Go. |
+| **Claude** | Code-Entwicklung, Fehlersuche/Debugging, Architektur- und State-/Storage-Überlegungen sowie Formulierungshilfen für technische Texte. | Mittel bis hoch bei komplexeren Modulen, Fehleranalysen und Strukturierungsaufgaben. | Eigenständige Prüfung der Architektur-Entscheidungen im Team, Verifikation gegen die HSE-Server-API und Akzeptanzkriterien. |
+| **Figma KI** | UI-/UX-Ideenfindung, schnelle Screen-Entwürfe, Layout-Varianten und Visualisierung der Benutzeroberfläche im Designprozess. | Unterstützend in der Konzept- und Entwurfsphase (Screens, Komponenten-Ideen). | Anpassung an das HSE-Corporate-Design, Barrierefreiheits-Anforderungen (Hoher Kontrast / Schriftgrößen) und Feedback aus dem Usability-Test. |
+
+### Grundsätze für den KI-Einsatz im Team
+- **Verantwortung bleibt beim Team:** Alle Architekturentscheidungen, Priorisierungen und Endabnahmen liegen vollständig bei den Teammitgliedern. Kein KI-generierter Code wird ungeprüft übernommen.
+- **Verifikation vor Merge:** Jede KI-unterstützte Änderung durchläuft dieselbe Definition of Done (`npm run typecheck`, `npm run lint`, Unit-Tests, manueller Test in Web/Expo Go und PR-Review).
+- **Datenschutz & Sicherheit:** Sensible Zugangsdaten (persönliche Passwörter, echte Session-Tokens, das Hochschul-`X-Access-Token`) sowie personenbezogene Daten aus Interviews/Usability-Tests werden nicht an externe KI-Dienste weitergegeben.
+- **Laufende Pflege:** Kommen neue Werkzeuge hinzu oder ändert sich der Einsatzumfang wesentlich, wird diese Tabelle im zugehörigen PR direkt mitaktualisiert.
+
+---
+
+## 6. Weiterführende Dokumentation & Links
 
 - **Technische Gesamtdokumentation:** [docs/TECHNICAL_DOCUMENTATION.md](docs/TECHNICAL_DOCUMENTATION.md)
 - **Rollen- & Rechteverteilung:** [docs/PERMISSIONS_AND_ROLES.md](docs/PERMISSIONS_AND_ROLES.md)
-- **Architekturentscheidungen:** [ADR-001 (Framework)](docs/ADR_001/ADR-001.md) · [ADR-002 v2 (State Management)](docs/ADR_002/ADR-002-v2-state-management-concept.md)
+- **Speicher-Architektur:** [docs/STORAGE_ARCHITECTURE.md](docs/STORAGE_ARCHITECTURE.md)
+- **Architekturentscheidungen:** [ADR-001 (Framework)](docs/ADR_001/ADR-001.md) · [ADR-002 v2 (State Management)](docs/ADR_002/ADR-002-v2-state-management-concept.md) · [ADR-003 (Speicher-Architektur)](docs/ADR_003/ADR-003.md) · [ADR-004 (Offline-Konzept)](docs/ADR_004/ADR-004-offline-konzept.md)
 - **HSE Chat-Server API (Swagger):** https://www2.hs-esslingen.de/~chkohl/chat/docs/
 - **HSE Chat-Server Handbuch:** https://www2.hs-esslingen.de/~chkohl/chat/
 - **Backup Chat-Server:** https://api.chat.throin.de
