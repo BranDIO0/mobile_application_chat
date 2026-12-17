@@ -178,14 +178,39 @@ export async function saveMediaToDevice(params: {
     if (!perm.granted) {
       throw new Error('Bitte Zugriff auf Fotos/Galerie erlauben, um das Bild zu speichern');
     }
-    try {
-      const asset = await MediaLibrary.createAssetAsync(fileUri);
-      await MediaLibrary.createAlbumAsync('HEy! Chat', asset, false).catch(() => {});
-    } catch {
+
+    // Album-APIs brauchen Lesezugriff; bei „Nur Fotos hinzufügen“ nur saveToLibraryAsync nutzen.
+    const fullPerm = await MediaLibrary.getPermissionsAsync(false).catch(() => null);
+    const canManageAlbums = Boolean(
+      fullPerm?.granted && (Platform.OS !== 'ios' || fullPerm.accessPrivileges === 'all'),
+    );
+
+    if (!canManageAlbums) {
       await MediaLibrary.saveToLibraryAsync(fileUri);
+      return {
+        savedMessage: `${safeName} in der Galerie gespeichert`,
+        newLocalUri: fileUri,
+      };
     }
+
+    const asset = await MediaLibrary.createAssetAsync(fileUri);
+    let savedToAlbum = false;
+    try {
+      const existingAlbum = await MediaLibrary.getAlbumAsync('HEy! Chat');
+      if (existingAlbum) {
+        savedToAlbum = await MediaLibrary.addAssetsToAlbumAsync(asset, existingAlbum, false);
+      } else {
+        const createdAlbum = await MediaLibrary.createAlbumAsync('HEy! Chat', asset, false);
+        savedToAlbum = Boolean(createdAlbum);
+      }
+    } catch {
+      savedToAlbum = false;
+    }
+
     return {
-      savedMessage: `${safeName} im Album „HEy! Chat“ (Galerie) gespeichert`,
+      savedMessage: savedToAlbum
+        ? `${safeName} im Album „HEy! Chat“ (Galerie) gespeichert`
+        : `${safeName} in der Galerie gespeichert`,
       newLocalUri: fileUri,
     };
   }
