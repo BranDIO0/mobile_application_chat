@@ -27,6 +27,7 @@ import { MessageContextMenu, type MessageMenuAction } from './MessageContextMenu
 export function ChatArea({
   channel,
   dateLabel = 'Heute',
+  firstUnreadMsgId,
   highlightedMsgId,
   jumpNonce,
   searchQuery,
@@ -41,6 +42,7 @@ export function ChatArea({
 }: {
   channel: Channel;
   dateLabel?: string;
+  firstUnreadMsgId?: string | null;
   highlightedMsgId?: string | null;
   jumpNonce?: number;
   searchQuery?: string;
@@ -60,9 +62,16 @@ export function ChatArea({
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const msgPositionsRef = useRef<Record<string, number>>({});
   const pendingScrollTargetRef = useRef<string | null>(null);
+  const unreadDividerYRef = useRef<number | null>(null);
+  const scrolledUnreadKeyRef = useRef<string | null>(null);
+  const lastScrollChannelIdRef = useRef<string>(channel.id);
+  const prevMsgCountRef = useRef<number>(channel.messages.length);
+  const unreadScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [menuTarget, setMenuTarget] = useState<{ channelId: string; msgId: string } | null>(null);
   const [todayKey, setTodayKey] = useState(() => formatTodayDateKey());
   const isTyping = typing === channel.id;
+  const effectiveUnreadMsgId = !channel.archived ? (firstUnreadMsgId ?? null) : null;
+  const unreadSessionKey = effectiveUnreadMsgId ? `${channel.id}:${effectiveUnreadMsgId}` : null;
 
   // Bei Tageswechsel um 00:00 Uhr Labels (Heute/Gestern) automatisch aktualisieren.
   useEffect(() => {
@@ -85,13 +94,77 @@ export function ChatArea({
     [channel.messages, activeMenuMsgId],
   );
 
+  const scheduleScrollToUnreadDivider = useCallback(() => {
+    if (unreadScrollTimerRef.current) {
+      clearTimeout(unreadScrollTimerRef.current);
+    }
+    unreadScrollTimerRef.current = setTimeout(() => {
+      unreadScrollTimerRef.current = null;
+      const y = unreadDividerYRef.current;
+      if (typeof y === 'number') {
+        scrollRef.current?.scrollTo({ y: Math.max(0, y - 16), animated: false });
+      }
+    }, 60);
+  }, []);
+
+  // Bei Kanalwechsel gespeicherte Layout-Positionen und Start-Scroll-Status zurücksetzen.
   useEffect(() => {
+    msgPositionsRef.current = {};
+    unreadDividerYRef.current = null;
+    scrolledUnreadKeyRef.current = null;
+    return () => {
+      if (unreadScrollTimerRef.current) {
+        clearTimeout(unreadScrollTimerRef.current);
+        unreadScrollTimerRef.current = null;
+      }
+    };
+  }, [channel.id]);
+
+  // Falls die Y-Position des Trenners bereits bekannt ist, direkt dorthin springen.
+  useEffect(() => {
+    if (!unreadSessionKey || highlightedMsgId) return;
+    if (scrolledUnreadKeyRef.current === unreadSessionKey) return;
+    if (typeof unreadDividerYRef.current === 'number') {
+      scrolledUnreadKeyRef.current = unreadSessionKey;
+      scheduleScrollToUnreadDivider();
+    }
+  }, [unreadSessionKey, highlightedMsgId, scheduleScrollToUnreadDivider]);
+
+  const handleUnreadDividerLayout = useCallback(
+    (y: number) => {
+      unreadDividerYRef.current = y;
+      if (
+        unreadSessionKey &&
+        !highlightedMsgId &&
+        scrolledUnreadKeyRef.current !== unreadSessionKey
+      ) {
+        scrolledUnreadKeyRef.current = unreadSessionKey;
+        scheduleScrollToUnreadDivider();
+      }
+    },
+    [highlightedMsgId, scheduleScrollToUnreadDivider, unreadSessionKey],
+  );
+
+  useEffect(() => {
+    const isSameChannel = lastScrollChannelIdRef.current === channel.id;
+    const prevCount = prevMsgCountRef.current;
+    lastScrollChannelIdRef.current = channel.id;
+    prevMsgCountRef.current = channel.messages.length;
+
     if (highlightedMsgId) return;
+
+    // Mit ungelesenen Nachrichten startet der Chat am Trenner statt ganz unten.
+    // Erst wenn danach neue Nachrichten dazukommen (oder jemand tippt), nach unten scrollen.
+    const hasNewMessagesAfterOpen = isSameChannel && channel.messages.length > prevCount;
+    if (unreadSessionKey && !hasNewMessagesAfterOpen && !isTyping) {
+      return;
+    }
+
     const t = setTimeout(() => {
       scrollRef.current?.scrollToEnd({ animated: true });
     }, 60);
     return () => clearTimeout(t);
-  }, [channel.messages.length, channel.id, isTyping, highlightedMsgId]);
+  }, [channel.messages.length, channel.id, isTyping, highlightedMsgId, unreadSessionKey]);
 
   useEffect(() => {
     if (Platform.OS === 'web') return;
@@ -293,6 +366,7 @@ export function ChatArea({
               if (showDivider && dividerKey) {
                 lastDividerKey = dividerKey;
               }
+              const showUnreadDivider = Boolean(effectiveUnreadMsgId) && m.id === effectiveUnreadMsgId;
               return (
                 <Fragment key={m.id}>
                   {/* Datums-Trenner pro Kalendertag (00:00–24:00); Fragment erhält Scroll-Y-Koordinaten. */}
@@ -303,6 +377,43 @@ export function ChatArea({
                         {dividerLabel}
                       </Text>
                       <View style={[styles.dateLine, { backgroundColor: colors.chatLine }]} />
+                    </View>
+                  )}
+                  {showUnreadDivider && (
+                    <View
+                      style={styles.unreadDividerRow}
+                      accessibilityRole="header"
+                      accessibilityLabel="Neue Nachrichten"
+                      onLayout={(e) => handleUnreadDividerLayout(e.nativeEvent.layout.y)}
+                    >
+                      <View
+                        style={[
+                          styles.unreadLine,
+                          { backgroundColor: colors.red, opacity: 0.45 },
+                        ]}
+                      />
+                      <View
+                        style={[
+                          styles.unreadPill,
+                          { backgroundColor: colors.red10, borderColor: colors.red },
+                        ]}
+                      >
+                        <Text
+                          style={{
+                            fontSize: fs(11.5),
+                            fontWeight: '700',
+                            color: colors.red,
+                          }}
+                        >
+                          Neue Nachrichten
+                        </Text>
+                      </View>
+                      <View
+                        style={[
+                          styles.unreadLine,
+                          { backgroundColor: colors.red, opacity: 0.45 },
+                        ]}
+                      />
                     </View>
                   )}
                   <MessageBubble
@@ -397,6 +508,22 @@ const styles = StyleSheet.create({
   dateLine: {
     flex: 1,
     height: 1,
+  },
+  unreadDividerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginVertical: 6,
+  },
+  unreadLine: {
+    flex: 1,
+    height: 1.5,
+  },
+  unreadPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 3,
+    borderRadius: 9999,
+    borderWidth: 1,
   },
   typingWrap: {
     alignSelf: 'flex-start',

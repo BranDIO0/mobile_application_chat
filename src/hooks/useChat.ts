@@ -302,8 +302,8 @@ export function useChat({
       messages: [],
     };
 
-  // Issue #65: Ungelesen-Zähler pro Chat (wie bei WhatsApp)
-  const { unreadCounts } = useUnreadCounts({
+  // Issue #65 & #96: Ungelesen-Zähler pro Chat und Einstiegsmarke „Neue Nachrichten“
+  const { unreadCounts, firstUnreadMsgId } = useUnreadCounts({
     scopeKey,
     channels,
     activeChannelId: activeChannel.id,
@@ -482,6 +482,7 @@ export function useChat({
     retryMessage: messageActions.retryMessage,
     outboxQueue,
     unreadCounts,
+    firstUnreadMsgId,
     flushingOutbox: messageActions.flushingOutbox,
     flushOutboxQueue: messageActions.flushOutboxQueue,
     ...mediaCache,

@@ -59,6 +59,22 @@ export function countUnread(messages: Msg[], lastReadId: number | undefined): nu
 }
 
 /**
+ * ID der ersten neuen Nachricht einer anderen Person nach `lastReadId` (Issue #96),
+ * oder `null`, wenn es keine ungelesenen fremden Nachrichten gibt.
+ */
+export function findFirstUnreadMessageId(
+  messages: Msg[],
+  lastReadId: number | undefined,
+): string | null {
+  if (lastReadId === undefined) return null;
+  for (const m of messages) {
+    if (m.from === 'self' || m.deleted) continue;
+    if (serverId(m) > lastReadId) return m.id;
+  }
+  return null;
+}
+
+/**
  * Aktualisiert den „zuletzt gelesen“-Stand:
  * - Räume ohne Eintrag bekommen beim ersten Laden ihren aktuellen Stand als Startwert
  *   (sonst wären beim ersten Start alle alten Nachrichten „neu“).
