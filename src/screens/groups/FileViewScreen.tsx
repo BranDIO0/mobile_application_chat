@@ -16,10 +16,12 @@ import {
   Download,
   FileText,
   Image as ImageIcon,
+  Settings,
   Share2,
 } from 'lucide-react-native';
 import { chatApi } from '../../api/chatApi';
 import PdfDocumentPreview from '../../components/chat/PdfDocumentPreview';
+import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { SubHeader } from '../../components/Layout';
 import { useAuthContext, useServerState, useUI } from '../../context/AppContext';
 import { useTheme } from '../../theme/theme';
@@ -29,6 +31,7 @@ import {
   saveMediaToDevice,
   shareMediaFile,
 } from '../../utils/mediaDownload';
+import { openAppSettings, PermissionBlockedError } from '../../utils/permissionSettings';
 
 export function FileView() {
   const { openFileState, toast } = useUI();
@@ -58,6 +61,7 @@ export function FileView() {
   const [localFileUri, setLocalFileUri] = useState<string | null>(null);
   const [loadingOnDemand, setLoadingOnDemand] = useState<boolean>(true);
   const [busyAction, setBusyAction] = useState<'save' | 'share' | null>(null);
+  const [blockedPermissionMsg, setBlockedPermissionMsg] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [fromLocalCache, setFromLocalCache] = useState<boolean>(() =>
     Boolean(file.url && file.url.startsWith('data:')),
@@ -175,6 +179,11 @@ export function FileView() {
       if (res.newLocalUri) setLocalFileUri(res.newLocalUri);
       if (res.savedMessage) toast(res.savedMessage);
     } catch (err) {
+      if (err instanceof PermissionBlockedError) {
+        // Dauerhaft abgelehnt: Weg zu den Einstellungen anbieten statt nur Toast (#92).
+        setBlockedPermissionMsg(err.message);
+        return;
+      }
       console.warn('[HEy! Media] Speichern fehlgeschlagen:', err);
       toast(
         err instanceof Error
@@ -425,6 +434,19 @@ export function FileView() {
           </Pressable>
         </View>
       </ScrollView>
+      <ConfirmDialog
+        visible={blockedPermissionMsg !== null}
+        icon={<Settings size={30} color={colors.red} />}
+        title="Zugriff auf Fotos erlauben"
+        description={blockedPermissionMsg ?? ''}
+        confirmLabel="Einstellungen öffnen"
+        cancelLabel="Abbrechen"
+        onConfirm={async () => {
+          const opened = await openAppSettings();
+          if (!opened) toast('Einstellungen konnten nicht geöffnet werden');
+        }}
+        onClose={() => setBlockedPermissionMsg(null)}
+      />
     </View>
   );
 }
