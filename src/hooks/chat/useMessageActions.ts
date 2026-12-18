@@ -20,7 +20,7 @@ import {
 } from '../../data/catalog';
 import type { UserRole } from '../useAuth';
 import type { SelectedAttachment } from '../../utils/fileToBase64';
-import { getAttachmentSizeError } from '../../utils/attachmentLimits';
+import { getAttachmentSizeError, getUploadErrorMessage } from '../../utils/attachmentLimits';
 import { encodeWaveform } from '../../utils/voiceFormatting';
 import { formatTodayDateKey } from '../../utils/roomParser';
 import {
@@ -474,7 +474,8 @@ export function useMessageActions({
         });
       } else {
         updateOptimisticStatus(target.id, tempId, 'failed');
-        toast(formatError(e));
+        // #110: verständliche Meldung statt „fetch failed: The network connection was lost.“
+        toast(getUploadErrorMessage(e) ?? formatError(e));
       }
     }
   };
