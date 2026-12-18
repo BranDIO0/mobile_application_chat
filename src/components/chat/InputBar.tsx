@@ -3,6 +3,7 @@ import { BackHandler, Keyboard, Platform, Pressable, StyleSheet, Text, TextInput
 import * as ImagePicker from 'expo-image-picker';
 import { prepareCameraPhoto } from '../../utils/prepareCameraPhoto';
 import { prepareNativeDocument } from '../../utils/prepareNativeDocument';
+import { getAttachmentSizeError, shouldPrecheckSize } from '../../utils/attachmentLimits';
 import * as DocumentPicker from 'expo-document-picker';
 import { requestRecordingPermissionsAsync } from 'expo-audio';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -141,7 +142,18 @@ export function InputBar({
       if (Platform.OS === 'web') {
         const picked = await pickWebFile('image/*,application/pdf,.pdf');
         if (!picked) return;
+        // #93: Dokumente schon vor dem Einlesen prüfen, Bilder erst nach dem Verkleinern.
+        const preError = shouldPrecheckSize(picked.type, picked.name) ? getAttachmentSizeError(picked.size) : null;
+        if (preError) {
+          toast(preError);
+          return;
+        }
         const att = await webFileToAttachment(picked);
+        const sizeError = getAttachmentSizeError(att.sizeBytes);
+        if (sizeError) {
+          toast(sizeError);
+          return;
+        }
         if (currentChannelRef.current === selectedChannelId) setPendingFile({ attachment: att, channelId: selectedChannelId });
         return;
       }
@@ -151,7 +163,19 @@ export function InputBar({
         copyToCacheDirectory: true,
       });
       if (res.canceled || !res.assets?.[0]) return;
-      const prepared = await prepareNativeDocument(res.assets[0]);
+      const asset = res.assets[0];
+      // #93: große PDFs gar nicht erst in Base64 umwandeln.
+      const preError = shouldPrecheckSize(asset.mimeType, asset.name) ? getAttachmentSizeError(asset.size) : null;
+      if (preError) {
+        toast(preError);
+        return;
+      }
+      const prepared = await prepareNativeDocument(asset);
+      const sizeError = getAttachmentSizeError(prepared.attachment.sizeBytes);
+      if (sizeError) {
+        toast(sizeError);
+        return;
+      }
       if (currentChannelRef.current !== selectedChannelId) return;
       setPendingFile({ channelId: selectedChannelId, ...prepared });
     } catch (err) {
@@ -170,6 +194,11 @@ export function InputBar({
         const picked = await pickWebFile('image/*');
         if (!picked) return;
         const attachment = await webFileToAttachment(picked);
+        const sizeError = getAttachmentSizeError(attachment.sizeBytes);
+        if (sizeError) {
+          toast(sizeError);
+          return;
+        }
         if (currentChannelRef.current === selectedChannelId) {
           setPendingFile({ attachment, channelId: selectedChannelId });
         }
