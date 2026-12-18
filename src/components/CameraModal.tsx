@@ -1,9 +1,18 @@
-import { useCallback, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  AppState,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { CameraView, useCameraPermissions, type CameraType } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Camera, CameraOff, ImagePlus, SwitchCamera, X } from 'lucide-react-native';
+import { Camera, CameraOff, ImagePlus, Settings, SwitchCamera, X } from 'lucide-react-native';
 import { formatFileSize } from '../utils/roomParser';
 import {
   pickWebFile,
@@ -12,6 +21,7 @@ import {
 } from '../utils/fileToBase64';
 import { useTheme } from '../theme/theme';
 import { prepareCameraPhoto } from '../utils/prepareCameraPhoto';
+import { isPermissionBlocked, openAppSettings } from '../utils/permissionSettings';
 import { CameraPreview, type CapturedPhoto } from './camera/CameraPreview';
 
 export type { CapturedPhoto } from './camera/CameraPreview';
@@ -27,6 +37,7 @@ interface CameraModalProps {
  * React Native direct camera capture modal using `expo-camera` + `expo-image-picker`:
  * - Live camera viewfinder with front/rear camera toggle
  * - Permission request flow & clear error fallback to gallery
+ *   (if the permission was permanently denied: link to the system settings, #92)
  * - Delegates photo preview, caption input, and send/retake/discard controls to `CameraPreview`
  */
 export function CameraModal({
@@ -37,12 +48,21 @@ export function CameraModal({
 }: CameraModalProps) {
   const { colors, fs } = useTheme();
   const cameraRef = useRef<CameraView>(null);
-  const [permission, requestPermission] = useCameraPermissions();
+  const [permission, requestPermission, getPermission] = useCameraPermissions();
   const [facing, setFacing] = useState<CameraType>('back');
   const [captured, setCaptured] = useState<CapturedPhoto | null>(null);
   const [caption, setCaption] = useState('');
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Re-check the permission when the user comes back from the system settings (#92).
+  useEffect(() => {
+    if (!visible || Platform.OS === 'web') return;
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void getPermission();
+    });
+    return () => sub.remove();
+  }, [visible, getPermission]);
 
   const resetAndClose = useCallback(() => {
     setCaptured(null);
@@ -135,6 +155,14 @@ export function CameraModal({
   };
 
   const hasPermission = Boolean(permission?.granted);
+  const permissionBlocked = isPermissionBlocked(permission);
+
+  const handleOpenSettings = async () => {
+    const opened = await openAppSettings();
+    if (!opened) {
+      setErrorMsg('Einstellungen konnten nicht geöffnet werden. Bitte öffne sie manuell.');
+    }
+  };
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={resetAndClose}>
@@ -186,16 +214,31 @@ export function CameraModal({
                     </Text>
                     <Text style={[styles.errorText, { fontSize: fs(13) }]}>
                       {errorMsg ??
-                        'Bitte erlaube den Kamerazugriff, um Fotos direkt im Chat aufzunehmen, oder wähle alternativ ein Bild aus deiner Galerie.'}
+                        (permissionBlocked
+                          ? 'Du hast den Kamerazugriff abgelehnt. Du kannst ihn in den Einstellungen wieder erlauben oder alternativ ein Bild aus deiner Galerie wählen.'
+                          : 'Bitte erlaube den Kamerazugriff, um Fotos direkt im Chat aufzunehmen, oder wähle alternativ ein Bild aus deiner Galerie.')}
                     </Text>
                     <View style={styles.errorActions}>
-                      <Pressable
-                        onPress={() => void requestPermission()}
-                        style={[styles.primaryActionBtn, { backgroundColor: colors.red }]}
-                      >
-                        <Camera size={17} color="#ffffff" />
-                        <Text style={styles.actionBtnText}>Kamera erlauben</Text>
-                      </Pressable>
+                      {permissionBlocked ? (
+                        <Pressable
+                          onPress={() => void handleOpenSettings()}
+                          style={[styles.primaryActionBtn, { backgroundColor: colors.red }]}
+                          accessibilityRole="button"
+                          accessibilityHint="Öffnet die Einstellungen dieser App, um die Kamera zu erlauben"
+                        >
+                          <Settings size={17} color="#ffffff" />
+                          <Text style={styles.actionBtnText}>Einstellungen öffnen</Text>
+                        </Pressable>
+                      ) : (
+                        <Pressable
+                          onPress={() => void requestPermission()}
+                          style={[styles.primaryActionBtn, { backgroundColor: colors.red }]}
+                          accessibilityRole="button"
+                        >
+                          <Camera size={17} color="#ffffff" />
+                          <Text style={styles.actionBtnText}>Kamera erlauben</Text>
+                        </Pressable>
+                      )}
                       <Pressable
                         onPress={() => void handlePickFromGallery()}
                         style={styles.secondaryActionBtn}
