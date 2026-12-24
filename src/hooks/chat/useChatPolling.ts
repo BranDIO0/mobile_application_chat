@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type MutableRefObject,
+  type SetStateAction,
+} from 'react';
 import { chatApi } from '../../api/chatApi';
 import { formatError, isSimulatedOffline } from '../../api/client';
 import type { Channel, ScreenId } from '../../data/catalog';
@@ -19,6 +27,9 @@ import {
   getHighestServerMessageId,
   mergeRoomMessages,
 } from './chatHelpers';
+
+/** Rooms loaded in parallel when a global search starts (keeps the chat server load small). */
+const HISTORY_LOAD_CONCURRENCY = 3;
 
 interface UseChatPollingParams {
   token: string | null;
@@ -85,6 +96,13 @@ export function useChatPolling({
   useEffect(() => {
     channelsRef.current = channels;
   }, [channels]);
+  // Laufende Raum-Abfragen: Poll-Loop und Suche teilen sich dieselbe Anfrage pro Raum.
+  const roomSyncsRef = useRef<Map<number, Promise<void>>>(new Map());
+  // Antworten einer alten Sitzung (Logout/Kontowechsel) dürfen nicht mehr übernommen werden.
+  const tokenRef = useRef(token);
+  useEffect(() => {
+    tokenRef.current = token;
+  }, [token]);
 
   // Keep highestIdByRoomRef synchronized with any already loaded room messages
   useEffect(() => {
@@ -101,6 +119,94 @@ export function useChatPolling({
       }
     }
   }, [channels, highestIdByRoomRef]);
+
+  /** Lädt neue Nachrichten eines Raums (inkrementell per fromid) und übernimmt sie. */
+  const fetchRoomMessages = useCallback(
+    async (chatId: number) => {
+      if (!token) return;
+      const chatIdStr = String(chatId);
+      const fromId = highestIdByRoomRef.current.get(chatId) ?? 0;
+      const res = await chatApi.getMessages(token, chatId, fromId);
+      if (tokenRef.current !== token) return;
+      if (fromId === 0) {
+        backfilledDateKeyRoomsRef.current.add(chatId);
+      }
+      const rawMsgs = res.messages ?? [];
+      if (rawMsgs.length === 0) return;
+      const newestServerId = Math.max(fromId, ...rawMsgs.map((m) => Number(m.id)));
+      highestIdByRoomRef.current.set(chatId, newestServerId);
+      const parsedMsgs = rawMsgs.map((m) => {
+        const parsed = parseChatMessage(m, userId, token ?? undefined);
+        if (parsed.from === 'self' && userRole === 'dozent') {
+          return { ...parsed, dozent: true };
+        }
+        return parsed;
+      });
+      for (const parsed of parsedMsgs) {
+        const cmd = parsePinToggleCommand(parsed.text);
+        if (cmd) {
+          const roomMap = { ...(pinOverridesRef.current[chatIdStr] ?? {}) };
+          roomMap[cmd.targetMsgId] = cmd.important;
+          pinOverridesRef.current = { ...pinOverridesRef.current, [chatIdStr]: roomMap };
+          savePinOverrides(pinOverridesRef.current);
+          continue;
+        }
+        const reactCmd = parseReactionCommand(parsed.text);
+        if (reactCmd) {
+          const actorId = (parsed.senderId || parsed.from || 'user').trim().toLowerCase();
+          const roomMap = { ...(reactionOverridesRef.current[chatIdStr] ?? {}) };
+          const msgMap = { ...(roomMap[reactCmd.targetMsgId] ?? {}) };
+          msgMap[reactCmd.emoji] = { ...(msgMap[reactCmd.emoji] ?? {}), [actorId]: reactCmd.active };
+          roomMap[reactCmd.targetMsgId] = msgMap;
+          reactionOverridesRef.current = {
+            ...reactionOverridesRef.current,
+            [chatIdStr]: roomMap,
+          };
+          saveReactionOverrides(reactionOverridesRef.current);
+        }
+      }
+      const roomOverrides = pinOverridesRef.current[chatIdStr];
+      const roomReactions = reactionOverridesRef.current[chatIdStr];
+      const roomDeleted = deletedOverridesRef.current[chatIdStr];
+      setChannels((prev) =>
+        prev.map((c) => {
+          if (c.id !== chatIdStr) return c;
+          const merged = mergeRoomMessages(
+            c.messages,
+            parsedMsgs,
+            roomOverrides,
+            roomReactions,
+            roomDeleted,
+          );
+          return merged === c.messages ? c : { ...c, messages: merged };
+        }),
+      );
+    },
+    [
+      token,
+      userId,
+      userRole,
+      highestIdByRoomRef,
+      pinOverridesRef,
+      reactionOverridesRef,
+      deletedOverridesRef,
+      setChannels,
+    ],
+  );
+
+  /** Wie fetchRoomMessages, aber eine bereits laufende Abfrage desselben Raums wird mitgenutzt. */
+  const syncRoomMessages = useCallback(
+    (chatId: number): Promise<void> => {
+      const running = roomSyncsRef.current.get(chatId);
+      if (running) return running;
+      const job = fetchRoomMessages(chatId).finally(() => {
+        roomSyncsRef.current.delete(chatId);
+      });
+      roomSyncsRef.current.set(chatId, job);
+      return job;
+    },
+    [fetchRoomMessages],
+  );
 
   useEffect(() => {
     if (!token || !isSessionReady) return;
@@ -130,68 +236,6 @@ export function useChatPolling({
       }, delayMs);
     };
 
-    /** Lädt neue Nachrichten eines Raums (inkrementell per fromid) und übernimmt sie. */
-    const syncRoom = async (chatId: number) => {
-      const chatIdStr = String(chatId);
-      const fromId = highestIdByRoomRef.current.get(chatId) ?? 0;
-      const res = await chatApi.getMessages(token, chatId, fromId);
-      if (cancelled) return;
-      if (fromId === 0) {
-        backfilledDateKeyRoomsRef.current.add(chatId);
-      }
-      const rawMsgs = res.messages ?? [];
-      if (rawMsgs.length > 0) {
-        const newestServerId = Math.max(fromId, ...rawMsgs.map((m) => Number(m.id)));
-        highestIdByRoomRef.current.set(chatId, newestServerId);
-        const parsedMsgs = rawMsgs.map((m) => {
-          const parsed = parseChatMessage(m, userId, token ?? undefined);
-          if (parsed.from === 'self' && userRole === 'dozent') {
-            return { ...parsed, dozent: true };
-          }
-          return parsed;
-        });
-        for (const parsed of parsedMsgs) {
-          const cmd = parsePinToggleCommand(parsed.text);
-          if (cmd) {
-            const roomMap = { ...(pinOverridesRef.current[chatIdStr] ?? {}) };
-            roomMap[cmd.targetMsgId] = cmd.important;
-            pinOverridesRef.current = { ...pinOverridesRef.current, [chatIdStr]: roomMap };
-            savePinOverrides(pinOverridesRef.current);
-            continue;
-          }
-          const reactCmd = parseReactionCommand(parsed.text);
-          if (reactCmd) {
-            const actorId = (parsed.senderId || parsed.from || 'user').trim().toLowerCase();
-            const roomMap = { ...(reactionOverridesRef.current[chatIdStr] ?? {}) };
-            const msgMap = { ...(roomMap[reactCmd.targetMsgId] ?? {}) };
-            msgMap[reactCmd.emoji] = { ...(msgMap[reactCmd.emoji] ?? {}), [actorId]: reactCmd.active };
-            roomMap[reactCmd.targetMsgId] = msgMap;
-            reactionOverridesRef.current = {
-              ...reactionOverridesRef.current,
-              [chatIdStr]: roomMap,
-            };
-            saveReactionOverrides(reactionOverridesRef.current);
-          }
-        }
-        const roomOverrides = pinOverridesRef.current[chatIdStr];
-        const roomReactions = reactionOverridesRef.current[chatIdStr];
-        const roomDeleted = deletedOverridesRef.current[chatIdStr];
-        setChannels((prev) =>
-          prev.map((c) => {
-            if (c.id !== chatIdStr) return c;
-            const merged = mergeRoomMessages(
-              c.messages,
-              parsedMsgs,
-              roomOverrides,
-              roomReactions,
-              roomDeleted,
-            );
-            return merged === c.messages ? c : { ...c, messages: merged };
-          }),
-        );
-      }
-    };
-
     /**
      * Issue #65: In der Übersicht auch die übrigen Räume abgleichen, damit die
      * Ungelesen-Zähler stimmen. Fehler einzelner Räume werden ignoriert –
@@ -204,7 +248,7 @@ export function useChatPolling({
       for (const c of others) {
         if (cancelled || !isForegroundRef.current || isSimulatedOffline()) return;
         try {
-          await syncRoom(c.chatid);
+          await syncRoomMessages(c.chatid);
         } catch {
           // ignorieren, nächster Durchlauf versucht es erneut
         }
@@ -221,7 +265,7 @@ export function useChatPolling({
       clearScheduledTimer();
 
       try {
-        await syncRoom(targetChatId);
+        await syncRoomMessages(targetChatId);
 
         if (!isChatScreenOpen) {
           listTickCounter += 1;
@@ -263,20 +307,14 @@ export function useChatPolling({
   }, [
     token,
     isSessionReady,
-    userId,
-    userRole,
     activeChatId,
     isForeground,
     isForegroundRef,
     isOffline,
     isChatScreenOpen,
     reloadRooms,
+    syncRoomMessages,
     consecutiveErrorsRef,
-    highestIdByRoomRef,
-    pinOverridesRef,
-    reactionOverridesRef,
-    deletedOverridesRef,
-    setChannels,
     setConsecutivePollErrors,
     setIsSyncing,
     setLastSyncedAt,
@@ -291,6 +329,50 @@ export function useChatPolling({
     }
     await pollMessagesNow.current();
   }, [simulatedOffline, setSimulatedOffline]);
+
+  /**
+   * Issue #84: Die globale Suche durchsucht nur geladene Verläufe. Während einer Suche
+   * werden daher die übergebenen Räume – inkl. Archiv – inkrementell (fromid) nachgeladen.
+   * Räume, die während eines laufenden Durchlaufs hinzukommen, werden mit abgearbeitet.
+   * Fehler einzelner Räume werden ignoriert; ihre bereits geladenen Nachrichten bleiben durchsuchbar.
+   */
+  const [loadingRoomHistories, setLoadingRoomHistories] = useState(false);
+  const historyQueueRef = useRef<Set<number>>(new Set());
+  const historyRunRef = useRef<Promise<void> | null>(null);
+  const loadRoomHistories = useCallback(
+    (chatIds: readonly number[]): Promise<void> => {
+      if (!token || !isSessionReady || isOffline || isSimulatedOffline()) return Promise.resolve();
+      const queue = historyQueueRef.current;
+      for (const id of chatIds) queue.add(id);
+      if (historyRunRef.current || queue.size === 0) return historyRunRef.current ?? Promise.resolve();
+
+      const takeNext = (): number | undefined => {
+        const next = queue.values().next();
+        if (next.done) return undefined;
+        queue.delete(next.value);
+        return next.value;
+      };
+      const worker = async () => {
+        for (let chatId = takeNext(); chatId !== undefined; chatId = takeNext()) {
+          if (tokenRef.current !== token || isSimulatedOffline()) {
+            queue.clear();
+            return;
+          }
+          await syncRoomMessages(chatId).catch(() => {});
+        }
+      };
+      setLoadingRoomHistories(true);
+      const run = Promise.all(Array.from({ length: HISTORY_LOAD_CONCURRENCY }, worker))
+        .then(() => undefined)
+        .finally(() => {
+          historyRunRef.current = null;
+          setLoadingRoomHistories(false);
+        });
+      historyRunRef.current = run;
+      return run;
+    },
+    [token, isSessionReady, isOffline, syncRoomMessages],
+  );
 
   const archivedChatId = channels.find((c) => c.archived)?.chatid;
 
@@ -318,5 +400,7 @@ export function useChatPolling({
   return {
     pollMessagesNow,
     retryConnectionNow,
+    loadRoomHistories,
+    loadingRoomHistories,
   };
 }
