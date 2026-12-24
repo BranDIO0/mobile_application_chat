@@ -36,6 +36,7 @@ function setup({ inline = false, cached = null, offline = false, fail = false, i
       saveMediaToDevice: async args => { saves.push(args); return {}; },
       shareMediaFile: async args => { shares.push(args); },
     },
+    '../../utils/permissions': { PermissionDeniedError: class extends Error {}, openAppSettings: async () => true },
   };
   const exports = {};
   const source = readFileSync(new URL('../src/screens/groups/FileViewScreen.tsx', import.meta.url), 'utf8');

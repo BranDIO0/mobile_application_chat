@@ -1,9 +1,18 @@
-import { useCallback, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  AppState,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { CameraView, useCameraPermissions, type CameraType } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Camera, CameraOff, ImagePlus, SwitchCamera, X } from 'lucide-react-native';
+import { Camera, CameraOff, ImagePlus, RotateCcw, Settings, SwitchCamera, X } from 'lucide-react-native';
 import { formatFileSize } from '../utils/roomParser';
 import {
   pickWebFile,
@@ -12,6 +21,7 @@ import {
 } from '../utils/fileToBase64';
 import { useTheme } from '../theme/theme';
 import { prepareCameraPhoto } from '../utils/prepareCameraPhoto';
+import { canOpenAppSettings, getPermissionState, openAppSettings } from '../utils/permissions';
 import { CameraPreview, type CapturedPhoto } from './camera/CameraPreview';
 
 export type { CapturedPhoto } from './camera/CameraPreview';
@@ -37,7 +47,7 @@ export function CameraModal({
 }: CameraModalProps) {
   const { colors, fs } = useTheme();
   const cameraRef = useRef<CameraView>(null);
-  const [permission, requestPermission] = useCameraPermissions();
+  const [permission, requestPermission, getPermission] = useCameraPermissions();
   const [facing, setFacing] = useState<CameraType>('back');
   const [captured, setCaptured] = useState<CapturedPhoto | null>(null);
   const [caption, setCaption] = useState('');
@@ -51,6 +61,25 @@ export function CameraModal({
     setBusy(false);
     onClose();
   }, [onClose]);
+
+  // Nach der Rückkehr aus den Einstellungen den aktuellen Berechtigungsstatus neu laden.
+  useEffect(() => {
+    if (!visible) return;
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void getPermission();
+    });
+    return () => sub.remove();
+  }, [visible, getPermission]);
+
+  const handleOpenSettings = async () => {
+    setErrorMsg(null);
+    const opened = await openAppSettings();
+    if (!opened) {
+      setErrorMsg(
+        'Die Einstellungen konnten nicht geöffnet werden. Bitte erlaube den Kamerazugriff manuell in den Einstellungen.',
+      );
+    }
+  };
 
   const handleCapture = async () => {
     if (!cameraRef.current || busy) return;
@@ -134,7 +163,17 @@ export function CameraModal({
     }
   };
 
-  const hasPermission = Boolean(permission?.granted);
+  const permissionState = getPermissionState(permission);
+  const hasPermission = permissionState === 'granted';
+  // iOS/Android fragen nach dauerhafter Ablehnung nicht erneut → Weg in die Einstellungen anbieten.
+  const showSettingsButton = permissionState === 'blocked' && canOpenAppSettings();
+  const blockedInBrowser = permissionState === 'blocked' && !canOpenAppSettings();
+  const permissionHint =
+    permissionState !== 'blocked'
+      ? 'Bitte erlaube den Kamerazugriff, um Fotos direkt im Chat aufzunehmen, oder wähle alternativ ein Bild aus deiner Galerie.'
+      : showSettingsButton
+        ? 'Der Kamerazugriff wurde abgelehnt. Bitte erlaube ihn in den Einstellungen und kehre dann zur App zurück – oder wähle ein Bild aus deiner Galerie.'
+        : 'Kein Kamerazugriff möglich. Bitte erlaube die Kamera in den Website-Einstellungen (Symbol links neben der Adresse) bzw. prüfe, ob eine Kamera angeschlossen ist, und tippe dann auf „Erneut versuchen“ – oder wähle ein Bild aus deiner Galerie.';
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={resetAndClose}>
@@ -185,19 +224,40 @@ export function CameraModal({
                       Kamerazugriff benötigt
                     </Text>
                     <Text style={[styles.errorText, { fontSize: fs(13) }]}>
-                      {errorMsg ??
-                        'Bitte erlaube den Kamerazugriff, um Fotos direkt im Chat aufzunehmen, oder wähle alternativ ein Bild aus deiner Galerie.'}
+                      {errorMsg ?? permissionHint}
                     </Text>
                     <View style={styles.errorActions}>
-                      <Pressable
-                        onPress={() => void requestPermission()}
-                        style={[styles.primaryActionBtn, { backgroundColor: colors.red }]}
-                      >
-                        <Camera size={17} color="#ffffff" />
-                        <Text style={styles.actionBtnText}>Kamera erlauben</Text>
-                      </Pressable>
+                      {showSettingsButton ? (
+                        <Pressable
+                          onPress={() => void handleOpenSettings()}
+                          accessibilityRole="button"
+                          style={[styles.primaryActionBtn, { backgroundColor: colors.red }]}
+                        >
+                          <Settings size={17} color="#ffffff" />
+                          <Text style={styles.actionBtnText}>Einstellungen öffnen</Text>
+                        </Pressable>
+                      ) : (
+                        <Pressable
+                          onPress={() => {
+                            setErrorMsg(null);
+                            void requestPermission();
+                          }}
+                          accessibilityRole="button"
+                          style={[styles.primaryActionBtn, { backgroundColor: colors.red }]}
+                        >
+                          {blockedInBrowser ? (
+                            <RotateCcw size={17} color="#ffffff" />
+                          ) : (
+                            <Camera size={17} color="#ffffff" />
+                          )}
+                          <Text style={styles.actionBtnText}>
+                            {blockedInBrowser ? 'Erneut versuchen' : 'Kamera erlauben'}
+                          </Text>
+                        </Pressable>
+                      )}
                       <Pressable
                         onPress={() => void handlePickFromGallery()}
+                        accessibilityRole="button"
                         style={styles.secondaryActionBtn}
                       >
                         <ImagePlus size={17} color="#ffffff" />

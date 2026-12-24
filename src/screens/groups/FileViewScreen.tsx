@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Image,
   Platform,
   Pressable,
@@ -29,6 +30,7 @@ import {
   saveMediaToDevice,
   shareMediaFile,
 } from '../../utils/mediaDownload';
+import { PermissionDeniedError, openAppSettings } from '../../utils/permissions';
 
 export function FileView() {
   const { openFileState, toast } = useUI();
@@ -175,6 +177,25 @@ export function FileView() {
       if (res.newLocalUri) setLocalFileUri(res.newLocalUri);
       if (res.savedMessage) toast(res.savedMessage);
     } catch (err) {
+      if (err instanceof PermissionDeniedError && !err.canAskAgain) {
+        // Das System fragt nicht erneut nach → direkt in die App-Einstellungen führen.
+        Alert.alert(
+          'Zugriff auf Fotos benötigt',
+          'Um Bilder in deiner Galerie zu speichern, erlaube bitte den Zugriff auf Fotos in den Einstellungen.',
+          [
+            { text: 'Abbrechen', style: 'cancel' },
+            {
+              text: 'Einstellungen öffnen',
+              onPress: () => {
+                void openAppSettings().then((opened) => {
+                  if (!opened) toast('Einstellungen konnten nicht geöffnet werden');
+                });
+              },
+            },
+          ],
+        );
+        return;
+      }
       console.warn('[HEy! Media] Speichern fehlgeschlagen:', err);
       toast(
         err instanceof Error
