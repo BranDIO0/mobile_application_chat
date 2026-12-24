@@ -500,6 +500,8 @@ export function useChat({
     nextRetryDelayMs: connection.nextRetryDelayMs,
     hasConnectionOutage: connection.hasConnectionOutage,
     retryConnectionNow: polling.retryConnectionNow,
+    loadRoomHistories: polling.loadRoomHistories,
+    loadingRoomHistories: polling.loadingRoomHistories,
     isSyncing: connection.isSyncing,
     lastSyncedAt: connection.lastSyncedAt,
     pollingMode: connection.pollingMode,

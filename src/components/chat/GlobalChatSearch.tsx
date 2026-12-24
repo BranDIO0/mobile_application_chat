@@ -1,5 +1,13 @@
 import { useMemo } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { Archive as ArchiveIcon, MessageCircle, Search, X } from 'lucide-react-native';
 import type { Channel, Module } from '../../data/catalog';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
@@ -12,19 +20,23 @@ interface GlobalChatSearchProps {
   onChangeQuery: (value: string) => void;
   channels: Channel[];
   moduleOf: (c?: Channel) => Module | undefined;
+  /** True while room histories are still being loaded for the search (#84). */
+  isLoadingHistories?: boolean;
   onSelectChannel: (channelId: string) => void;
   onSelectMessageHit: (hit: GlobalMessageHit, activeQuery: string) => void;
 }
 
 /**
  * Global search bar and results list for the Chats overview screen.
- * Searches channel/group names and message contents across all loaded rooms (including archive).
+ * Searches channel/group names and message contents across all rooms (including archive).
+ * Room histories are loaded by the caller when a search starts; `isLoadingHistories` shows that state.
  */
 export function GlobalChatSearch({
   query,
   onChangeQuery,
   channels,
   moduleOf,
+  isLoadingHistories = false,
   onSelectChannel,
   onSelectMessageHit,
 }: GlobalChatSearchProps) {
@@ -81,7 +93,16 @@ export function GlobalChatSearch({
           contentContainerStyle={styles.resultsContent}
           keyboardShouldPersistTaps="handled"
         >
-          {debouncedQuery && totalHits === 0 ? (
+          {isLoadingHistories ? (
+            <View style={styles.loadingRow} accessibilityLiveRegion="polite">
+              <ActivityIndicator size="small" color={colors.g500} />
+              <Text style={{ fontSize: fs(12.5), color: colors.g500 }}>
+                Alle Räume werden durchsucht…
+              </Text>
+            </View>
+          ) : null}
+
+          {debouncedQuery && totalHits === 0 && !isLoadingHistories ? (
             <View style={styles.emptyBox}>
               <Search size={30} color={colors.g400} strokeWidth={1.8} />
               <Text style={{ fontSize: fs(15), fontWeight: '700', color: colors.g700 }}>
@@ -185,6 +206,13 @@ export function GlobalChatSearch({
 }
 
 const styles = StyleSheet.create({
+  loadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 10,
+  },
   barWrap: {
     paddingHorizontal: 14,
     paddingTop: 4,

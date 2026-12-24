@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Archive as ArchiveIcon, ChevronDown, ChevronRight, Plus } from 'lucide-react-native';
 import { MainHeader, TabBar } from '../../components/Layout';
@@ -38,6 +38,8 @@ export function Chats() {
     canCreateModule,
     canDeleteChannel,
     activeSemesterLabel,
+    loadRoomHistories,
+    loadingRoomHistories,
   } = useServerState();
   const { colors, fs, radii } = useTheme();
   const [searchQuery, setSearchQuery] = useState('');
@@ -45,6 +47,14 @@ export function Chats() {
   const [confirmDeleteSubroom, setConfirmDeleteSubroom] = useState<Channel | null>(null);
   const isGlobalSearching = searchQuery.trim().length > 0;
   const [collapsedSemesters, setCollapsedSemesters] = useState<string[]>([]);
+
+  // #84: Messages are only loaded per room, so load every room's history (incl. archive) while
+  // searching. Re-runs only when the set of rooms changes, not on every new message.
+  const roomIdsKey = channels.map((c) => c.chatid).join(',');
+  useEffect(() => {
+    if (!isGlobalSearching || !roomIdsKey) return;
+    void loadRoomHistories(roomIdsKey.split(',').map(Number));
+  }, [isGlobalSearching, roomIdsKey, loadRoomHistories]);
 
   /** Count repeated taps on the selected category separately from actual navigation. */
   const selectCategory = (next: typeof tab) => {
@@ -71,6 +81,7 @@ export function Chats() {
         onChangeQuery={setSearchQuery}
         channels={channels}
         moduleOf={moduleOf}
+        isLoadingHistories={loadingRoomHistories}
         onSelectChannel={(chId) => {
           setSearchQuery('');
           openChannel(chId);
