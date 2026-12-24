@@ -12,6 +12,7 @@
     "web": "expo start --web",
     "build": "tsc --noEmit && expo export --platform web",
     "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test \"tests/*.test.mjs\"",
     "test:stuck": "node --experimental-strip-types --test tests/stuckTracker.test.mjs",
     "test:help": "node --experimental-strip-types --test tests/contextualHelp.test.mjs",
     "test:storage": "node --experimental-strip-types --test tests/storageArchitecture.test.mjs",

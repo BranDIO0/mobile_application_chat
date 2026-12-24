@@ -235,6 +235,13 @@ test('InputBar shows mic button when draft is empty, checks permission, and open
             fn();
           }
         },
+        useLayoutEffect: (fn) => {
+          const i = ei++;
+          if (!effects.has(i)) {
+            effects.add(i);
+            fn();
+          }
+        },
       },
       'react-native': {
         Keyboard: { dismiss() {}, addListener: () => ({ remove() {} }) },
