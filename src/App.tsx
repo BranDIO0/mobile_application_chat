@@ -20,6 +20,7 @@ import { Catalog, FileView, FreeGroup, Invitations, Invite, RoomMedia } from './
 import { useTheme } from './theme/theme';
 import { hydrateSecureStorage } from './storage/secureStorage';
 import { hydratePlatformStorage } from './utils/platformStorage';
+import { hydrateMockMedia } from './api/mockServer';
 
 const SCREENS: Record<ScreenId, ComponentType> = {
   splash: Splash,
@@ -127,6 +128,8 @@ export default function App() {
     let mounted = true;
     void hydratePlatformStorage()
       .then(() => hydrateSecureStorage())
+      // Mock-Server-Anhänge (Web: IndexedDB) vor dem ersten synchronen Zugriff laden.
+      .then(() => hydrateMockMedia())
       .finally(() => {
         if (mounted) setStorageReady(true);
       });
