@@ -1,6 +1,17 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
-import { Keyboard, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
+  Keyboard,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from 'react-native';
+import {
+  ArrowDown,
   CheckSquare,
   Copy,
   Forward,
@@ -65,8 +76,17 @@ export function ChatArea({
   const unreadDividerYRef = useRef<number | null>(null);
   const scrolledUnreadKeyRef = useRef<string | null>(null);
   const lastScrollChannelIdRef = useRef<string>(channel.id);
-  const prevMsgCountRef = useRef<number>(channel.messages.length);
   const unreadScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Ist der Nutzer (fast) ganz unten? Nur dann wird bei neuen Nachrichten automatisch gescrollt.
+  const isNearBottomRef = useRef(true);
+  // Bis zu diesem Zeitpunkt läuft ein von uns ausgelöstes scrollToEnd (Animation nicht als „nach oben gescrollt“ werten).
+  const autoScrollUntilRef = useRef(0);
+  const lastScrollYRef = useRef(0);
+  const ownMsgScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const messagesRef = useRef(channel.messages);
+  const prevMsgIdsRef = useRef<Set<string>>(new Set(channel.messages.map((m) => m.id)));
+  // Anzahl neuer fremder Nachrichten, während der Nutzer weiter oben liest (pro Kanal).
+  const [newMsgHint, setNewMsgHint] = useState<{ channelId: string; count: number } | null>(null);
   const [menuTarget, setMenuTarget] = useState<{ channelId: string; msgId: string } | null>(null);
   const [todayKey, setTodayKey] = useState(() => formatTodayDateKey());
   const isTyping = typing === channel.id;
@@ -88,6 +108,7 @@ export function ChatArea({
   }, [todayKey]);
 
   const activeMenuMsgId = menuTarget?.channelId === channel.id ? menuTarget.msgId : null;
+  const newMsgCount = newMsgHint?.channelId === channel.id ? newMsgHint.count : 0;
 
   const menuMessage = useMemo(
     () => (activeMenuMsgId ? (channel.messages.find((m) => m.id === activeMenuMsgId) ?? null) : null),
@@ -107,16 +128,46 @@ export function ChatArea({
     }, 60);
   }, []);
 
+  const scrollToBottom = useCallback((animated = true) => {
+    isNearBottomRef.current = true;
+    autoScrollUntilRef.current = Date.now() + 600;
+    setNewMsgHint(null);
+    scrollRef.current?.scrollToEnd({ animated });
+  }, []);
+
+  const handleScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+    const y = contentOffset.y;
+    const distanceFromBottom = contentSize.height - layoutMeasurement.height - y;
+    const scrolledUp = y < lastScrollYRef.current - 1;
+    lastScrollYRef.current = y;
+
+    if (distanceFromBottom < NEAR_BOTTOM_THRESHOLD) {
+      isNearBottomRef.current = true;
+      setNewMsgHint(null);
+    } else if (scrolledUp || Date.now() > autoScrollUntilRef.current) {
+      isNearBottomRef.current = false;
+    }
+  }, []);
+
   // Bei Kanalwechsel gespeicherte Layout-Positionen und Start-Scroll-Status zurücksetzen.
   useEffect(() => {
     msgPositionsRef.current = {};
     unreadDividerYRef.current = null;
     scrolledUnreadKeyRef.current = null;
+    isNearBottomRef.current = true;
+    lastScrollYRef.current = 0;
     return () => {
       if (unreadScrollTimerRef.current) {
         clearTimeout(unreadScrollTimerRef.current);
         unreadScrollTimerRef.current = null;
       }
+      if (ownMsgScrollTimerRef.current) {
+        clearTimeout(ownMsgScrollTimerRef.current);
+        ownMsgScrollTimerRef.current = null;
+      }
+      // Hinweis gehört zum verlassenen Kanal und soll bei Rückkehr nicht wieder auftauchen.
+      setNewMsgHint(null);
     };
   }, [channel.id]);
 
@@ -145,26 +196,68 @@ export function ChatArea({
     [highlightedMsgId, scheduleScrollToUnreadDivider, unreadSessionKey],
   );
 
+  // Aktuelle Nachrichtenliste für den Scroll-Effekt (der nur bei neuer Anzahl laufen soll).
   useEffect(() => {
-    const isSameChannel = lastScrollChannelIdRef.current === channel.id;
-    const prevCount = prevMsgCountRef.current;
-    lastScrollChannelIdRef.current = channel.id;
-    prevMsgCountRef.current = channel.messages.length;
+    messagesRef.current = channel.messages;
+  }, [channel.messages]);
 
+  useEffect(() => {
+    const messages = messagesRef.current;
+    const isSameChannel = lastScrollChannelIdRef.current === channel.id;
+    const prevIds = prevMsgIdsRef.current;
+    lastScrollChannelIdRef.current = channel.id;
+    prevMsgIdsRef.current = new Set(messages.map((m) => m.id));
+
+    // Neue Nachrichten über die ID bestimmen: Eigene, noch unbestätigte Nachrichten stehen
+    // immer am Ende, später eintreffende fremde Nachrichten werden davor einsortiert.
+    const addedMessages = isSameChannel ? messages.filter((m) => !prevIds.has(m.id)) : [];
+    // Gerade selbst gesendet (optimistische Nachricht); Server-Bestätigungen zählen nicht.
+    const hasOwnNewMessage = addedMessages.some((m) => m.from === 'self' && m.clientTempId);
+    const foreignNewCount = addedMessages.filter((m) => m.from !== 'self').length;
+
+    // Eigene Nachrichten springen immer ans Ende. Der Timer hängt bewusst nicht am
+    // Effekt-Cleanup, damit z. B. ein gleichzeitiges Lesen-Markieren ihn nicht abbricht.
+    if (hasOwnNewMessage) {
+      isNearBottomRef.current = true;
+      if (ownMsgScrollTimerRef.current) clearTimeout(ownMsgScrollTimerRef.current);
+      ownMsgScrollTimerRef.current = setTimeout(() => {
+        ownMsgScrollTimerRef.current = null;
+        scrollToBottom();
+      }, 60);
+      return;
+    }
+
+    // Wer weiter oben liest (oder gerade zu einer Nachricht gesprungen ist), bleibt dort
+    // und bekommt stattdessen den Hinweis „Neue Nachricht“.
+    if (isSameChannel && (highlightedMsgId || !isNearBottomRef.current)) {
+      if (foreignNewCount > 0) {
+        const channelId = channel.id;
+        setNewMsgHint((prev) => ({
+          channelId,
+          count: (prev?.channelId === channelId ? prev.count : 0) + foreignNewCount,
+        }));
+      }
+      return;
+    }
     if (highlightedMsgId) return;
 
     // Mit ungelesenen Nachrichten startet der Chat am Trenner statt ganz unten.
     // Erst wenn danach neue Nachrichten dazukommen (oder jemand tippt), nach unten scrollen.
-    const hasNewMessagesAfterOpen = isSameChannel && channel.messages.length > prevCount;
+    const hasNewMessagesAfterOpen = addedMessages.length > 0;
     if (unreadSessionKey && !hasNewMessagesAfterOpen && !isTyping) {
       return;
     }
 
-    const t = setTimeout(() => {
-      scrollRef.current?.scrollToEnd({ animated: true });
-    }, 60);
+    const t = setTimeout(() => scrollToBottom(), 60);
     return () => clearTimeout(t);
-  }, [channel.messages.length, channel.id, isTyping, highlightedMsgId, unreadSessionKey]);
+  }, [
+    channel.messages.length,
+    channel.id,
+    isTyping,
+    highlightedMsgId,
+    unreadSessionKey,
+    scrollToBottom,
+  ]);
 
   useEffect(() => {
     if (Platform.OS === 'web') return;
@@ -343,6 +436,8 @@ export function ChatArea({
         contentContainerStyle={styles.chatAreaContent}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'none'}
+        onScroll={handleScroll}
+        scrollEventThrottle={32}
         onScrollBeginDrag={() => {
           if (activeMenuMsgId) setMenuTarget(null);
         }}
@@ -455,6 +550,30 @@ export function ChatArea({
         )}
       </ScrollView>
 
+      {newMsgCount > 0 && (
+        <View style={styles.newMsgHintWrap}>
+          <Pressable
+            onPress={() => scrollToBottom()}
+            accessibilityRole="button"
+            accessibilityLabel={
+              newMsgCount === 1
+                ? 'Neue Nachricht, nach unten springen'
+                : `${newMsgCount} neue Nachrichten, nach unten springen`
+            }
+            hitSlop={8}
+            style={({ pressed }) => [
+              styles.newMsgHint,
+              { backgroundColor: colors.navy, opacity: pressed ? 0.85 : 1 },
+            ]}
+          >
+            <Text style={{ color: colors.white, fontSize: fs(13), fontWeight: '700' }}>
+              {newMsgCount === 1 ? 'Neue Nachricht' : `${newMsgCount} neue Nachrichten`}
+            </Text>
+            <ArrowDown size={16} color={colors.white} strokeWidth={2.4} />
+          </Pressable>
+        </View>
+      )}
+
       <MessageContextMenu
         message={isSelecting ? null : menuMessage}
         actions={menuActions}
@@ -479,6 +598,9 @@ export function ChatArea({
     </View>
   );
 }
+
+/** Abstand zum Ende (px), unterhalb dessen der Nutzer als „unten“ gilt. */
+const NEAR_BOTTOM_THRESHOLD = 80;
 
 const styles = StyleSheet.create({
   root: {
@@ -524,6 +646,27 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
     borderRadius: 9999,
     borderWidth: 1,
+  },
+  newMsgHintWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 12,
+    alignItems: 'center',
+    pointerEvents: 'box-none',
+  },
+  newMsgHint: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 9999,
+    shadowColor: '#000',
+    shadowOpacity: 0.2,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 4,
   },
   typingWrap: {
     alignSelf: 'flex-start',
