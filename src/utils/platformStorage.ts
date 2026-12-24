@@ -94,6 +94,24 @@ export function setItemSync(key: string, value: string): void {
   void AsyncStorage.setItem(key, value).catch(() => {});
 }
 
+/**
+ * Wie `setItemSync`, meldet aber, ob der Wert dauerhaft gespeichert werden konnte
+ * (Web: localStorage-Quota von ca. 5 Mio. Zeichen). Bei Fehler bleibt alles unverändert,
+ * damit Speicher und In-Memory-Stand nicht auseinanderlaufen.
+ */
+export function trySetItemSync(key: string, value: string): boolean {
+  if (hasWebLocalStorage()) {
+    try {
+      window.localStorage.setItem(key, value);
+    } catch {
+      return false;
+    }
+  }
+  memoryStore.set(key, value);
+  void AsyncStorage.setItem(key, value).catch(() => {});
+  return true;
+}
+
 export function removeItemSync(key: string): void {
   memoryStore.delete(key);
   if (hasWebLocalStorage()) {

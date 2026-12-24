@@ -7,8 +7,10 @@ import {
   getMockFileUrl,
   getMockPhotoUrl,
   getServerMode,
+  hydrateMockMedia,
   isMockModeEnabled,
   loadMockDb,
+  putMockMedia,
   resetMockDb,
   saveMockDb,
   setServerModeStore,
@@ -19,6 +21,7 @@ export {
   getMockFileUrl,
   getMockPhotoUrl,
   getServerMode,
+  hydrateMockMedia,
   isMockModeEnabled,
   resetMockDb,
   setServerModeStore,
@@ -28,6 +31,15 @@ export {
 function throwError(code: number, customMsg?: string): never {
   const message = customMsg ?? ERROR_CODES[code] ?? `Error ${code}`;
   throw new ApiError(code, { status: 'error', code, message });
+}
+
+// 413 statt 5xx: Ein voller Speicher ist kein Netzwerkfehler, die Nachricht soll nicht endlos
+// in der Warteschlange landen, sondern sichtbar fehlschlagen.
+const STORAGE_FULL_MSG =
+  'Mock-Server: Speicher voll – die Änderung konnte nicht gespeichert werden.';
+
+function persistMockDb(db: ReturnType<typeof loadMockDb>): void {
+  if (!saveMockDb(db)) throwError(413, STORAGE_FULL_MSG);
 }
 
 function delay(ms: number): Promise<void> {
@@ -53,7 +65,7 @@ export async function handleMockRequest<T = ApiResponse>(
       user = db.users.find((u) => u.userid.toLowerCase() === fallbackId.toLowerCase());
       if (user) {
         user.token = token;
-        saveMockDb(db);
+        persistMockDb(db);
       } else {
         throwError(456);
       }
@@ -82,7 +94,7 @@ export async function handleMockRequest<T = ApiResponse>(
       const token = `mock_tok_${userid}_${Date.now().toString(36)}`;
       const hash = `hash_${userid}_${Math.random().toString(36).slice(2, 6)}`;
       db.users.push({ userid, password, nickname, fullname, hash, token });
-      saveMockDb(db);
+      persistMockDb(db);
 
       return { status: 'ok', code: 200, message: 'User registered', token, hash } as T;
     }
@@ -112,7 +124,7 @@ export async function handleMockRequest<T = ApiResponse>(
       } else {
         user.token = `mock_tok_${userid}_${Date.now().toString(36)}`;
       }
-      saveMockDb(db);
+      persistMockDb(db);
 
       return {
         status: 'ok',
@@ -134,7 +146,7 @@ export async function handleMockRequest<T = ApiResponse>(
     case 'deregister': {
       const user = requireToken();
       db.users = db.users.filter((u) => u.userid !== user.userid);
-      saveMockDb(db);
+      persistMockDb(db);
       return { status: 'ok', code: 200, message: 'User deregistered' } as T;
     }
 
@@ -155,7 +167,7 @@ export async function handleMockRequest<T = ApiResponse>(
         chatname,
         visibility: ispublic ? 'public' : 'private',
       });
-      saveMockDb(db);
+      persistMockDb(db);
       return { status: 'ok', code: 200, message: 'Chat created', chatid } as unknown as T;
     }
 
@@ -173,13 +185,13 @@ export async function handleMockRequest<T = ApiResponse>(
             visibility: inv.visibility ?? 'private',
           });
         }
-        saveMockDb(db);
+        persistMockDb(db);
         return { status: 'ok', code: 200, message: 'Joined chat' } as T;
       }
 
       if (!db.rooms.some((r) => r.chatid === chatid)) {
         db.rooms.push({ chatid, chatname: `Raum #${chatid}`, visibility: 'public' });
-        saveMockDb(db);
+        persistMockDb(db);
       }
       return { status: 'ok', code: 200, message: 'Joined chat' } as T;
     }
@@ -189,7 +201,7 @@ export async function handleMockRequest<T = ApiResponse>(
       const chatid = Number(params.chatid);
       if (chatid === 0) throwError(461);
       db.rooms = db.rooms.filter((r) => r.chatid !== chatid);
-      saveMockDb(db);
+      persistMockDb(db);
       return { status: 'ok', code: 200, message: 'Left chat' } as T;
     }
 
@@ -199,7 +211,7 @@ export async function handleMockRequest<T = ApiResponse>(
       if (chatid === 0) throwError(461);
       db.rooms = db.rooms.filter((r) => r.chatid !== chatid);
       db.messages = db.messages.filter((m) => m.chatid !== chatid);
-      saveMockDb(db);
+      persistMockDb(db);
       return { status: 'ok', code: 200, message: 'Deleted chat' } as T;
     }
 
@@ -211,7 +223,7 @@ export async function handleMockRequest<T = ApiResponse>(
       requireToken();
       const chatid = Number(params.chatid);
       db.invites = db.invites.filter((i) => i.chatid !== chatid);
-      saveMockDb(db);
+      persistMockDb(db);
       return { status: 'ok', code: 200, message: 'Invite rejected' } as T;
     }
 
@@ -255,13 +267,18 @@ export async function handleMockRequest<T = ApiResponse>(
       let photoid: string | null = null;
       let fileid: string | null = null;
 
-      if (typeof params.photo === 'string' && params.photo) {
-        photoid = `photo_${id}`;
-        db.photos[photoid] = params.photo;
-      }
-      if (typeof params.file === 'string' && params.file) {
-        fileid = `file_${id}`;
-        db.files[fileid] = params.file;
+      try {
+        if (typeof params.photo === 'string' && params.photo) {
+          photoid = `photo_${id}`;
+          await putMockMedia(db, 'photos', photoid, params.photo);
+        }
+        if (typeof params.file === 'string' && params.file) {
+          fileid = `file_${id}`;
+          await putMockMedia(db, 'files', fileid, params.file);
+        }
+      } catch (err) {
+        console.warn('[HEy! Mock] Anhang konnte nicht gespeichert werden:', err);
+        throwError(413, 'Mock-Server: Anhang konnte nicht gespeichert werden (Speicher voll).');
       }
 
       const now = new Date();
@@ -281,7 +298,7 @@ export async function handleMockRequest<T = ApiResponse>(
         position: typeof params.position === 'string' ? params.position : null,
       };
       db.messages.push(msg);
-      saveMockDb(db);
+      persistMockDb(db);
 
       return { status: 'ok', code: 200, message: 'Message posted' } as T;
     }
