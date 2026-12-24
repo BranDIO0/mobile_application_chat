@@ -18,6 +18,7 @@ function setup({ platform = 'ios', canceled = false, pickedImage = false, docume
       useState: initial => { const i = si++; if (!(i in states)) states[i] = initial; return [states[i], value => { states[i] = typeof value === 'function' ? value(states[i]) : value; }]; },
       useRef: initial => { const i = ri++; return refs[i] ??= { current: initial }; },
       useEffect: fn => { const i = ei++; if (!effects.has(i)) { effects.add(i); fn(); } },
+      useLayoutEffect: fn => { const i = ei++; if (!effects.has(i)) { effects.add(i); fn(); } },
     },
     'react-native': { Keyboard: { dismiss() {}, addListener: () => ({ remove() {} }) }, BackHandler: { addEventListener: () => ({ remove() {} }) }, useWindowDimensions: () => ({ width: 390, height: 844 }), Platform: { OS: platform }, StyleSheet: { create: x => x } },
     'expo-image-picker': { launchImageLibraryAsync: async () => ({ canceled, assets: [{ uri: 'cache://photo.jpg', width: 400, height: 600, fileName: 'photo.jpg', mimeType: 'image/jpeg' }] }) },

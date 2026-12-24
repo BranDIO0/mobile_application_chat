@@ -38,6 +38,7 @@ function setup({ cached, downloaded = PNG, downloadFails = false, sendFails = fa
     '../../data/catalog': { isDozentUser: () => false },
     '../../utils/chatStorage': { putOutboxItem: async item => queued.push(item) },
     '../../utils/messageExtrasStorage': {}, '../../utils/offlineCommandQueue': {},
+    '../../utils/roomParser': { formatTodayDateKey: () => '2026-12-14' },
     '../../utils/room/messageProtocol': { buildForwardPrefix: () => '[FWD]' },
     './chatHelpers': { formatNowTime: () => '12:00', isNetworkOrOfflineError: err => err.message === 'network' },
   });
