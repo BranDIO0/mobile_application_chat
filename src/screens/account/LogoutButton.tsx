@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { LogOut } from 'lucide-react-native';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
-import { useAuthContext } from '../../context/AppContext';
+import { useAuthContext, useServerState } from '../../context/AppContext';
 import { useTheme } from '../../theme/theme';
 
 export function LogoutButton({
@@ -13,10 +13,34 @@ export function LogoutButton({
   showIcon?: boolean;
 }) {
   const { logout } = useAuthContext();
+  const { outboxQueue, isOffline, flushOutboxQueue, flushingOutbox } = useServerState();
   const { colors, fs, radii } = useTheme();
   const [open, setOpen] = useState(false);
 
   const isDanger = variant === 'danger';
+  // Offline geschriebene Nachrichten in der Warteschlange gehen beim Abmelden verloren.
+  const pendingCount = outboxQueue.length;
+  const hasPending = pendingCount > 0;
+
+  const pendingWarning = hasPending ? (
+    <View
+      style={[
+        styles.pendingBox,
+        { backgroundColor: colors.warnBg, borderColor: 'rgba(180, 83, 9, 0.35)' },
+      ]}
+    >
+      <Text style={{ fontSize: fs(13), fontWeight: '700', color: colors.warn, textAlign: 'center' }}>
+        {pendingCount === 1
+          ? 'Du hast 1 Nachricht, die noch nicht gesendet wurde.'
+          : `Du hast ${pendingCount} Nachrichten, die noch nicht gesendet wurden.`}
+      </Text>
+      <Text style={{ fontSize: fs(12), color: colors.g700, textAlign: 'center' }}>
+        {isOffline
+          ? 'Du bist offline. Senden ist erst wieder möglich, wenn du online bist. Beim Abmelden gehen sie verloren.'
+          : 'Sende sie jetzt, sonst gehen sie beim Abmelden verloren.'}
+      </Text>
+    </View>
+  ) : undefined;
 
   return (
     <>
@@ -49,8 +73,22 @@ export function LogoutButton({
         icon={<LogOut size={30} color={colors.red} />}
         title="Abmelden?"
         description="Möchtest du dich wirklich abmelden? Lokale Caches und Entwürfe werden gelöscht."
-        confirmLabel="Abmelden"
+        confirmLabel={hasPending ? 'Verwerfen und abmelden' : 'Abmelden'}
         busyLabel="Melde ab…"
+        warningBox={pendingWarning}
+        extraAction={
+          hasPending
+            ? {
+                label: 'Jetzt senden',
+                busyLabel: 'Wird gesendet…',
+                disabled: isOffline,
+                busy: flushingOutbox,
+                // Nach dem Senden bleibt der Dialog offen; ist die Schlange leer, wird er
+                // automatisch zum normalen Abmelde-Dialog.
+                onPress: flushOutboxQueue,
+              }
+            : undefined
+        }
         onConfirm={logout}
         onClose={() => setOpen(false)}
       />
@@ -66,5 +104,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 8,
     borderWidth: 1,
+  },
+  pendingBox: {
+    width: '100%',
+    padding: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    gap: 4,
+    marginTop: 4,
   },
 });

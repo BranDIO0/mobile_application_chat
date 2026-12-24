@@ -11,8 +11,20 @@ interface ConfirmDialogProps {
   busyLabel?: string;
   cancelLabel?: string;
   warningBox?: ReactNode;
+  /** Optionale Zusatzaktion über dem Bestätigen-Button; schließt den Dialog nicht. */
+  extraAction?: ConfirmDialogExtraAction;
   onConfirm: () => Promise<void> | void;
   onClose: () => void;
+}
+
+export interface ConfirmDialogExtraAction {
+  label: string;
+  busyLabel?: string;
+  /** Button sichtbar, aber nicht bedienbar (z. B. offline). */
+  disabled?: boolean;
+  /** Läuft die Aktion bereits von außen (z. B. automatischer Versand)? */
+  busy?: boolean;
+  onPress: () => Promise<void> | void;
 }
 
 /**
@@ -27,11 +39,16 @@ export function ConfirmDialog({
   busyLabel = 'Bitte warten…',
   cancelLabel = 'Abbrechen',
   warningBox,
+  extraAction,
   onConfirm,
   onClose,
 }: ConfirmDialogProps) {
   const { colors, fs, radii } = useTheme();
-  const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<'confirm' | 'extra' | null>(null);
+  const extraBusy = busyAction === 'extra' || Boolean(extraAction?.busy);
+  // Während irgendeine Aktion läuft, sind alle Buttons gesperrt.
+  const busy = busyAction !== null || extraBusy;
+  const extraDisabled = busy || Boolean(extraAction?.disabled);
 
   return (
     <Modal
@@ -54,15 +71,43 @@ export function ConfirmDialog({
           </Text>
           {warningBox}
           <View style={styles.actions}>
+            {extraAction && (
+              <Pressable
+                disabled={extraDisabled}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: extraDisabled, busy: extraBusy }}
+                onPress={async () => {
+                  if (extraDisabled) return;
+                  setBusyAction('extra');
+                  try {
+                    await extraAction.onPress();
+                  } finally {
+                    setBusyAction(null);
+                  }
+                }}
+                style={[
+                  styles.btn,
+                  {
+                    backgroundColor: colors.navy,
+                    borderRadius: radii.md,
+                    opacity: extraDisabled ? 0.45 : 1,
+                  },
+                ]}
+              >
+                <Text style={{ color: '#ffffff', fontWeight: '700', fontSize: fs(14) }}>
+                  {extraBusy ? (extraAction.busyLabel ?? busyLabel) : extraAction.label}
+                </Text>
+              </Pressable>
+            )}
             <Pressable
               disabled={busy}
               onPress={async () => {
                 if (busy) return;
-                setBusy(true);
+                setBusyAction('confirm');
                 try {
                   await onConfirm();
                 } finally {
-                  setBusy(false);
+                  setBusyAction(null);
                   onClose();
                 }
               }}
@@ -72,7 +117,7 @@ export function ConfirmDialog({
               ]}
             >
               <Text style={{ color: '#ffffff', fontWeight: '700', fontSize: fs(14) }}>
-                {busy ? busyLabel : confirmLabel}
+                {busyAction === 'confirm' ? busyLabel : confirmLabel}
               </Text>
             </Pressable>
             <Pressable
