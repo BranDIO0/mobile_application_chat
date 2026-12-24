@@ -11,6 +11,7 @@ import {
   resolveMimeType,
   triggerWebBlobDownload,
 } from './fileToBase64';
+import { PermissionDeniedError } from './permissions';
 
 let tempDirCounter = 0;
 
@@ -176,7 +177,13 @@ export async function saveMediaToDevice(params: {
   if (isImg) {
     const perm = await MediaLibrary.requestPermissionsAsync(true);
     if (!perm.granted) {
-      throw new Error('Bitte Zugriff auf Fotos/Galerie erlauben, um das Bild zu speichern');
+      // Nach dauerhafter Ablehnung fragt das System nicht erneut → Aufrufer bietet Einstellungen an.
+      throw new PermissionDeniedError(
+        perm.canAskAgain
+          ? 'Bitte Zugriff auf Fotos/Galerie erlauben, um das Bild zu speichern'
+          : 'Zugriff auf Fotos wurde abgelehnt. Bitte in den Einstellungen erlauben.',
+        perm.canAskAgain,
+      );
     }
 
     // Album-APIs brauchen Lesezugriff; bei „Nur Fotos hinzufügen“ nur saveToLibraryAsync nutzen.
