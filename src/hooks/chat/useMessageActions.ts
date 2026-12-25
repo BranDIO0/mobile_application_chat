@@ -20,6 +20,7 @@ import {
 } from '../../data/catalog';
 import type { UserRole } from '../useAuth';
 import type { SelectedAttachment } from '../../utils/fileToBase64';
+import { getAttachmentSizeError, getUploadErrorMessage } from '../../utils/attachmentLimits';
 import { encodeWaveform } from '../../utils/voiceFormatting';
 import { formatTodayDateKey } from '../../utils/roomParser';
 import {
@@ -353,6 +354,13 @@ export function useMessageActions({
     const target = channel(chId) ?? activeChannel;
     if (!token || target.archived) return;
 
+    // #93: letzte Sicherung für alle Wege (Büroklammer, Kamera, Sprachnachricht).
+    const sizeError = selectedFile ? getAttachmentSizeError(selectedFile.sizeBytes) : null;
+    if (sizeError) {
+      toast(sizeError);
+      return;
+    }
+
     const tempId = `temp-file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const timeLabel = formatNowTime();
     const cleanCaption = captionText?.trim() || undefined;
@@ -466,7 +474,8 @@ export function useMessageActions({
         });
       } else {
         updateOptimisticStatus(target.id, tempId, 'failed');
-        toast(formatError(e));
+        // #110: verständliche Meldung statt „fetch failed: The network connection was lost.“
+        toast(getUploadErrorMessage(e) ?? formatError(e));
       }
     }
   };
