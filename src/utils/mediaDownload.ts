@@ -11,6 +11,7 @@ import {
   resolveMimeType,
   triggerWebBlobDownload,
 } from './fileToBase64';
+import { PermissionBlockedError } from './permissionSettings';
 
 let tempDirCounter = 0;
 
@@ -176,6 +177,13 @@ export async function saveMediaToDevice(params: {
   if (isImg) {
     const perm = await MediaLibrary.requestPermissionsAsync(true);
     if (!perm.granted) {
+      if (perm.canAskAgain === false) {
+        // iOS/Android fragen nicht erneut – nur über die Einstellungen lösbar (#92).
+        throw new PermissionBlockedError(
+          'photos',
+          'Der Zugriff auf deine Fotos wurde abgelehnt. Du kannst ihn in den Einstellungen wieder erlauben.',
+        );
+      }
       throw new Error('Bitte Zugriff auf Fotos/Galerie erlauben, um das Bild zu speichern');
     }
 
