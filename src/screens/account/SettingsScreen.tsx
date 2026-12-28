@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
-import { ChevronRight, HardDrive, Trash2 } from 'lucide-react-native';
+import { ChevronRight, HardDrive, Trash2, UserX } from 'lucide-react-native';
 import { formatError } from '../../api/client';
 import { SubHeader } from '../../components/Layout';
+import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { AccessTokenInput } from '../../components/common/AccessTokenInput';
 import { ServerModeSelector } from '../../components/common/ServerModeSelector';
 import { useAuthContext, useServerState, useUI } from '../../context/AppContext';
@@ -27,6 +28,7 @@ export function Settings() {
     useServerState();
   const { colors, fs, radii } = useTheme();
   const [deleting, setDeleting] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
   const setFlag = (k: 'highContrast' | 'showTabLabels' | 'reducedMotion' | 'contextualHelp') => (v: boolean) =>
     setSettings({ ...s, [k]: v });
@@ -399,7 +401,7 @@ export function Settings() {
           <LogoutButton variant="secondary" />
           <Pressable
             disabled={deleting}
-            onPress={() => void handleDeleteAccount()}
+            onPress={() => setConfirmDeleteOpen(true)}
             style={({ pressed }) => [
               styles.actionBtn,
               {
@@ -414,6 +416,16 @@ export function Settings() {
               {deleting ? 'Lösche Konto…' : 'Konto löschen'}
             </Text>
           </Pressable>
+          <ConfirmDialog
+            visible={confirmDeleteOpen}
+            icon={<UserX size={30} color={colors.red} />}
+            title="Konto endgültig löschen?"
+            description={`Dein Konto „${userId}“ wird dauerhaft vom Server gelöscht und du wirst abgemeldet. Lokale Daten auf diesem Gerät werden entfernt. Das lässt sich nicht rückgängig machen.`}
+            confirmLabel="Konto löschen"
+            busyLabel="Lösche Konto…"
+            onConfirm={handleDeleteAccount}
+            onClose={() => setConfirmDeleteOpen(false)}
+          />
         </View>
         <Text
           style={{
