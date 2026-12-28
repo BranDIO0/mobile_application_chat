@@ -285,10 +285,10 @@ export function FileView() {
           <View style={styles.fileLoaderBox}>
             <ActivityIndicator size="large" color={colors.navy} />
             <Text style={{ fontSize: fs(14), fontWeight: '700', color: colors.g900 }}>
-              Lade {isImg ? 'Foto (getphoto)' : 'Datei (getfile)'} vom Server…
+              Lade {isImg ? 'Foto' : 'Datei'} vom Server…
             </Text>
             <Text style={{ fontSize: fs(12), color: colors.g500, textAlign: 'center' }}>
-              On-Demand-Abruf · Wird im LRU-Medien-Cache abgelegt
+              Wird beim Öffnen heruntergeladen
             </Text>
           </View>
         ) : isImg && previewImageUri && previewImageUri !== '#' ? (
@@ -355,14 +355,14 @@ export function FileView() {
             <>
               <Check size={13} color={colors.success} strokeWidth={2.6} />
               <Text style={{ fontSize: fs(12), fontWeight: '700', color: colors.success }}>
-                Lokal im LRU-Medien-Cache verfügbar
+                Auf diesem Gerät gespeichert
               </Text>
             </>
           ) : (
             <>
               <CloudDownload size={13} color={colors.navy} strokeWidth={2.4} />
               <Text style={{ fontSize: fs(12), fontWeight: '700', color: colors.navy }}>
-                On-Demand via {isImg ? 'getphoto' : 'getfile'}
+                Wird beim Öffnen vom Server geladen
               </Text>
             </>
           )}

@@ -262,7 +262,7 @@ export function Settings() {
 
         {/* 3. Medien-Speicher & Cache */}
         <Text style={[styles.secHeading, { color: colors.g500, fontSize: fs(12) }]}>
-          MEDIEN-SPEICHER & CACHE (LRU / TTL)
+          GESPEICHERTE MEDIEN
         </Text>
         <View
           style={[
