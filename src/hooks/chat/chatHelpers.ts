@@ -9,6 +9,7 @@ import {
   parseReactionCommand,
 } from '../../utils/room/messageProtocol';
 import { parsePinToggleCommand } from '../../utils/roomParser';
+import { canChangeImportant } from '../../utils/pinPermissions';
 
 export { isNetworkOrOfflineError };
 
@@ -64,7 +65,12 @@ export function mergeRoomMessages(
 
   const remainingOptimistic = existing.filter((m) => Boolean(m.clientTempId));
   const confirmedById = new Map<string, Msg>();
-  const toggleCommands: Array<{ targetMsgId: string; important: boolean }> = [];
+  const toggleCommands: Array<{
+    targetMsgId: string;
+    important: boolean;
+    actorId: string;
+    actorIsDozent: boolean;
+  }> = [];
   const reactionCommands: Array<{
     targetMsgId: string;
     emoji: string;
@@ -83,7 +89,11 @@ export function mergeRoomMessages(
   for (const serverMsg of incomingServerMsgs) {
     const pinCmd = parsePinToggleCommand(serverMsg.text);
     if (pinCmd) {
-      toggleCommands.push(pinCmd);
+      toggleCommands.push({
+        ...pinCmd,
+        actorId: (serverMsg.senderId || '').trim().toLowerCase(),
+        actorIsDozent: Boolean(serverMsg.dozent),
+      });
       continue;
     }
 
@@ -151,6 +161,7 @@ export function mergeRoomMessages(
 
   for (const cmd of toggleCommands) {
     const target = confirmedById.get(cmd.targetMsgId);
+    if (!canChangeImportant(target, cmd.actorId, cmd.actorIsDozent)) continue;
     if (target && !target.deleted && target.important !== cmd.important) {
       confirmedById.set(cmd.targetMsgId, { ...target, important: cmd.important });
       changed = true;

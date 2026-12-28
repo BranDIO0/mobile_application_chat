@@ -15,7 +15,7 @@ export function PinnedMessagesBar({
   channel: Channel;
   onJumpToMessage?: (msgId: string) => void;
 }) {
-  const { toggleMessageImportant } = useServerState();
+  const { toggleMessageImportant, canToggleImportant } = useServerState();
   const { colors, fs } = useTheme();
   const [expanded, setExpanded] = useState(false);
 
@@ -79,7 +79,7 @@ export function PinnedMessagesBar({
               <ChevronDown size={14} color={colors.navy} />
             )}
           </Pressable>
-        ) : !channel.archived ? (
+        ) : !channel.archived && canToggleImportant(latest) ? (
           <Pressable
             onPress={() => void toggleMessageImportant(channel.id, latest.id, false)}
             style={styles.pinnedUnpinBtn}
@@ -119,7 +119,7 @@ export function PinnedMessagesBar({
                     {summary}
                   </Text>
                 </Pressable>
-                {!channel.archived && (
+                {!channel.archived && canToggleImportant(m) && (
                   <Pressable
                     onPress={() => void toggleMessageImportant(channel.id, m.id, false)}
                     style={styles.pinnedUnpinBtn}

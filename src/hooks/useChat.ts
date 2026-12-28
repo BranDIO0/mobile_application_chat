@@ -475,6 +475,7 @@ export function useChat({
     ...roomActions,
     sendMessage: messageActions.sendMessage,
     toggleMessageImportant: messageActions.toggleMessageImportant,
+    canToggleImportant: messageActions.canToggleImportant,
     toggleMessageReaction,
     forwardMessages,
     deleteOwnMessages,

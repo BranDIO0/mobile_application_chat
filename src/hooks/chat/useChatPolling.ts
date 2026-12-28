@@ -11,6 +11,7 @@ import {
 } from '../../utils/messageExtrasStorage';
 import { parseReactionCommand } from '../../utils/room/messageProtocol';
 import { parseChatMessage, parsePinToggleCommand } from '../../utils/roomParser';
+import { canChangeImportant } from '../../utils/pinPermissions';
 import {
   CHAT_POLL_INTERVAL_MS,
   LIST_POLL_INTERVAL_MS,
@@ -153,6 +154,14 @@ export function useChatPolling({
         for (const parsed of parsedMsgs) {
           const cmd = parsePinToggleCommand(parsed.text);
           if (cmd) {
+            // #134: Befehle von Personen ohne Berechtigung (z. B. Studierende bei
+            // Dozenten-Nachrichten) werden ignoriert.
+            const target =
+              parsedMsgs.find((m) => m.id === cmd.targetMsgId) ??
+              channelsRef.current
+                .find((c) => c.id === chatIdStr)
+                ?.messages.find((m) => m.id === cmd.targetMsgId);
+            if (!canChangeImportant(target, parsed.senderId, Boolean(parsed.dozent))) continue;
             const roomMap = { ...(pinOverridesRef.current[chatIdStr] ?? {}) };
             roomMap[cmd.targetMsgId] = cmd.important;
             pinOverridesRef.current = { ...pinOverridesRef.current, [chatIdStr]: roomMap };
