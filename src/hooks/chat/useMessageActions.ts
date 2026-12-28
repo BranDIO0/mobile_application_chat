@@ -39,6 +39,7 @@ import {
 import { buildReplyPrefix } from '../../utils/room/messageProtocol';
 import { buildPinToggleCommand, formatFileSize } from '../../utils/roomParser';
 import { formatNowTime, isNetworkOrOfflineError } from './chatHelpers';
+import { canChangeImportant } from '../../utils/pinPermissions';
 
 interface UseMessageActionsParams {
   token: string | null;
@@ -305,10 +306,24 @@ export function useMessageActions({
     }
   };
 
+  /** #134: Darf die angemeldete Person die Wichtig-Markierung dieser Nachricht ändern? */
+  const canToggleImportant = (msg: Msg): boolean => {
+    if (msg.from === 'self') return true;
+    return canChangeImportant(
+      msg,
+      userId,
+      userRole === 'dozent' || userRole === 'admin' || isDozentUser(userId),
+    );
+  };
+
   const toggleMessageImportant = async (chId: string, msgId: string, forceState?: boolean) => {
     const target = channel(chId) ?? activeChannel;
     const msg = target.messages.find((m) => m.id === msgId);
     if (!msg) return;
+    if (!canToggleImportant(msg)) {
+      toast('Die Markierung von Dozierenden-Nachrichten können nur Dozierende ändern');
+      return;
+    }
 
     const nextImportant = forceState !== undefined ? forceState : !msg.important;
     const roomMap = { ...(pinOverridesRef.current[target.id] ?? {}) };
@@ -517,6 +532,7 @@ export function useMessageActions({
     flushOutboxQueue,
     sendMessage,
     toggleMessageImportant,
+    canToggleImportant,
     attachFile,
     retryMessage,
   };

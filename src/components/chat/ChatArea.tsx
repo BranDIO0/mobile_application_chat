@@ -57,7 +57,8 @@ export function ChatArea({
 }) {
   const { openFile, toast, typing } = useUI();
   const { userId } = useAuthContext();
-  const { retryMessage, toggleMessageImportant, toggleMessageReaction } = useServerState();
+  const { retryMessage, toggleMessageImportant, toggleMessageReaction, canToggleImportant } =
+    useServerState();
   const { colors, fs } = useTheme();
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const msgPositionsRef = useRef<Record<string, number>>({});
@@ -286,7 +287,7 @@ export function ChatArea({
       });
     }
 
-    if (!channel.archived) {
+    if (!channel.archived && canToggleImportant(menuMessage)) {
       actions.push({
         id: 'pin',
         label: menuMessage.important
@@ -317,6 +318,7 @@ export function ChatArea({
 
     return actions;
   }, [
+    canToggleImportant,
     channel.archived,
     channel.id,
     colors.g700,

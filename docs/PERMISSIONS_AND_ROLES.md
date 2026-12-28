@@ -25,6 +25,8 @@ Standardmäßig startet jede Person in der Rolle **`admin`**, damit alle Funktio
 | **Unterräume (Lerngruppe, Übungsblatt, Projekt) erstellen (`createSubgroup`)** | ✅ Ja | ✅ Ja | ✅ Ja |
 | **Freie Gruppen erstellen (`createCustomGroup`)** | ✅ Ja | ✅ Ja | ✅ Ja |
 | **Kennzeichnung im Chat (`[Dozent]`-Badge an Nachrichten)** | ➖ Nur bei Dozenten-Kennung | ✅ Automatisch bei jeder Nachricht | ❌ Nein |
+| **„Wichtig“-Markierung eigener und studentischer Nachrichten setzen/lösen** | ✅ Ja | ✅ Ja | ✅ Ja |
+| **„Wichtig“-Markierung von Dozierenden-Nachrichten setzen/lösen** | ✅ Ja | ✅ Ja | ❌ Nein *(Button ausgeblendet, fremde `PIN_TOGGLE`-Befehle werden ignoriert)* |
 | **Eigene Unterräume & eigene freie Gruppen löschen** | ✅ Ja | ✅ Ja | ✅ Ja |
 | **Fremde Unterräume & fremde freie Gruppen löschen** | ✅ Ja *(Admin-Override)* | ❌ Nein | ❌ Nein |
 | **Eigene Module (inkl. Kaskaden-Löschung aller Unterräume) löschen** | ✅ Ja | ✅ Ja | ❌ Nein |
