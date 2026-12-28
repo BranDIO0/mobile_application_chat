@@ -16,6 +16,7 @@ import {
   buildCustomGroupRoomName,
   buildModuleMainRoomName,
   buildSubgroupRoomName,
+  getStoredSubgroupName,
   isRoomJoinedByUser,
   parseChatRoom,
   sanitizeServerToken,
@@ -257,6 +258,9 @@ export function useRoomActions(params: UseRoomActionsParams) {
     const mod = modules.find((m) => m.id === moduleId);
     if (!mod || !token) return undefined;
     const rawName = buildSubgroupRoomName(mod, name, type, activeSemesterCode);
+    // Name so, wie er auf dem Server gespeichert wird (ggf. gekürzt) – damit Meldung,
+    // Chatliste und spätere Server-Daten übereinstimmen (#133).
+    const storedName = getStoredSubgroupName(mod, name, type, activeSemesterCode);
     try {
       const res = await chatApi.createChat(token, rawName);
       const newChatId = Number(res.chatid);
@@ -267,7 +271,7 @@ export function useRoomActions(params: UseRoomActionsParams) {
         id: newId,
         chatid: newChatId,
         rawName,
-        name: name.trim(),
+        name: storedName,
         icon: '💬',
         moduleId,
         semesterCode: activeSemesterCode,
@@ -283,7 +287,7 @@ export function useRoomActions(params: UseRoomActionsParams) {
       setSubgroupModal(null);
       onActionComplete();
       markOb(2);
-      toast(`${type} „${name.trim()}“ erstellt (#${newChatId})`);
+      toast(`${type} „${storedName}“ erstellt (#${newChatId})`);
       if (screen !== 'chat') navigate('chat');
       void reloadRooms();
       return newId;

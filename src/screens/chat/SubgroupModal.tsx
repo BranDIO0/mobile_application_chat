@@ -13,7 +13,7 @@ import { OfflineNotice } from '../../components/common/OfflineNotice';
 import { SelectField } from '../../components/SelectField';
 import { useServerState, useUI } from '../../context/AppContext';
 import { useTheme } from '../../theme/theme';
-import { buildSubgroupRoomName } from '../../utils/roomParser';
+import { getStoredNameLength, getSubgroupNameBudget } from '../../utils/roomParser';
 
 const SUBGROUP_TYPE_OPTIONS = [
   { value: 'Lerngruppe', label: 'Lerngruppe' },
@@ -43,12 +43,20 @@ export function SubgroupModal() {
   const currentMod = modules.find((m) => m.id === selectedModId) ?? joinedMods[0];
   if (!currentMod) return null;
 
-  const previewName = buildSubgroupRoomName(
-    currentMod,
-    name.trim() || 'Name',
-    type,
-    activeSemesterCode,
-  );
+  // Der Server erlaubt 30 Zeichen pro Raumname; davon belegt das Präfix
+  // (z. B. „WS26_MOD_Mathe_1_SUBS_“) je nach Modul 21–28 Zeichen (#133).
+  const nameBudget = getSubgroupNameBudget(currentMod, type, activeSemesterCode);
+  const usedChars = getStoredNameLength(name);
+  const remainingChars = Math.max(0, nameBudget - usedChars);
+  const handleNameChange = (next: string) => {
+    // Nur so viel annehmen, wie auf dem Server gespeichert werden kann
+    // (auch beim Einfügen längerer Texte), statt später still abzuschneiden.
+    let limited = next;
+    while (limited.length > 0 && getStoredNameLength(limited) > nameBudget) {
+      limited = limited.slice(0, -1);
+    }
+    setName(limited);
+  };
   const modOptions = joinedMods.map((m) => ({ value: m.id, label: `${m.short} — ${m.full}` }));
 
   return (
@@ -93,7 +101,7 @@ export function SubgroupModal() {
                 </Text>
                 <TextInput
                   value={name}
-                  onChangeText={setName}
+                  onChangeText={handleNameChange}
                   placeholder="z. B. Lerngruppe B"
                   placeholderTextColor={colors.g500}
                   autoFocus
@@ -109,8 +117,16 @@ export function SubgroupModal() {
                     },
                   ]}
                 />
-                <Text style={{ fontSize: fs(11.5), color: colors.g500 }}>
-                  Gespeichert als {previewName} ({previewName.length}/30 Zeichen)
+                <Text
+                  style={{
+                    fontSize: fs(11.5),
+                    color: remainingChars === 0 ? colors.red : colors.g500,
+                  }}
+                >
+                  {remainingChars === 1
+                    ? 'Noch 1 Zeichen frei'
+                    : `Noch ${remainingChars} von ${nameBudget} Zeichen frei`}
+                  {usedChars > nameBudget ? ' – der Name wird gekürzt' : ''}
                 </Text>
               </View>
 
