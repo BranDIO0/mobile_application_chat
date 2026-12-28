@@ -191,7 +191,7 @@ export function RoomMedia() {
                       ]}
                     >
                       <Text style={{ color: '#ffffff', fontSize: 9.5, fontWeight: '700' }}>
-                        {cached ? 'Lokal' : 'getphoto'}
+                        {cached ? 'Lokal' : 'Server'}
                       </Text>
                     </View>
                   </View>
@@ -269,14 +269,14 @@ export function RoomMedia() {
                 Lokaler Medien-Speicher (Auto-Bereinigung)
               </Text>
               <Text style={{ fontSize: fs(11.5), color: colors.g500 }}>
-                {mediaCacheStats.count} von max. {mediaCacheStats.maxItems} Dateien gecacht (
-                {formatFileSize(mediaCacheStats.totalBytes)} / 15 MB · TTL: 14 Tage)
+                {mediaCacheStats.count} von max. {mediaCacheStats.maxItems} Dateien gespeichert (
+                {formatFileSize(mediaCacheStats.totalBytes)} / 15 MB · nach 14 Tagen ohne Nutzung gelöscht)
               </Text>
             </View>
           </View>
           <Text style={{ fontSize: fs(11.5), color: colors.g600 }}>
             Ältere Bilder werden automatisch aus dem Gerätespeicher entfernt und erst bei Bedarf
-            erneut über getphoto / getfile geladen.
+            erneut vom Server geladen.
           </Text>
           {mediaCacheStats.count > 0 && (
             <Pressable
