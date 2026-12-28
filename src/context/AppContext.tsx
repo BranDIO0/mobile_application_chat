@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, type ReactNode } from 'react';
-import { formatError } from '../api/client';
+import { ApiError, formatError } from '../api/client';
+import { getAuthErrorMessage } from '../utils/authErrors';
 import { chatApi } from '../api/chatApi';
 import type { ServerMode } from '../api/mockServer';
 import { useAuth } from '../hooks/useAuth';
@@ -107,6 +108,17 @@ function useAppState() {
     }
   }, [auth.token, auth.isSessionReady, auth.remember, ui]);
 
+  /**
+   * #137: Fehler bei Login/Registrierung nur einmal (unter dem Formular) und ohne
+   * Fehlercode anzeigen. Der Code landet nur in der Entwickler-Konsole.
+   */
+  const toAuthErrorMessage = (err: unknown): string => {
+    const code = err instanceof ApiError ? err.code : undefined;
+    const fallback = formatError(err);
+    if (code !== undefined) console.warn(`[auth] Fehler ${code}: ${fallback}`);
+    return getAuthErrorMessage(code, fallback);
+  };
+
   const login = async (id: string, password: string, keep: boolean): Promise<string | null> => {
     const cleanId = id.trim().toLowerCase();
     if (!cleanId) {
@@ -138,9 +150,7 @@ function useAppState() {
       ui.reset(ui.onboarded ? 'chats' : 'onboarding', 'push');
       return null;
     } catch (err) {
-      const msg = formatError(err);
-      ui.toast(msg);
-      return msg;
+      return toAuthErrorMessage(err);
     }
   };
 
@@ -167,9 +177,7 @@ function useAppState() {
       ui.reset('onboarding', 'push');
       return null;
     } catch (err) {
-      const msg = formatError(err);
-      ui.toast(msg);
-      return msg;
+      return toAuthErrorMessage(err);
     }
   };
 
