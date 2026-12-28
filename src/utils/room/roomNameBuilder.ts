@@ -68,18 +68,54 @@ export function buildModuleMainRoomName(
   return clampRoomName(`${semCode.toUpperCase()}_MOD_${modKey}_MAIN`);
 }
 
+function buildSubgroupPrefix(mod: Module, type: string, semCode: string): string {
+  const modKey = sanitizeServerToken(mod.slug || mod.short).slice(0, 10) || 'Mod';
+  const kind = type === 'Übungsblatt' ? 'SUBE' : type === 'Projekt' ? 'SUBP' : 'SUBS';
+  return `${semCode.toUpperCase()}_MOD_${modKey}_${kind}_`;
+}
+
+/**
+ * Number of characters left for the subgroup name after the server prefix
+ * (e.g. "WS26_MOD_Mathe_1_SUBS_"), so the room name stays within 30 characters.
+ */
+export function getSubgroupNameBudget(
+  mod: Module,
+  type = 'Lerngruppe',
+  semCode: string = getActiveSemesterCode(),
+): number {
+  return Math.max(2, MAX_CHATNAME_LENGTH - buildSubgroupPrefix(mod, type, semCode).length);
+}
+
+/** Length of a subgroup name as it is stored on the server (umlauts become two letters). */
+export function getStoredNameLength(name: string): number {
+  return sanitizeServerToken(name).length;
+}
+
 export function buildSubgroupRoomName(
   mod: Module,
   subgroupName: string,
   type = 'Lerngruppe',
   semCode: string = getActiveSemesterCode(),
 ): string {
-  const modKey = sanitizeServerToken(mod.slug || mod.short).slice(0, 10) || 'Mod';
-  const kind = type === 'Übungsblatt' ? 'SUBE' : type === 'Projekt' ? 'SUBP' : 'SUBS';
-  const prefix = `${semCode.toUpperCase()}_MOD_${modKey}_${kind}_`;
-  const maxSubLen = Math.max(2, MAX_CHATNAME_LENGTH - prefix.length);
+  const prefix = buildSubgroupPrefix(mod, type, semCode);
+  const maxSubLen = getSubgroupNameBudget(mod, type, semCode);
   const subKey = sanitizeServerToken(subgroupName).slice(0, maxSubLen) || 'Gruppe';
   return clampRoomName(`${prefix}${subKey}`);
+}
+
+/**
+ * Display name of a subgroup exactly as other members will see it after the
+ * room list is reloaded (shortened, umlauts replaced, underscores as spaces).
+ */
+export function getStoredSubgroupName(
+  mod: Module,
+  subgroupName: string,
+  type = 'Lerngruppe',
+  semCode: string = getActiveSemesterCode(),
+): string {
+  const prefix = buildSubgroupPrefix(mod, type, semCode);
+  const raw = buildSubgroupRoomName(mod, subgroupName, type, semCode);
+  return raw.slice(prefix.length).replace(/_/g, ' ').trim();
 }
 
 export function buildCustomGroupRoomName(groupName: string): string {
