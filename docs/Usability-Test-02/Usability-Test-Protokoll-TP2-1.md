@@ -1,15 +1,17 @@
-# Usability-Test-Protokoll – TP2 (HEy! Chat)
+# Usability-Test-Protokoll – TP1 / TP2-1 (HEy! Chat)
 
-## 1. Test-Metadaten
+## 1. Test-Metadaten & Datenschutz
 
 | Feld | Angabe |
 |---|---|
-| **Testperson** | `TP2` (Student, 23 Jahre, Studiengang: Softwaretechnik – anonymisiert) |
+| **Testperson (anonymisiert)** | `TP1` *(Dateikürzel: `TP2-1`, ursprünglich im Entwurf als `TP2` geführt – Student, 23 Jahre, Studiengang: Softwaretechnik – anonymisiert)* |
+| **Kontext** | `[ ]` Im Kurs · `[ ]` Außerhalb des Kurses *(bitte ergänzen)* |
 | **Datum** | `28.12.2026` |
-| **Moderatorin** | Asinas (`AsinasEsber`) |
+| **Moderation / Protokoll** | Moderation: Asinas (`AsinasEsber`) · Protokoll: `________` *(bitte ergänzen)* |
 | **Testgerät / Plattform** | iPhone (`iOS`) über **Expo Go** |
 | **Modus / Server** | **HSE-Live** (Live-Server mit echten Daten) |
 | **Methode** | Moderierter Think-Aloud-Test + Abschlussinterview + SUS |
+| **Datenschutz & Einverständnis** | `[X]` Keine personenbezogenen Daten / anonymisierte Auswertung · `[X]` Keine Aufnahme *(bitte bei Bedarf anpassen)* |
 
 ---
 
@@ -19,24 +21,27 @@
 |---|---|---|
 | **Aufgaben-Erfolgsrate (`Erfolgsrate`)** | **`100 %`** (`10 / 10`) | `9 / 10` (`90 %`) **ohne Hilfe**, `1 / 10` (`10 %`) **mit Hinweis** (Modulkatalog-Filter), `0 %` Abbruch |
 | **Median-Zeit (`Median-Zeit`)** | **`42,5 s`** | über alle 10 gestoppten Aufgaben (Mittelwert: `55,2 s`, Min: `20 s`, Max: `140 s`) |
-| **SUS-Score** | **`92,5 / 100`** | 
+| **Bedienfehler gesamt** | **`1`** *(aus Protokoll abgeleitet)* | 1× Orientierungsproblem / Hinweis nötig beim Modulkatalog-Filter (Aufgabe 2); alle übrigen Aufgaben fehlerfrei (`0`) |
+| **SUS-Score** | **`92,5 / 100`** | Benchmark: `68` |
 
 ---
 
-## 3. Aufgaben-Auswertung & Zeiten
+## 3. Aufgaben-Auswertung, Szenario-Zuordnung, Zeiten & Fehler
 
-| Nr. | Funktionsbereich / Aufgabe | Zeit (`s`) | Ergebnis | Beobachtungen & Kommentare |
-|---|---|---:|---|---|
-| 1 | **Signup / Login** | `60 s` | Ohne Hilfe | Verständlicher Ablauf; Account-Erstellung & Anmeldung liefen reibungslos. |
-| 2 | **Modulkatalog** | `90 s` | **Mit Hinweis** | Einzige Aufgabe mit Hinweis (zum Verständnis des Filters). Module und Untergruppen bräuchten eine kurze Erklärung/Info für Erstnutzer, um sofort zu verstehen, was sie überhaupt sind. Zudem fehlte in der Fakultäts-Filterleiste eine direkte „Alle“-Option, und bereits beigetretene Module standen nicht oben bzw. fehlte ein Hinweis auf das Profil. |
-| 3 | **Chats-Übersicht** | `45 s` | Ohne Hilfe | Deutlich strukturiert und schnell gefunden. |
-| 4 | **Raum-ID** | `40 s` | Ohne Hilfe | Gut verständlich – insbesondere war klar, dass man Personen gezielt über die `Raum-ID` einladen bzw. einbinden kann. |
-| 5 | **Stummschaltung & Header-Layout** | `30 s` | Ohne Hilfe | Stummschaltung gut und schnell gefunden. Visueller Verbesserungswunsch: App-Logo im Header fix **links** statt rechts platzieren, damit es bei wechselndem Header-Namen nicht springt. |
-| 6 | **Einladungen** | `30 s` | Ohne Hilfe | Schnell und intuitiv erledigt. |
-| 7 | **Direkter Chat, „Wichtig“ & Medien/Anhänge** | `ca. 140 s` | Ohne Hilfe | Flüssige Bedienung im Live-Chat inkl. „Wichtig“-Funktion, direktem Fotografieren per Kamera, Fotoauswahl aus der Galerie, PDF-Vorschau inkl. Zoom, Senden und Weiterleiten (gesamter Chat- & Medien-Durchlauf ca. `2 min 20 s`). |
-| 8 | **Suche & Archiv (Read-Only)** | `37 s` | Ohne Hilfe | Besonders positiv hervorgehoben: klar erkennbar, dass Archiv-Chats nur lesbar sind und kein Schreiben möglich ist. |
-| 9 | **Offline-Modus** | `20 s` | Ohne Hilfe | Sehr klares Status-Feedback: man erkennt sofort, dass die Nachricht noch nicht gesendet wurde (schnellste Aufgabe). |
-| 10 | **Einstellungen, Profil & Logout** | `60 s` | Ohne Hilfe | Alle Optionen komplett durchgetestet; klar und übersichtlich aufgebaut. |
+*(Die 10 ursprünglich gestoppten Einzelaufgaben sind zur Vergleichbarkeit mit dem überarbeiteten Testskript den 6 Persona-Szenarien `S1`–`S6` zugeordnet.)*
+
+| Nr. | Szenario | Funktionsbereich / Aufgabe | Ergebnis | Zeit (`s`) | Fehler | Beobachtungen & Kommentare |
+|---|---|---|---|---:|---:|---|
+| 1 | **S1** | **Signup / Login** | Ohne Hilfe | `60 s` | `0` | Verständlicher Ablauf; Account-Erstellung & Anmeldung liefen reibungslos. |
+| 2 | **S1** | **Modulkatalog** | **Mit Hinweis** | `90 s` | `1` | Einzige Aufgabe mit Hinweis (zum Verständnis des Filters). Module und Untergruppen bräuchten eine kurze Erklärung/Info für Erstnutzer, um sofort zu verstehen, was sie überhaupt sind. Zudem fehlte in der Fakultäts-Filterleiste eine direkte „Alle“-Option, und bereits beigetretene Module standen nicht oben bzw. fehlte ein Hinweis auf das Profil. |
+| 3 | **S2** | **Chats-Übersicht** | Ohne Hilfe | `45 s` | `0` | Deutlich strukturiert und schnell gefunden. |
+| 4 | **S3** | **Raum-ID** | Ohne Hilfe | `40 s` | `0` | Gut verständlich – insbesondere war klar, dass man Personen gezielt über die `Raum-ID` einladen bzw. einbinden kann. |
+| 5 | **S2** | **Stummschaltung & Header-Layout** | Ohne Hilfe | `30 s` | `0` | Stummschaltung gut und schnell gefunden. Visueller Verbesserungswunsch: App-Logo im Header fix **links** statt rechts platzieren, damit es bei wechselndem Header-Namen nicht springt. |
+| 6 | **S3** | **Einladungen** | Ohne Hilfe | `30 s` | `0` | Schnell und intuitiv erledigt. |
+| 7 | **S4** | **Direkter Chat, „Wichtig“ & Medien/Anhänge** *(inkl. Foto & PDF)* | Ohne Hilfe | `ca. 140 s` | `0` | Flüssige Bedienung im Live-Chat inkl. „Wichtig“-Funktion, direktem Fotografieren per Kamera, Fotoauswahl aus der Galerie, PDF-Vorschau inkl. Zoom, Senden und Weiterleiten (gesamter Chat- & Medien-Durchlauf ca. `2 min 20 s`). |
+| 8 | **S5** | **Suche & Archiv (Read-Only)** | Ohne Hilfe | `37 s` | `0` | Besonders positiv hervorgehoben: klar erkennbar, dass Archiv-Chats nur lesbar sind und kein Schreiben möglich ist. |
+| 9 | **S6** | **Offline-Modus** | Ohne Hilfe | `20 s` | `0` | Sehr klares Status-Feedback: man erkennt sofort, dass die Nachricht noch nicht gesendet wurde (schnellste Aufgabe). |
+| 10 | **S6** | **Einstellungen, Profil & Logout** | Ohne Hilfe | `60 s` | `0` | Alle Optionen komplett durchgetestet; klar und übersichtlich aufgebaut. |
 
 ---
 

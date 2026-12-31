@@ -1,0 +1,5 @@
+- Barrierefreiheit
+- AI Integration z.B. Zusammenfassung vom Chat, wichtige Nachrichten Termine anzeigen
+- Brauchen Sie unterstützung / geben Sie uns Feedback
+	- Wenn durch klicken gemerkt wird das Person Stuck ist
+- Anhand  des HS Kürzel nur die passende Module anzeigen 
